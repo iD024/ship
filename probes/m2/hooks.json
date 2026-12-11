@@ -1,0 +1,11 @@
+{
+  "ship_m2_probe": {
+    "enabled": true,
+    "SessionStart": [{"type": "command", "command": "bash __DIR__/.agents/probe/hook.sh SessionStart", "timeout": 3}],
+    "PreInvocation": [{"type": "command", "command": "bash __DIR__/.agents/probe/hook.sh PreInvocation", "timeout": 3}],
+    "PostInvocation": [{"type": "command", "command": "bash __DIR__/.agents/probe/hook.sh PostInvocation", "timeout": 3}],
+    "Stop": [{"type": "command", "command": "bash __DIR__/.agents/probe/hook.sh Stop", "timeout": 3}],
+    "PreToolUse": [{"matcher": "*", "hooks": [{"type": "command", "command": "bash __DIR__/.agents/probe/hook.sh PreToolUse", "timeout": 3}]}],
+    "PostToolUse": [{"matcher": "*", "hooks": [{"type": "command", "command": "bash __DIR__/.agents/probe/hook.sh PostToolUse", "timeout": 3}]}]
+  }
+}

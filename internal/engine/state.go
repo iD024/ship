@@ -1,0 +1,443 @@
+package engine
+
+import (
+	"encoding/json"
+	"strings"
+	"time"
+
+	"github.com/iD024/ship/internal/evidence"
+	"github.com/iD024/ship/internal/policy"
+	"github.com/iD024/ship/internal/record"
+)
+
+// Item statuses.
+const (
+	StActive         = "active"
+	StBlocked        = "blocked"
+	StReadyForReview = "ready_for_review"
+	StVerified       = "verified"
+	StAnswered       = "answered"
+	StException      = "closed_with_exception"
+	StCancelled      = "cancelled"
+	StReviewed       = "reviewed" // Review mode: findings and a verdict recorded for a snapshot
+)
+
+// Terminal reports whether no more work happens on an item with this status.
+func Terminal(s string) bool {
+	return s == StVerified || s == StAnswered || s == StException || s == StCancelled || s == StReviewed
+}
+
+// Criterion is one acceptance criterion with the check that proves it.
+type Criterion struct {
+	ID        string `json:"id"`
+	Expect    string `json:"expect"`
+	Check     string `json:"check"`
+	Cwd       string `json:"cwd,omitempty"`
+	ExpectRed bool   `json:"expect_red"`
+}
+
+// Step is one plan step.
+type Step struct {
+	ID     string `json:"id"`
+	Title  string `json:"title"`
+	Status string `json:"status"` // todo | doing | done | skipped
+}
+
+// Note is a decision, blocker, lesson, dead end or plain note.
+type Note struct {
+	Seq      int       `json:"seq"`
+	TS       time.Time `json:"ts"`
+	Actor    string    `json:"actor"`
+	Kind     string    `json:"kind"`
+	Text     string    `json:"text"`
+	Source   string    `json:"source,omitempty"` // user_chat | user_cli | lead | engine
+	Ref      string    `json:"ref,omitempty"`
+	Snapshot string    `json:"snapshot,omitempty"`
+	Open     bool      `json:"open,omitempty"`
+}
+
+// OpenRun is a run_started without its run_finished.
+type OpenRun struct {
+	RunID    string `json:"run_id"`
+	Command  string `json:"command"`
+	PID      int    `json:"pid"`
+	PGID     int    `json:"pgid"`
+	PIDStart string `json:"pid_start"`
+	Session  string `json:"session"`
+	Seq      int    `json:"seq"`
+}
+
+// FinishResult is the outcome of a finish attempt.
+type FinishResult struct {
+	Status   string   `json:"status"`
+	Missing  []string `json:"missing,omitempty"`
+	Proof    []string `json:"proof,omitempty"`
+	Snapshot string   `json:"snapshot"`
+	Tree     string   `json:"tree,omitempty"`
+	// EvidenceIDs cite, in check order (criteria, then done checks), the evidence a
+	// successful attempt relied on. PolicyID identifies its effective charter. Both are
+	// absent in attempts recorded before M1 hardening.
+	EvidenceIDs []string `json:"evidence_ids,omitempty"`
+	PolicyID    string   `json:"policy_id,omitempty"`
+	// ReviewPacket is the independent review this attempt relied on (M2).
+	ReviewPacket string `json:"review_packet,omitempty"`
+	Seq          int    `json:"-"`
+}
+
+// State is the projection of an item's events. It is never stored; it is recomputed.
+type State struct {
+	Now                          time.Time
+	ScopeSeq                     int
+	LoweredTree, LoweredSnapshot string
+	Item, Project, Root          string
+	Request, Mode, Risk          string
+	Reason                       string
+	Status                       string
+	Created, Updated             time.Time
+	BaseCommit, BaseTree         string
+	StartSnapshot, StartTree     string
+	Approved                     *policy.Charter
+	PolicyPending                bool   // current observation, recomputed on open
+	Guard                        string // current observation of host hooks, recomputed on open
+	CriterionSeq                 map[string]int
+	Criteria                     []Criterion
+	Plan                         []Step
+	Runs                         []evidence.Record
+	RunSeq                       map[string]int // evidence id -> event seq
+	Open                         map[string]OpenRun
+	Notes                        []Note
+	Waivers                      []Note
+	LastFinish                   *FinishResult
+	LastReconcile                *Reconcile
+	BudgetHits                   []Note
+	Summary                      string
+	Events                       int
+	LastSeq                      int
+	LeaseSession                 string
+	RiskRaises                   []string
+	// M2: design, review base and independent review.
+	Design                     string
+	DesignApproved             *DesignApproval
+	ReviewBase, ReviewBaseTree string
+	Reviews                    []ReviewRequest
+	Reports                    []ReviewReport
+	Rejected                   []Note
+	Resolutions                []Note
+	Dismissed                  map[string]*Note // finding id or packet id -> owner's dismissal
+}
+
+// DesignApproval records that a design passed its gate.
+type DesignApproval struct {
+	Seq      int    `json:"-"`
+	Snapshot string `json:"snapshot"`
+	Doc      string `json:"doc"`
+	Packet   string `json:"packet,omitempty"`
+	Approval string `json:"approval,omitempty"`
+}
+
+// Reconcile is what a resume found.
+type Reconcile struct {
+	Snapshot      string   `json:"snapshot"`
+	Tree          string   `json:"tree"`
+	Seq           int      `json:"-"`
+	PrevSnapshot  string   `json:"prev_snapshot"`
+	Changed       []string `json:"changed,omitempty"`
+	StaleEvidence []string `json:"stale_evidence,omitempty"`
+	KilledOrphans []string `json:"killed_orphans,omitempty"`
+	Takeover      bool     `json:"takeover,omitempty"`
+	// EnvChanged: this session would run the pending review's checks in a different
+	// environment from the one that produced its evidence.
+	EnvChanged bool `json:"env_changed,omitempty"`
+}
+
+type startedPayload struct {
+	Charter    *policy.Charter `json:"charter,omitempty"`
+	Request    string          `json:"request"`
+	Mode       string          `json:"mode"`
+	Risk       string          `json:"risk"`
+	Reason     string          `json:"reason"`
+	Root       string          `json:"root"`
+	Project    string          `json:"project"`
+	BaseCommit string          `json:"base_commit"`
+	BaseTree   string          `json:"base_tree"`
+	Snapshot   string          `json:"snapshot"`
+	// Review mode: the ref whose tree the reviewed change is compared with.
+	ReviewBase     string `json:"review_base,omitempty"`
+	ReviewBaseTree string `json:"review_base_tree,omitempty"`
+}
+
+// Project folds events into State.
+func Project(evs []record.Event) *State {
+	s := &State{CriterionSeq: map[string]int{}, Open: map[string]OpenRun{}, RunSeq: map[string]int{}, Status: StActive, Dismissed: map[string]*Note{}}
+	for _, e := range evs {
+		s.Events++
+		s.LastSeq = e.Seq
+		s.Updated = e.TS
+		note := func(kind string) Note {
+			var p struct {
+				Text   string `json:"text"`
+				Source string `json:"source"`
+				Ref    string `json:"ref"`
+			}
+			_ = e.Decode(&p)
+			return Note{Snapshot: e.Snapshot, Seq: e.Seq, TS: e.TS, Actor: e.Actor, Kind: kind, Text: p.Text, Source: p.Source, Ref: p.Ref}
+		}
+		// A pending review covers exactly the facts evaluated by its finish attempt. Any
+		// event that could change them returns the item to active.
+		if s.Status == StReadyForReview {
+			switch e.Kind {
+			case "criteria", "plan", "step", "design", "mode", "risk_raised", "risk_lowered", "waiver", "charter_approved", "run_started", "run_finished", "finish_attempt":
+				s.Status = StActive
+			}
+		}
+		switch e.Kind {
+		case "criteria", "plan", "step", "design":
+			s.ScopeSeq = e.Seq
+			s.DesignApproved = nil
+		}
+		switch e.Kind {
+		case "item_started":
+			var p startedPayload
+			_ = e.Decode(&p)
+			s.Item, s.Request, s.Mode, s.Risk, s.Reason = e.Item, p.Request, p.Mode, p.Risk, p.Reason
+			s.Root, s.Project, s.BaseCommit, s.BaseTree = p.Root, p.Project, p.BaseCommit, p.BaseTree
+			s.StartSnapshot, s.StartTree = p.Snapshot, p.BaseTree
+			s.Created = e.TS
+			s.Approved = p.Charter
+			s.ReviewBase, s.ReviewBaseTree = p.ReviewBase, p.ReviewBaseTree
+		case "design":
+			var p struct {
+				Path string `json:"path"`
+			}
+			_ = e.Decode(&p)
+			s.Design = p.Path
+		case "design_approved":
+			var p DesignApproval
+			_ = e.Decode(&p)
+			p.Seq = e.Seq
+			s.DesignApproved = &p
+		case "review_requested":
+			var p ReviewRequest
+			_ = e.Decode(&p)
+			p.Seq = e.Seq
+			if p.Scope == "" {
+				p.Scope = s.scopeDigest()
+			}
+			s.Reviews = append(s.Reviews, p)
+		case "review_carried":
+			var p struct{ Packet, Snapshot string }
+			_ = e.Decode(&p)
+			if r := s.requestByPacket(p.Packet); r != nil && p.Snapshot != "" {
+				r.Carried = append(r.Carried, p.Snapshot)
+			}
+		case "review_packet_fetched":
+			var p struct{ Packet string }
+			_ = e.Decode(&p)
+			if r := s.requestByPacket(p.Packet); r != nil {
+				r.Fetched++
+			}
+		case "review_submitted":
+			var p ReviewReport
+			_ = e.Decode(&p)
+			p.Seq, p.Actor = e.Seq, e.Actor
+			if req := s.requestByPacket(p.Packet); req != nil {
+				for i := range p.Findings {
+					p.Findings[i].ID = req.findingID(i, p.Correction)
+				}
+			}
+			s.Reports = append(s.Reports, p)
+			// A report that does not pass returns a pending owner review to active.
+			if s.Status == StReadyForReview {
+				if r := s.requestByPacket(p.Packet); r != nil && reviewAt(s, r.Target, r.Snapshot, e.TS).Status != "pass" {
+					s.Status = StActive
+				}
+			}
+		case "review_rejected":
+			s.Rejected = append(s.Rejected, note("review_rejected"))
+		case "finding_resolved":
+			s.Resolutions = append(s.Resolutions, note("finding_resolved"))
+		case "finding_dismissed":
+			if e.Actor == "user" {
+				n := note("finding_dismissed")
+				if f := s.reviewFinding(n.Ref); f != nil {
+					n.Ref = f.ID
+				}
+				s.Dismissed[n.Ref] = &n
+			}
+		case "charter_approved":
+			var c policy.Charter
+			if e.Decode(&c) == nil {
+				s.Approved = &c
+			}
+		case "lease_acquired":
+			s.LeaseSession = e.Session
+		case "criteria":
+			var p struct {
+				Criteria []Criterion `json:"criteria"`
+			}
+			_ = e.Decode(&p)
+			// Upsert by id.
+			for _, c := range p.Criteria {
+				found := false
+				for i := range s.Criteria {
+					if s.Criteria[i].ID == c.ID {
+						if s.Criteria[i] != c {
+							s.CriterionSeq[c.ID] = e.Seq
+						}
+						s.Criteria[i], found = c, true
+					}
+				}
+				if !found {
+					s.CriterionSeq[c.ID] = e.Seq
+					s.Criteria = append(s.Criteria, c)
+				}
+			}
+		case "plan":
+			var p struct {
+				Steps []Step `json:"steps"`
+			}
+			_ = e.Decode(&p)
+			s.Plan = p.Steps
+		case "step":
+			var p Step
+			_ = e.Decode(&p)
+			for i := range s.Plan {
+				if s.Plan[i].ID == p.ID {
+					s.Plan[i].Status = p.Status
+				}
+			}
+		case "mode":
+			var p struct {
+				Mode, Reason string
+				Charter      *policy.Charter
+			}
+			_ = e.Decode(&p)
+			if s.Mode == "answer" && p.Charter != nil {
+				s.Approved = p.Charter
+			}
+			s.Mode = p.Mode
+		case "risk_raised", "risk_lowered":
+			var p struct {
+				Risk   string   `json:"risk"`
+				Reason string   `json:"reason"`
+				Files  []string `json:"files"`
+			}
+			_ = e.Decode(&p)
+			if e.Kind == "risk_lowered" && e.Actor == "user" {
+				var lower struct{ Tree string }
+				_ = e.Decode(&lower)
+				s.LoweredTree, s.LoweredSnapshot = lower.Tree, e.Snapshot
+			}
+			s.Risk = p.Risk
+			s.RiskRaises = append(s.RiskRaises, p.Reason)
+		case "decision", "lesson", "dead_end", "note":
+			s.Notes = append(s.Notes, note(e.Kind))
+		case "blocker":
+			n := note("blocker")
+			n.Open = true
+			s.Notes = append(s.Notes, n)
+			if !Terminal(s.Status) {
+				s.Status = StBlocked
+			}
+		case "unblocked":
+			n := note("unblocked")
+			for i := range s.Notes {
+				if s.Notes[i].Kind == "blocker" && (n.Ref == "" || s.Notes[i].Ref == n.Ref) {
+					s.Notes[i].Open = false
+				}
+			}
+			if s.Status == StBlocked && len(s.OpenBlockers()) == 0 {
+				s.Status = StActive
+			}
+			s.Notes = append(s.Notes, n)
+		case "waiver":
+			s.Waivers = append(s.Waivers, note("waiver"))
+		case "run_started":
+			var p OpenRun
+			_ = e.Decode(&p)
+			p.Session, p.Seq = e.Session, e.Seq
+			s.Open[p.RunID] = p
+		case "run_finished":
+			var p struct {
+				RunID    string          `json:"run_id"`
+				Evidence evidence.Record `json:"evidence"`
+			}
+			_ = e.Decode(&p)
+			delete(s.Open, p.RunID)
+			if p.Evidence.ID != "" {
+				s.Runs = append(s.Runs, p.Evidence)
+				s.RunSeq[p.Evidence.ID] = e.Seq
+			}
+		case "budget_hit":
+			s.BudgetHits = append(s.BudgetHits, note("budget_hit"))
+		case "finish_attempt":
+			var p FinishResult
+			_ = e.Decode(&p)
+			p.Seq = e.Seq
+			s.LastFinish = &p
+		case "reconciled":
+			var p Reconcile
+			_ = e.Decode(&p)
+			p.Seq = e.Seq
+			s.LastReconcile = &p
+			if s.Status == StReadyForReview && (s.LastFinish == nil || p.Snapshot != s.LastFinish.Snapshot || p.EnvChanged) {
+				s.Status = StActive
+			}
+		case "status":
+			var p struct {
+				Status  string `json:"status"`
+				Summary string `json:"summary"`
+			}
+			_ = e.Decode(&p)
+			s.Status = p.Status
+			if p.Summary != "" {
+				s.Summary = p.Summary
+			}
+		}
+	}
+	return s
+}
+
+// OpenBlockers returns blockers not yet resolved.
+func (s *State) OpenBlockers() []Note {
+	var out []Note
+	for _, n := range s.Notes {
+		if n.Kind == "blocker" && n.Open {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
+// NotesOf returns notes of a kind.
+func (s *State) NotesOf(kind string) []Note {
+	var out []Note
+	for _, n := range s.Notes {
+		if n.Kind == kind {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
+// Waived returns the user's waiver for target, if one applies. A RED waiver
+// ("red:AC1") covers the criterion's current definition and survives implementation
+// edits; it lapses when the criterion is redefined. A secrets waiver covers only the
+// snapshot it was granted on. Waivers recorded before M1 hardening follow the same rules.
+func (s *State) Waived(target, snapshot string) *Note {
+	for i := len(s.Waivers) - 1; i >= 0; i-- {
+		w := &s.Waivers[i]
+		if w.Ref != target || w.Actor != "user" {
+			continue
+		}
+		if (target == "secrets" || target == "review" && w.Seq > s.ScopeSeq) && snapshot != "" && w.Snapshot == snapshot {
+			return w
+		}
+		if id, ok := strings.CutPrefix(target, "red:"); ok && s.CriterionSeq[id] > 0 && w.Seq > s.CriterionSeq[id] {
+			return w
+		}
+	}
+	return nil
+}
+
+func mustJSON(v any) json.RawMessage { b, _ := json.Marshal(v); return b }

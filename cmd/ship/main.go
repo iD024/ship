@@ -1,0 +1,420 @@
+// Command ship is the SHIP engine: an MCP server for agents (`ship mcp`) and a CLI for you.
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"strings"
+	"syscall"
+
+	"github.com/iD024/ship/assets"
+	"github.com/iD024/ship/internal/connect"
+	"github.com/iD024/ship/internal/engine"
+	"github.com/iD024/ship/internal/mcp"
+	"github.com/iD024/ship/internal/record"
+)
+
+const usage = `ship — SHIP engine (` + engine.Version + `)
+
+Agents use the MCP server:   ship mcp
+You use the CLI:
+  ship status [--project DIR] [ITEM]         list items, or one item's briefing
+  ship handoff ITEM                          the nine-field handoff note
+  ship log ITEM                              raw event log (one line per event)
+  ship stats ITEM                            calls, runs, review rounds, packet size and time for an item
+  ship decide ITEM ACTION [TARGET] --reason "…"
+        actions: review-accept | approve-charter | approve-design | dismiss-finding ID
+                 | waive secrets|review|red:AC1 | lower-risk routine|standard
+                 | extend-budget | unblock | cancel | close-with-exception
+        review-accept    accept the last successful finish attempt (same files, charter, evidence
+                         and independent review)
+        approve-design   approve the current design (sensitive designs; standard designs may be
+                         approved in chat)
+        dismiss-finding  overrule a review finding (full id from ship status, e.g. code-pk_…-R1-F2;
+                         a short R1-F2 works when unambiguous) or a whole review (pk_…)
+        waive review     sensitive work without an independent review: covers this snapshot only
+        approve-charter  accept the current .ship/charter.json after it weakened the approved rules;
+                         it also becomes the project's baseline for new items
+        waive secrets    covers the current snapshot only; waive red:AC1 covers AC1 as now defined
+  ship doctor                                environment checks
+  ship connect antigravity [--dry-run|--undo] [--allow-mcp]
+                                             install the pinned binary and wire Antigravity (backed up)
+  ship connect antigravity --project DIR [--dry-run|--undo]
+                                             opt a repository in: workspace hooks (guard) and the
+                                             ship-reviewer subagent in DIR/.agents (backed up)
+  ship hook EVENT                            answer an Antigravity hook event (stdin JSON); used by
+                                             the workspace hooks, always exits 0
+
+CLI fallback for agents without MCP (same engine, same rules):
+  ship start --project DIR --mode M --risk R --reason "…" [--base REF] "request"
+  ship continue [--project DIR] [--takeover]
+  ship record ITEM KIND [--text …] [--source user_chat|lead] [--criteria JSON] [--steps JSON]
+  ship run ITEM [--purpose red|green|check|explore] [--criterion AC1] [--timeout S] -- COMMAND…
+  ship run ITEM --criterion all [--purpose red]   every criterion check that needs it, in one go
+  ship finish ITEM [--summary …] [--no-run]
+`
+
+func main() {
+	if len(os.Args) < 2 {
+		fmt.Print(usage)
+		os.Exit(2)
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	cmd, args := os.Args[1], os.Args[2:]
+	actor, home := "user", ""
+	if cmd == "mcp" {
+		actor = "lead"
+		mf := flag.NewFlagSet("mcp", flag.ContinueOnError)
+		role := mf.String("role", "lead", "lead, or reviewer: a server for the ship-reviewer subagent offering only ship_packet, ship_search and ship_report")
+		mf.StringVar(&home, "home", "", "SHIP store (default: $SHIP_HOME or ~/.local/share/ship)")
+		if err := mf.Parse(args); err != nil || (*role != "lead" && *role != engine.ActorReviewer) {
+			fmt.Fprintln(os.Stderr, "usage: ship mcp [--role lead|reviewer] [--home DIR]")
+			os.Exit(2)
+		}
+		if *role == engine.ActorReviewer {
+			actor = engine.ActorReviewer
+		}
+	} else if os.Getenv("SHIP_RUN") == "1" || os.Getenv("ANTIGRAVITY_AGENT") != "" {
+		actor = "lead" // invoked from an agent's terminal or from inside ship_run
+	}
+	e := engine.New(home, actor)
+	if err := dispatch(ctx, e, cmd, args); err != nil {
+		var held *record.LeaseHeldError
+		if errors.As(err, &held) {
+			fmt.Fprintln(os.Stderr, "ship:", err, "(use --takeover to take it)")
+		} else {
+			fmt.Fprintln(os.Stderr, "ship:", err)
+		}
+		os.Exit(1)
+	}
+}
+
+func cwdRepo(p string) string {
+	if p != "" {
+		a, _ := filepath.Abs(p)
+		return a
+	}
+	wd, _ := os.Getwd()
+	return wd
+}
+
+func dispatch(ctx context.Context, e *engine.Engine, cmd string, args []string) error {
+	fs := flag.NewFlagSet(cmd, flag.ContinueOnError)
+	project := fs.String("project", "", "repository path (default: current directory)")
+	switch cmd {
+	case "mcp":
+		return mcp.New(e).Serve(os.Stdin, os.Stdout)
+	case "hook":
+		if len(args) != 1 {
+			return errors.New("usage: ship hook EVENT")
+		}
+		os.Stdout.Write(hook(ctx, e, args[0]))
+		return nil
+	case "version", "--version", "-v":
+		fmt.Println("ship", engine.Version)
+		return nil
+	case "help", "--help", "-h":
+		fmt.Print(usage)
+		return nil
+	case "doctor":
+		fmt.Print(engine.Doctor(ctx, e))
+		return nil
+	case "status":
+		if err := fs.Parse(args); err != nil {
+			return err
+		}
+		out, err := e.Status(ctx, fs.Arg(0), cwdRepo(*project))
+		if err != nil {
+			return err
+		}
+		fmt.Print(out)
+		return nil
+	case "handoff":
+		if len(args) != 1 {
+			return errors.New("usage: ship handoff ITEM")
+		}
+		out, err := e.Handoff(ctx, args[0])
+		if err != nil {
+			return err
+		}
+		fmt.Print(out)
+		return nil
+	case "log":
+		if len(args) != 1 {
+			return errors.New("usage: ship log ITEM")
+		}
+		return printLog(e, args[0])
+	case "decide":
+		reason := fs.String("reason", "", "why (recorded)")
+		if err := fs.Parse(reorder(args)); err != nil {
+			return err
+		}
+		if e.Actor != "user" {
+			return errors.New("decisions are the user's: run `ship decide` yourself in your own terminal, not from an agent")
+		}
+		if fs.NArg() < 2 {
+			return errors.New("usage: ship decide ITEM ACTION [TARGET] --reason \"…\"")
+		}
+		out, err := e.Decide(ctx, fs.Arg(0), fs.Arg(1), fs.Arg(2), *reason)
+		if err != nil {
+			return err
+		}
+		fmt.Println(out)
+		return nil
+	case "connect":
+		dry := fs.Bool("dry-run", false, "show what would change")
+		undo := fs.Bool("undo", false, "restore the files changed by the last connect")
+		allowMCP := fs.Bool("allow-mcp", false, "also add mcp(ship/*) to Antigravity CLI permissions (no per-call prompts)")
+		if err := fs.Parse(reorder(args)); err != nil {
+			return err
+		}
+		if fs.Arg(0) != "antigravity" {
+			return errors.New("usage: ship connect antigravity [--project DIR] [--dry-run|--undo]")
+		}
+		if e.Actor != "user" {
+			return errors.New("connect is run by the user")
+		}
+		if *project != "" { // opt this repository in: guard hooks and the ship-reviewer subagent
+			acts, err := connect.Workspace(e.Home, *project, connect.PinnedBinary(e.Home), assets.Reviewer, *dry, *undo)
+			printActs(acts)
+			if err == nil && !*dry && !*undo {
+				fmt.Println("Done. New Antigravity conversations in this repository load the guard and the ship-reviewer subagent. Undo: ship connect antigravity --project DIR --undo")
+			}
+			return err
+		}
+		if *undo {
+			acts, err := connect.Undo(e.Home)
+			printActs(acts)
+			return err
+		}
+		acts, err := connect.InstallAntigravity(e.Home, engine.Version, assets.Skill, *dry, *allowMCP)
+		printActs(acts)
+		if err == nil && !*dry {
+			// Opted-in repositories run the pinned binary: point them at the new one.
+			for _, root := range connect.OptedIn(e.Home) {
+				if busy, err := e.WorkspaceBusy(root); err != nil || busy {
+					fmt.Printf("  - deferred refresh for %s (open items or unavailable state). Retry ship connect antigravity --project %s after checking status.\n", root, root)
+					continue
+				}
+				wacts, werr := connect.Workspace(e.Home, root, connect.PinnedBinary(e.Home), assets.Reviewer, false, false)
+				if werr != nil {
+					fmt.Printf("  ! %s: %v (rerun ship connect antigravity --project %s)\n", root, werr, root)
+				} else if len(wacts) > 0 && wacts[0] != "already up to date" {
+					fmt.Printf("  - updated the SHIP guard and reviewer in %s\n", root)
+				}
+			}
+		}
+		if err == nil && !*dry {
+			fmt.Println("Done. Restart Antigravity (or start a new conversation) so it loads the ship MCP server and the /ship skill. Undo: ship connect antigravity --undo")
+		}
+		return err
+	case "start":
+		mode := fs.String("mode", "", "answer|build|debug|design|review")
+		risk := fs.String("risk", "", "routine|standard|sensitive")
+		reason := fs.String("reason", "", "why this mode and risk")
+		base := fs.String("base", "", "review mode: the ref to compare with")
+		if err := fs.Parse(reorder(args)); err != nil {
+			return err
+		}
+		out, err := e.Start(ctx, engine.StartInput{Project: cwdRepo(*project), Request: strings.Join(fs.Args(), " "), Mode: *mode, Risk: *risk, Reason: *reason, Base: *base})
+		if err != nil {
+			return err
+		}
+		fmt.Print(out)
+		return nil
+	case "continue":
+		takeover := fs.Bool("takeover", false, "take the item from another live session")
+		if err := fs.Parse(reorder(args)); err != nil {
+			return err
+		}
+		out, err := e.Start(ctx, engine.StartInput{Project: cwdRepo(*project), Continue: fs.Arg(0) == "", Item: fs.Arg(0), Takeover: *takeover})
+		if err != nil {
+			return err
+		}
+		fmt.Print(out)
+		return nil
+	case "record":
+		text := fs.String("text", "", "text")
+		source := fs.String("source", "lead", "user_chat|lead (decisions)")
+		crit := fs.String("criteria", "", "JSON list of criteria")
+		steps := fs.String("steps", "", "JSON list of steps")
+		stepID := fs.String("step", "", "step id (kind=step)")
+		status := fs.String("status", "", "step status")
+		mode := fs.String("mode", "", "mode (kind=mode)")
+		risk := fs.String("risk", "", "risk (kind=risk)")
+		ref := fs.String("ref", "", "finding id (kind=finding)")
+		resolution := fs.String("resolution", "", "fix|contest|escalate|decline (kind=finding)")
+		if err := fs.Parse(reorder(args)); err != nil {
+			return err
+		}
+		if fs.NArg() < 2 {
+			return errors.New("usage: ship record ITEM KIND [flags]")
+		}
+		in := engine.RecordInput{Item: fs.Arg(0), Kind: fs.Arg(1), Text: *text, Source: *source, StepID: *stepID, Status: *status, Mode: *mode, Risk: *risk, Ref: *ref, Resolution: *resolution}
+		if *crit != "" {
+			if err := json.Unmarshal([]byte(*crit), &in.Criteria); err != nil {
+				return fmt.Errorf("--criteria: %w", err)
+			}
+		}
+		if *steps != "" {
+			if err := json.Unmarshal([]byte(*steps), &in.Steps); err != nil {
+				return fmt.Errorf("--steps: %w", err)
+			}
+		}
+		out, err := e.Record(ctx, in)
+		if err != nil {
+			return err
+		}
+		fmt.Println(out)
+		return nil
+	case "stats":
+		if err := fs.Parse(reorder(args)); err != nil {
+			return err
+		}
+		if fs.NArg() != 1 {
+			return errors.New("usage: ship stats ITEM")
+		}
+		out, err := e.Stats(fs.Arg(0))
+		if err != nil {
+			return err
+		}
+		fmt.Print(out)
+		return nil
+	case "run":
+		purpose := fs.String("purpose", "check", "red|green|check|explore")
+		crit := fs.String("criterion", "", "criterion id")
+		cwd := fs.String("cwd", "", "directory relative to repo root")
+		timeout := fs.Int("timeout", 0, "deadline seconds")
+		idle := fs.Int("idle", 0, "idle seconds")
+		approval := fs.String("approval", "", "user's exact words approving a refused command")
+		sep := indexOf(args, "--")
+		if sep < 0 {
+			if err := fs.Parse(reorder(args)); err != nil {
+				return err
+			}
+			if fs.NArg() != 1 || !strings.EqualFold(*crit, engine.AllCriteria) {
+				return errors.New("usage: ship run ITEM [flags] -- COMMAND…, or ship run ITEM --criterion all [--purpose red]")
+			}
+			out, err := e.RunCriteria(ctx, fs.Arg(0), *purpose)
+			fmt.Println(out)
+			return err
+		}
+		if err := fs.Parse(reorder(args[:sep])); err != nil {
+			return err
+		}
+		if fs.NArg() != 1 {
+			return errors.New("usage: ship run ITEM [flags] -- COMMAND…")
+		}
+		out, err := e.Run(ctx, engine.RunInput{Item: fs.Arg(0), Command: strings.Join(args[sep+1:], " "), Purpose: *purpose, Criterion: *crit, Cwd: *cwd, TimeoutS: *timeout, IdleS: *idle, Approval: *approval}, nil)
+		if err != nil {
+			return err
+		}
+		fmt.Print(engine.RenderRun(out))
+		if out.Refused != "" {
+			os.Exit(3)
+		}
+		return nil
+	case "finish":
+		summary := fs.String("summary", "", "what was done")
+		noRun := fs.Bool("no-run", false, "don't run checks lacking current proof")
+		if err := fs.Parse(reorder(args)); err != nil {
+			return err
+		}
+		run := !*noRun
+		res, handoff, err := e.Finish(ctx, engine.FinishInput{Item: fs.Arg(0), Summary: *summary, RunChecks: &run})
+		if err != nil {
+			return err
+		}
+		fmt.Print(engine.RenderFinish(res, handoff))
+		return nil
+	}
+	fmt.Print(usage)
+	return fmt.Errorf("unknown command %q", cmd)
+}
+
+// reorder moves flags before positional args so `ship decide ITEM review-accept --reason x` works.
+func reorder(args []string) []string {
+	var flags, pos []string
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if strings.HasPrefix(a, "-") && len(a) > 1 {
+			flags = append(flags, a)
+			if !strings.Contains(a, "=") && i+1 < len(args) && !isBoolFlag(a) {
+				flags = append(flags, args[i+1])
+				i++
+			}
+			continue
+		}
+		pos = append(pos, a)
+	}
+	return append(flags, pos...)
+}
+
+func isBoolFlag(a string) bool {
+	switch strings.TrimLeft(a, "-") {
+	case "dry-run", "undo", "takeover", "no-run", "allow-mcp":
+		return true
+	}
+	return false
+}
+
+func indexOf(s []string, x string) int {
+	for i, v := range s {
+		if v == x {
+			return i
+		}
+	}
+	return -1
+}
+
+func printActs(acts []string) {
+	for _, a := range acts {
+		fmt.Println(" -", a)
+	}
+}
+
+func printLog(e *engine.Engine, item string) error {
+	m, _ := filepath.Glob(filepath.Join(e.Home, "projects", "*", "items", item))
+	if len(m) == 0 {
+		return fmt.Errorf("item %s not found", item)
+	}
+	lg, err := record.Open(m[0], item)
+	if err != nil {
+		return err
+	}
+	evs, rec, err := lg.Events()
+	if err != nil {
+		return err
+	}
+	for _, ev := range evs {
+		p := string(ev.Payload)
+		if len(p) > 160 {
+			p = p[:160] + "…"
+		}
+		fmt.Printf("%3d %s %-6s %-16s %s %s\n", ev.Seq, ev.TS.Local().Format("02 Jan 15:04:05"), ev.Actor, ev.Kind, ev.Snapshot, p)
+	}
+	if rec != nil {
+		fmt.Printf("(recovered: cut %d bytes of a torn last line)\n", rec.TruncatedBytes)
+	}
+	return nil
+}
+
+// hook answers a hook event and never fails: a panic becomes the event's "allow".
+func hook(ctx context.Context, e *engine.Engine, event string) (out []byte) {
+	defer func() {
+		if recover() != nil {
+			out = []byte("{}\n")
+			if event == "PreToolUse" {
+				out = []byte(`{"decision":"allow"}` + "\n")
+			}
+		}
+	}()
+	return e.Hook(ctx, event, os.Stdin)
+}

@@ -1,0 +1,125 @@
+package engine
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/iD024/ship/internal/fsx"
+)
+
+// RenderRun formats a run result for the agent.
+func RenderRun(o *RunOutput) string {
+	if o == nil {
+		return "no result"
+	}
+	if o.Refused != "" {
+		return o.Refused + "\nNext: " + o.Next
+	}
+	r := o.Evidence
+	var b strings.Builder
+	crit := ""
+	if r.Criterion != "" {
+		crit = " criterion=" + r.Criterion
+	}
+	fmt.Fprintf(&b, "%s purpose=%s%s → %s (exit %d, %s) in %s on %s\n", r.ID, r.Purpose, crit, strings.ToUpper(r.Verdict), r.Exit, testCount(r.Tests), (time.Duration(r.DurationMs) * time.Millisecond).Round(10*time.Millisecond), r.Snapshot)
+	if len(r.Tests.Failing) > 0 {
+		fmt.Fprintf(&b, "Failing: %s\n", strings.Join(firstN(r.Tests.Failing, 10), ", "))
+	}
+	for _, n := range o.Notes {
+		b.WriteString("Note: " + n + "\n")
+	}
+	b.WriteString("--- output (tail) ---\n")
+	b.WriteString(strings.TrimRight(o.Tail, "\n"))
+	b.WriteString("\n--- end ---\n")
+	b.WriteString("Next: " + o.Next + "\n")
+	return b.String()
+}
+
+// RenderFinish formats a finish result.
+func RenderFinish(r *FinishResult, handoff string) string {
+	var b strings.Builder
+	switch {
+	case len(r.Missing) > 0:
+		b.WriteString("NOT DONE. Missing:\n")
+		for _, m := range r.Missing {
+			b.WriteString("- " + m + "\n")
+		}
+	case r.Status == StVerified:
+		b.WriteString("VERIFIED. The item is done; tell the user what was proven.\n")
+	case r.Status == StAnswered:
+		b.WriteString("ANSWERED.\n")
+	case r.Status == StReviewed:
+		b.WriteString("REVIEWED. Report the verdict and findings for the reviewed snapshot.\n")
+	case r.Status == statusDesignApproved:
+		b.WriteString("DESIGN APPROVED. Continue this item in Build mode.\n")
+	case r.Status == StReadyForReview:
+		b.WriteString("READY FOR REVIEW: every check passed; the user must review (risk requires it).\n")
+	default:
+		b.WriteString("Status: " + r.Status + "\n")
+	}
+	if len(r.Proof) > 0 {
+		b.WriteString("Proof:\n")
+		for _, p := range r.Proof {
+			b.WriteString("- " + p + "\n")
+		}
+	}
+	b.WriteString("\n" + handoff)
+	return b.String()
+}
+
+// Doctor reports SHIP's environment.
+func Doctor(ctx context.Context, e *Engine) string {
+	var b strings.Builder
+	ok := func(good bool, s string) {
+		mark := "ok  "
+		if !good {
+			mark = "WARN"
+		}
+		fmt.Fprintf(&b, "[%s] %s\n", mark, s)
+	}
+	exe, _ := os.Executable()
+	fmt.Fprintf(&b, "ship %s (%s), session %s, actor %s, pid %d\n", Version, exe, e.Session, e.Actor, e.PID)
+	err := fsx.MkdirPrivate(e.Home)
+	if err == nil {
+		f, werr := os.CreateTemp(e.Home, ".probe-*")
+		if werr == nil {
+			f.Close()
+			os.Remove(f.Name())
+		}
+		err = werr
+	}
+	ok(err == nil, "store "+e.Home+" writable")
+	ok(!strings.HasPrefix(e.Home, "/mnt/"), "store is on the Linux filesystem (not /mnt/*)")
+	for _, t := range []string{"git", "bash"} {
+		p, err := exec.LookPath(t)
+		ok(err == nil, t+": "+p)
+	}
+	if v, err := exec.CommandContext(ctx, "git", "--version").Output(); err == nil {
+		fmt.Fprintf(&b, "       %s", v)
+	}
+	_, gl := exec.LookPath("gitleaks")
+	ok(gl == nil, "gitleaks (optional; built-in secrets scan used when missing)")
+	var found []string
+	for _, t := range []string{"go", "flutter", "dart", "node", "npm", "python3", "cargo", "rtk", "codebase-memory-mcp"} {
+		if _, err := exec.LookPath(t); err == nil {
+			found = append(found, t)
+		}
+	}
+	fmt.Fprintf(&b, "Tools on PATH for ship_run: %s\n", strings.Join(found, ", "))
+	if wd, err := os.Getwd(); err == nil && strings.HasPrefix(wd, "/mnt/") {
+		ok(false, "working dir is under /mnt (slow, unreliable file watching): keep projects in the Linux filesystem")
+	}
+	m, _ := filepath.Glob(filepath.Join(e.Home, "projects", "*", "items", "it_*"))
+	fmt.Fprintf(&b, "Items in store: %d\n", len(m))
+	if wd, err := os.Getwd(); err == nil && shipRoot(wd, nil) != "" {
+		b.WriteString(e.GuardStatus(shipRoot(wd, nil)) + "\n")
+	} else {
+		b.WriteString("Guard: per repository (opt in with `ship connect antigravity --project DIR`).\n")
+	}
+	return b.String()
+}

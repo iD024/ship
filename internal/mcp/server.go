@@ -1,0 +1,481 @@
+// Package mcp is a minimal Model Context Protocol server (JSON-RPC 2.0 over stdio,
+// newline-delimited) exposing the engine as ship_* tools. Standard library only.
+package mcp
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/iD024/ship/internal/engine"
+)
+
+const defaultProtocol = "2025-06-18"
+
+// Server serves one stdio connection.
+type Server struct {
+	E   *engine.Engine
+	out io.Writer
+	wmu sync.Mutex
+
+	mu      sync.Mutex
+	cancels map[string]context.CancelFunc // request id -> cancel
+	runs    map[string]*bgRun
+	wg      sync.WaitGroup
+}
+
+type bgRun struct {
+	done   chan struct{}
+	out    *engine.RunOutput
+	err    error
+	cancel context.CancelFunc
+	item   string
+}
+
+type request struct {
+	JSONRPC string          `json:"jsonrpc"`
+	ID      json.RawMessage `json:"id,omitempty"`
+	Method  string          `json:"method"`
+	Params  json.RawMessage `json:"params,omitempty"`
+}
+
+type response struct {
+	JSONRPC string          `json:"jsonrpc"`
+	ID      json.RawMessage `json:"id"`
+	Result  any             `json:"result,omitempty"`
+	Error   *rpcError       `json:"error,omitempty"`
+}
+
+type rpcError struct {
+	Code    int    `json:"code"`
+	Message string `json:"message"`
+}
+
+// New returns a server for e.
+func New(e *engine.Engine) *Server {
+	return &Server{E: e, cancels: map[string]context.CancelFunc{}, runs: map[string]*bgRun{}}
+}
+
+// Serve reads requests from in until EOF, then cancels running commands and returns.
+func (s *Server) Serve(in io.Reader, out io.Writer) error {
+	s.out = out
+	sc := bufio.NewScanner(in)
+	sc.Buffer(make([]byte, 1<<20), 16<<20)
+	for sc.Scan() {
+		line := strings.TrimSpace(sc.Text())
+		if line == "" {
+			continue
+		}
+		var req request
+		if err := json.Unmarshal([]byte(line), &req); err != nil {
+			s.send(response{JSONRPC: "2.0", ID: json.RawMessage("null"), Error: &rpcError{-32700, "parse error"}})
+			continue
+		}
+		s.dispatch(req)
+	}
+	// Client went away: stop every command this server started (no orphans).
+	s.mu.Lock()
+	for _, r := range s.runs {
+		r.cancel()
+	}
+	for _, c := range s.cancels {
+		c()
+	}
+	s.mu.Unlock()
+	done := make(chan struct{})
+	go func() { s.wg.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+	}
+	return sc.Err()
+}
+
+func (s *Server) send(r response) {
+	b, _ := json.Marshal(r)
+	s.wmu.Lock()
+	defer s.wmu.Unlock()
+	s.out.Write(append(b, '\n'))
+}
+
+func (s *Server) reply(id json.RawMessage, result any) {
+	s.send(response{JSONRPC: "2.0", ID: id, Result: result})
+}
+
+func (s *Server) fail(id json.RawMessage, code int, msg string) {
+	s.send(response{JSONRPC: "2.0", ID: id, Error: &rpcError{code, msg}})
+}
+
+func (s *Server) dispatch(req request) {
+	isNotification := len(req.ID) == 0
+	switch req.Method {
+	case "initialize":
+		var p struct {
+			ProtocolVersion string `json:"protocolVersion"`
+		}
+		_ = json.Unmarshal(req.Params, &p)
+		v := p.ProtocolVersion
+		if v == "" {
+			v = defaultProtocol
+		}
+		s.reply(req.ID, map[string]any{
+			"protocolVersion": v,
+			"capabilities":    map[string]any{"tools": map[string]any{"listChanged": false}},
+			"serverInfo":      map[string]any{"name": s.name(), "version": engine.Version},
+			"instructions":    s.instructions(),
+		})
+	case "notifications/initialized", "initialized":
+	case "ping":
+		s.reply(req.ID, map[string]any{})
+	case "tools/list":
+		s.reply(req.ID, map[string]any{"tools": s.tools()})
+	case "tools/call":
+		ctx, cancel := context.WithCancel(context.Background())
+		key := string(req.ID)
+		s.mu.Lock()
+		s.cancels[key] = cancel
+		s.mu.Unlock()
+		s.wg.Add(1)
+		go func() {
+			defer s.wg.Done()
+			defer func() {
+				s.mu.Lock()
+				delete(s.cancels, key)
+				s.mu.Unlock()
+				cancel()
+			}()
+			defer func() {
+				if r := recover(); r != nil {
+					s.reply(req.ID, toolResult(fmt.Sprintf("internal error: %v", r), true))
+				}
+			}()
+			var p struct {
+				Name      string          `json:"name"`
+				Arguments json.RawMessage `json:"arguments"`
+			}
+			if err := json.Unmarshal(req.Params, &p); err != nil {
+				s.fail(req.ID, -32602, "invalid params")
+				return
+			}
+			start := time.Now()
+			text, isErr := s.call(ctx, p.Name, p.Arguments)
+			s.reply(req.ID, toolResult(text, isErr))
+			s.E.RecordCall(s.callItem(p.Name, p.Arguments, text), p.Name, time.Since(start), isErr)
+		}()
+	case "notifications/cancelled":
+		var p struct {
+			RequestID json.RawMessage `json:"requestId"`
+		}
+		_ = json.Unmarshal(req.Params, &p)
+		s.mu.Lock()
+		if c, ok := s.cancels[string(p.RequestID)]; ok {
+			c()
+		}
+		s.mu.Unlock()
+	default:
+		if !isNotification {
+			s.fail(req.ID, -32601, "method not found: "+req.Method)
+		}
+	}
+}
+
+// callItem names the item a tool call belonged to, for the per-item call counter.
+func (s *Server) callItem(tool string, args json.RawMessage, text string) string {
+	var in struct {
+		Item   string `json:"item"`
+		Packet string `json:"packet"`
+		RunID  string `json:"run_id"`
+	}
+	_ = json.Unmarshal(args, &in)
+	switch {
+	case in.Item != "":
+		return in.Item
+	case in.Packet != "":
+		return s.E.ItemOfPacket(in.Packet)
+	case in.RunID != "":
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if br := s.runs[in.RunID]; br != nil {
+			return br.item
+		}
+		return ""
+	case tool == "ship_start":
+		return engine.ItemIn(text)
+	}
+	return ""
+}
+
+func toolResult(text string, isErr bool) map[string]any {
+	return map[string]any{"content": []map[string]any{{"type": "text", "text": text}}, "isError": isErr}
+}
+
+func decode(raw json.RawMessage, v any) error {
+	if len(raw) == 0 {
+		return nil
+	}
+	d := json.NewDecoder(strings.NewReader(string(raw)))
+	return d.Decode(v)
+}
+
+// reviewerTools are the only tools a `ship mcp --role reviewer` server offers.
+var reviewerTools = map[string]bool{"ship_packet": true, "ship_search": true, "ship_report": true}
+
+func (s *Server) reviewer() bool { return s.E.Actor == engine.ActorReviewer }
+
+func (s *Server) name() string {
+	if s.reviewer() {
+		return "ship_review"
+	}
+	return "ship"
+}
+
+func (s *Server) instructions() string {
+	if s.reviewer() {
+		return "SHIP reviewer server. Fetch your packet with ship_packet, search the reviewed snapshot with ship_search, report once with ship_report."
+	}
+	return "SHIP engine. Use ship_start first; run every build/test command with ship_run; only ship_finish can mark work done."
+}
+
+// The Lead's server lists six tools. ship_handoff, ship_run_wait and ship_doctor (0.2.0)
+// and the reviewer tools stay callable for older skills and clients, but are not listed:
+// every listed tool costs the agent a schema read.
+func (s *Server) tools() []obj {
+	var out []obj
+	for _, t := range tools() {
+		if reviewerTools[t["name"].(string)] == s.reviewer() {
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
+// call runs one tool and returns its text.
+func (s *Server) call(ctx context.Context, name string, args json.RawMessage) (string, bool) {
+	e := s.E
+	errOut := func(err error) (string, bool) { return "Error: " + err.Error(), true }
+	if s.reviewer() && !reviewerTools[name] {
+		return "Error: the reviewer server offers only ship_packet, ship_search and ship_report", true
+	}
+	switch name {
+	case "ship_start":
+		var in engine.StartInput
+		if err := decode(args, &in); err != nil {
+			return errOut(err)
+		}
+		b, err := e.Start(ctx, in)
+		if err != nil {
+			return errOut(err)
+		}
+		return b, false
+	case "ship_status":
+		var in struct {
+			Item, Project string
+			Full          bool
+		}
+		if err := decode(args, &in); err != nil {
+			return errOut(err)
+		}
+		if in.Full && in.Item != "" {
+			b, err := e.Handoff(ctx, in.Item)
+			if err != nil {
+				return errOut(err)
+			}
+			return b, false
+		}
+		b, err := e.Status(ctx, in.Item, in.Project)
+		if err != nil {
+			return errOut(err)
+		}
+		return b, false
+	case "ship_record":
+		var in engine.RecordInput
+		if err := decode(args, &in); err != nil {
+			return errOut(err)
+		}
+		b, err := e.Record(ctx, in)
+		if err != nil {
+			return errOut(err)
+		}
+		return b, false
+	case "ship_run":
+		var in struct {
+			engine.RunInput
+			WaitS  int    `json:"wait_s"`
+			RunID  string `json:"run_id"`
+			Cancel bool   `json:"cancel"`
+		}
+		if err := decode(args, &in); err != nil {
+			return errOut(err)
+		}
+		switch {
+		case in.RunID != "":
+			return s.waitRun(ctx, in.RunID, in.WaitS, in.Cancel)
+		case strings.EqualFold(in.Criterion, engine.AllCriteria):
+			if strings.TrimSpace(in.Command) != "" {
+				return "Error: criterion=all runs each criterion's own check; leave command out (or name one criterion)", true
+			}
+			b, err := e.RunCriteria(ctx, in.Item, in.Purpose)
+			if err != nil {
+				return b + "Error: " + err.Error(), true
+			}
+			return b, false
+		}
+		return s.startRun(ctx, in.RunInput, in.WaitS)
+	case "ship_run_wait":
+		var in struct {
+			RunID  string `json:"run_id"`
+			WaitS  int    `json:"wait_s"`
+			Cancel bool   `json:"cancel"`
+		}
+		if err := decode(args, &in); err != nil {
+			return errOut(err)
+		}
+		return s.waitRun(ctx, in.RunID, in.WaitS, in.Cancel)
+	case "ship_finish":
+		var in engine.FinishInput
+		if err := decode(args, &in); err != nil {
+			return errOut(err)
+		}
+		res, handoff, err := e.Finish(ctx, in)
+		if err != nil {
+			return errOut(err)
+		}
+		return engine.RenderFinish(res, handoff), false
+	case "ship_handoff":
+		var in struct{ Item string }
+		if err := decode(args, &in); err != nil {
+			return errOut(err)
+		}
+		b, err := e.Handoff(ctx, in.Item)
+		if err != nil {
+			return errOut(err)
+		}
+		return b, false
+	case "ship_doctor":
+		return engine.Doctor(ctx, e), false
+	case "ship_review_request":
+		var in engine.ReviewRequestInput
+		if err := decode(args, &in); err != nil {
+			return errOut(err)
+		}
+		b, err := e.RequestReview(ctx, in)
+		if err != nil {
+			return errOut(err)
+		}
+		return b, strings.HasPrefix(b, "Refused")
+	case "ship_packet":
+		var in struct{ Packet string }
+		if err := decode(args, &in); err != nil {
+			return errOut(err)
+		}
+		b, err := e.ReviewPacketText(ctx, in.Packet)
+		if err != nil {
+			return errOut(err)
+		}
+		return b, false
+	case "ship_search":
+		var in engine.SearchInput
+		if err := decode(args, &in); err != nil {
+			return errOut(err)
+		}
+		b, err := e.Search(ctx, in)
+		if err != nil {
+			return errOut(err)
+		}
+		return b, false
+	case "ship_report":
+		var in engine.ReportInput
+		if err := decode(args, &in); err != nil {
+			return errOut(err)
+		}
+		b, err := e.Report(ctx, in)
+		if err != nil {
+			return errOut(err)
+		}
+		return b, false
+	}
+	return "Error: unknown tool " + name, true
+}
+
+func clampWait(w int) time.Duration {
+	if w <= 0 {
+		w = 45
+	}
+	if w > 110 {
+		w = 110
+	}
+	return time.Duration(w) * time.Second
+}
+
+// startRun starts the command in the background and waits up to wait_s for it.
+func (s *Server) startRun(reqCtx context.Context, in engine.RunInput, waitS int) (string, bool) {
+	runCtx, cancel := context.WithCancel(context.Background())
+	br := &bgRun{done: make(chan struct{}), cancel: cancel, item: in.Item}
+	started := make(chan string, 1)
+	s.wg.Add(1)
+	go func() {
+		defer s.wg.Done()
+		defer close(br.done)
+		br.out, br.err = s.E.Run(runCtx, in, func(id string) {
+			s.mu.Lock()
+			s.runs[id] = br
+			s.mu.Unlock()
+			started <- id
+		})
+	}()
+	return s.await(reqCtx, br, started, clampWait(waitS))
+}
+
+func (s *Server) await(reqCtx context.Context, br *bgRun, started chan string, wait time.Duration) (string, bool) {
+	timer := time.NewTimer(wait)
+	defer timer.Stop()
+	runID := ""
+	for {
+		select {
+		case id := <-started:
+			runID = id
+		case <-br.done:
+			if br.err != nil {
+				return "Error: " + br.err.Error(), true
+			}
+			return engine.RenderRun(br.out), br.out.Refused != ""
+		case <-reqCtx.Done():
+			br.cancel()
+			<-br.done
+			return "Cancelled: the command was stopped (process group killed).", true
+		case <-timer.C:
+			if runID == "" {
+				select {
+				case runID = <-started:
+				default:
+				}
+			}
+			return fmt.Sprintf("Still running (run_id %s). It keeps running under its deadline. Call ship_run with run_id=%s to wait for the result (add cancel=true to stop it). Don't start it again.", runID, runID), false
+		}
+	}
+}
+
+func (s *Server) waitRun(reqCtx context.Context, runID string, waitS int, cancel bool) (string, bool) {
+	s.mu.Lock()
+	br := s.runs[runID]
+	s.mu.Unlock()
+	if br == nil {
+		return "Error: no running command with run_id " + runID + " in this session. If it finished, its result is in ship_status.", true
+	}
+	if cancel {
+		br.cancel()
+		<-br.done
+		if br.out != nil {
+			return "Cancelled.\n" + engine.RenderRun(br.out), false
+		}
+		return "Cancelled.", false
+	}
+	started := make(chan string, 1)
+	started <- runID
+	return s.await(reqCtx, br, started, clampWait(waitS))
+}

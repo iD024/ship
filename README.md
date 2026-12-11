@@ -1,0 +1,146 @@
+# SHIP
+
+SHIP makes a coding agent prove its work. You give it a request with `/ship`. SHIP records what you asked for and runs the checks itself. It ties every result to the exact code that was tested. It says **done** only when that proof is still current.
+
+It is a small Go engine with an MCP server and a `/ship` skill for [Antigravity](https://antigravity.google). The engine is agent-neutral: a CLI fallback offers the same rules to agents without MCP.
+
+> Status: personal project, in daily use. Engine `0.2.5` (milestone M2.5). Linux and WSL2 only for now. Expect breaking changes before 1.0.
+
+## Why
+
+Agents claim success too easily. A test passed before the last edit, a check was skipped, or a review covered different code. Switching sessions also loses the original requirement, the rejected approaches and the reason a test is failing. SHIP keeps all of that in an event log per work item. It refuses to finish while the proof is stale.
+
+## What it does
+
+| Mode | Use it for | Ends with |
+|---|---|---|
+| **Answer** | A question. No edits. | ANSWERED |
+| **Build** | Agreed new behaviour. One acceptance criterion per behaviour, each with its own check. | VERIFIED, READY FOR REVIEW or NOT DONE |
+| **Debug** | Something is broken. First a failing check (RED), then the fix (GREEN). | VERIFIED, READY FOR REVIEW or NOT DONE |
+| **Design** | The approach isn't agreed yet. A design doc is reviewed and approved, then the item becomes Build. | DESIGN APPROVED |
+| **Review** | Review existing changes against a branch or commit, without editing. | REVIEWED |
+
+Each item also has a **risk**: routine, standard or sensitive. The agent can raise it, and the engine raises it when a change touches paths your charter marks as sensitive. Only you can lower it.
+
+- **Recorded proof.** SHIP runs the checks (`ship_run`) and records each result against a snapshot of the working tree. A later edit makes that result stale.
+- **RED before GREEN.** Debug and Build criteria need a failing run before the fix, unless the criterion says why it can't fail first.
+- **Independent review.** Standard and sensitive work goes to a separate Reviewer subagent. It sees only a frozen packet: the goal, criteria, proof, diff and callers. Findings must quote the exact lines they cite, and SHIP checks every quote.
+- **Resume anywhere.** `ship_start` resumes an open item with a short briefing: the goal, decisions, proof and next action.
+- **Guard (optional).** Workspace hooks stop an agent from editing around SHIP or running checks in its own terminal.
+- **Your decisions stay yours.** Only you can accept a review, waive a check, lower risk or extend a budget (`ship decide`).
+
+## Requirements
+
+- Linux or WSL2, with `git`
+- Go 1.27.5 or newer only if you build from source. Releases are static binaries.
+- Antigravity for the `/ship` skill and MCP integration. The CLI works on its own.
+
+## Install
+
+On Linux or WSL2, with Antigravity installed:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/iD024/ship/main/scripts/install.sh | sh
+```
+
+The script downloads the latest release for your CPU and checks its checksum. It then runs `ship connect antigravity`, which:
+
+- copies the binary to `~/.local/share/ship/bin` and links `~/.local/bin/ship` to it;
+- adds the `ship` MCP server and the `/ship` skill to Antigravity;
+- backs up every file it changes.
+
+Add `--dry-run` after `sh` (`… | sh -s -- --dry-run`) to see the changes first. Start a new Antigravity conversation afterwards so it loads SHIP.
+
+Other ways to install:
+
+- **With Go 1.27.5 or newer:** `go install github.com/iD024/ship/cmd/ship@latest && "$(go env GOPATH)/bin/ship" connect antigravity`
+- **From source:** `git clone` this repository, run `go build -o bin/ship ./cmd/ship`, then run `./bin/ship connect antigravity`.
+
+**PATH:** the MCP server keeps the PATH of the terminal you install from, and `ship_run` uses it. Make sure your project toolchains (Go, Node, Python and so on) are on PATH first. To change it later, install again.
+
+### Update
+
+Run the install command again, then start a new Antigravity conversation. `ship version` shows what you have.
+
+- The new binary is pinned next to the old one, so items keep working.
+- Repositories you opted in (below) are switched to the new binary, except ones with open items. Finish or cancel those items, then run `ship connect antigravity --project DIR` again.
+- To install a specific release, use `SHIP_VERSION=v0.2.5`, for example `curl -fsSL … | SHIP_VERSION=v0.2.5 sh`.
+
+### Uninstall
+
+`ship connect antigravity --undo` restores your Antigravity config from its backup. Your item history stays in `~/.local/share/ship` until you delete it.
+
+### Turn on the Reviewer and guard for a repository
+
+```sh
+ship connect antigravity --project path/to/repo --dry-run
+ship connect antigravity --project path/to/repo
+```
+
+This writes `.agents/hooks.json` (the guard) and `.agents/agents/ship-reviewer.md` (the isolated Reviewer) into the repository. `--undo` removes them again. The first Build, Debug or Design item also creates `.ship/project.json` and `.ship/charter.json`, which hold the done checks, sensitive paths and budgets. Commit those files.
+
+## Use
+
+Type a request and add `/ship`, or name a mode:
+
+```text
+How does the handoff note get written? /ship
+/ship debug the date label shows yesterday for UTC+5:30 users
+/ship build add a --json flag to ship status
+/ship review the changes on this branch against main
+```
+
+The agent shows the mode and risk it chose, agrees the criteria with you, records a RED, fixes, records GREEN and finishes. For small questions and quick edits, a plain prompt is cheaper than `/ship`.
+
+### CLI
+
+```sh
+ship status                 # open items in this repository
+ship status ITEM            # one item's briefing
+ship stats ITEM             # calls, runs, review rounds, packet sizes and time
+ship log ITEM               # the raw event log
+ship decide ITEM review-accept --reason "read the diff"
+ship doctor                 # environment checks
+```
+
+`ship` with no arguments prints the full usage, including the CLI fallback for agents without MCP (`ship start`, `ship run`, `ship finish`).
+
+Item data lives outside your repositories, in `~/.local/share/ship`.
+
+## How it works
+
+```text
+Antigravity Lead ──MCP──▶ ship mcp ──▶ engine ──▶ event log + snapshots + run output
+                                          ▲
+ship-reviewer subagent ──MCP (reviewer role: packet, search, report)
+```
+
+- `cmd/ship`: the CLI and `ship mcp` server. It stays thin.
+- `internal/engine`: modes, gates, proof, reviews, handoffs and stats.
+- `internal/mcp`: tool schemas. The Lead gets six tools, the Reviewer three.
+- `internal/snapshot`, `internal/record`: working-tree snapshots and append-only records.
+- `internal/connect`: the Antigravity installer and workspace hooks.
+- `assets/skill/SKILL.md`: the `/ship` skill. `assets/agents/ship-reviewer.md`: the Reviewer.
+
+## Development
+
+```sh
+go test ./...
+go vet ./...
+go test -race ./...         # for runner, concurrency or recovery changes
+```
+
+A build does not change the installed release. Run `./bin/ship connect antigravity` to install it.
+
+To publish a release, bump `Version` in `internal/engine/engine.go`, commit, and push a tag such as `v0.2.6`. The release workflow tests, builds `linux/amd64` and `linux/arm64` archives and publishes them with checksums. See [RELEASING.md](docs/RELEASING.md).
+
+More detail is in `docs/`: the [design](docs/ship-final-design.md), the [M2 guide](docs/m2-guide.md) and the [M2.5 status](docs/m25-status.md).
+
+## Roadmap
+
+- **M2.6:** smoother first runs. Parse `node --test` output, keep scratch files out of reviews, add page-level checks for UI work, mark plan steps done, and make `ship stats` useful without an item ID.
+- **M3:** team use and more agents.
+
+## License
+
+[MIT](LICENSE)
