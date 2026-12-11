@@ -22,6 +22,8 @@ Releases are GitHub Releases built by `.github/workflows/release.yml`. Users ins
    git push origin v0.2.5
    ```
 
+   Don't create the release on GitHub's Releases page: the workflow creates it, with the binaries. Tag the commit whose `Version` matches the tag (`git tag v0.2.5 <commit>`), or the version check stops the build.
+
    The `release` workflow tests and checks that the tag matches `ship version`. It builds `ship_v0.2.5_linux_amd64.tar.gz`, `…_arm64.tar.gz` and `checksums.txt`, then publishes the release with generated notes.
 6. **Try it as a user** on a machine or WSL distro without your build:
 
