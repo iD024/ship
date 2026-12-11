@@ -102,19 +102,22 @@ type State struct {
 	CriterionSeq                 map[string]int
 	Criteria                     []Criterion
 	Plan                         []Step
-	Runs                         []evidence.Record
-	RunSeq                       map[string]int // evidence id -> event seq
-	Open                         map[string]OpenRun
-	Notes                        []Note
-	Waivers                      []Note
-	LastFinish                   *FinishResult
-	LastReconcile                *Reconcile
-	BudgetHits                   []Note
-	Summary                      string
-	Events                       int
-	LastSeq                      int
-	LeaseSession                 string
-	RiskRaises                   []string
+	// PlanTracked: a step event was recorded. M2.5 stopped asking for step progress, so
+	// an untracked plan is shown without statuses instead of as all "todo".
+	PlanTracked   bool `json:"-"`
+	Runs          []evidence.Record
+	RunSeq        map[string]int // evidence id -> event seq
+	Open          map[string]OpenRun
+	Notes         []Note
+	Waivers       []Note
+	LastFinish    *FinishResult
+	LastReconcile *Reconcile
+	BudgetHits    []Note
+	Summary       string
+	Events        int
+	LastSeq       int
+	LeaseSession  string
+	RiskRaises    []string
 	// M2: design, review base and independent review.
 	Design                     string
 	DesignApproved             *DesignApproval
@@ -236,6 +239,12 @@ func Project(evs []record.Event) *State {
 			if r := s.requestByPacket(p.Packet); r != nil {
 				r.Fetched++
 			}
+		case "review_search":
+			var p struct{ Packet string }
+			_ = e.Decode(&p)
+			if r := s.requestByPacket(p.Packet); r != nil {
+				r.Searches++
+			}
 		case "review_submitted":
 			var p ReviewReport
 			_ = e.Decode(&p)
@@ -301,6 +310,7 @@ func Project(evs []record.Event) *State {
 		case "step":
 			var p Step
 			_ = e.Decode(&p)
+			s.PlanTracked = true
 			for i := range s.Plan {
 				if s.Plan[i].ID == p.ID {
 					s.Plan[i].Status = p.Status

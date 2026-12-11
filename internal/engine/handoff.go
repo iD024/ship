@@ -73,7 +73,7 @@ func nextAction(s *State, c policy.Charter, snap string) string {
 	}
 	step := ""
 	for _, p := range s.Plan {
-		if p.Status == "doing" || p.Status == "todo" {
+		if s.PlanTracked && (p.Status == "doing" || p.Status == "todo") {
 			step = fmt.Sprintf(" (plan step %s: %s)", p.ID, p.Title)
 			break
 		}
@@ -278,7 +278,11 @@ func RenderBriefing(s *State, c policy.Charter, snap string, extra []string) str
 	if len(s.Plan) > 0 {
 		var ps []string
 		for _, p := range s.Plan {
-			ps = append(ps, fmt.Sprintf("%s %s (%s)", p.ID, clip(p.Title, 50), p.Status))
+			if s.PlanTracked {
+				ps = append(ps, fmt.Sprintf("%s %s (%s)", p.ID, clip(p.Title, 50), p.Status))
+			} else {
+				ps = append(ps, fmt.Sprintf("%s %s", p.ID, clip(p.Title, 50)))
+			}
 		}
 		fmt.Fprintf(&b, "Plan: %s\n", strings.Join(firstN(ps, 8), "; "))
 	}
@@ -358,8 +362,15 @@ func renderHandoffAt(s *State, c policy.Charter, snap, tree string) string {
 	if len(s.Plan) == 0 {
 		b.WriteString("No written plan.\n")
 	}
+	if len(s.Plan) > 0 && !s.PlanTracked {
+		b.WriteString("Step progress isn't tracked; the criteria's proof shows how far the work got.\n")
+	}
 	for _, p := range s.Plan {
-		fmt.Fprintf(&b, "- [%s] %s %s\n", p.Status, p.ID, p.Title)
+		if s.PlanTracked {
+			fmt.Fprintf(&b, "- [%s] %s %s\n", p.Status, p.ID, p.Title)
+		} else {
+			fmt.Fprintf(&b, "- %s %s\n", p.ID, p.Title)
+		}
 	}
 
 	b.WriteString("\n## 4. What changed, and what is not saved\n")

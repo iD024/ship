@@ -3,6 +3,7 @@ package policy
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -71,5 +72,20 @@ func TestCharterDefaultsAndDetect(t *testing.T) {
 	c, exists, err = Load(d)
 	if err != nil || !exists || c.Budgets.MaxRuns != 5 || c.Budgets.MaxSameFailure != 3 || c.DoneChecks[0].Command != "make test" {
 		t.Fatalf("%+v %v %v", c, exists, err)
+	}
+}
+
+func TestScratchDefaultsAndApproval(t *testing.T) {
+	base, _ := Parse([]byte(`{"schema":"ship.charter/1","done_checks":[]}`))
+	if strings.Join(base.Scratch, ",") != strings.Join(DefaultScratch, ",") {
+		t.Fatalf("absent scratch = %v", base.Scratch)
+	}
+	none, _ := Parse([]byte(`{"schema":"ship.charter/1","done_checks":[],"scratch":[]}`))
+	if none.Scratch == nil || len(none.Scratch) != 0 || none.RequiresApproval(base) {
+		t.Fatalf("explicit [] must mean no scratch and need no approval: %v", none.Scratch)
+	}
+	more, _ := Parse([]byte(`{"schema":"ship.charter/1","done_checks":[],"scratch":["notes/**","src/**"]}`))
+	if !more.RequiresApproval(base) {
+		t.Fatal("a new scratch glob hides files from proof: it needs approval")
 	}
 }

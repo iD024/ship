@@ -1,6 +1,9 @@
 package evidence
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestParsersAndVerdicts(t *testing.T) {
 	cases := []struct {
@@ -27,6 +30,11 @@ func TestParsersAndVerdicts(t *testing.T) {
 		{"flutter compile", "flutter test", "Failed to load \"/x/a_test.dart\": Compilation failed\n00:01 +0 -1: Some tests failed.\n", 1, Error, 1},
 		{"cargo", "cargo test", "test result: FAILED. 3 passed; 1 failed; 0 ignored; 0 measured\n", 101, Fail, 1},
 		{"test main failure", "go test ./...", "FAIL example.com/project 0.1s", 1, Error, 0},
+		{"node spec fail", "node --test", nodeSpecFail, 1, Fail, 1},
+		{"node tap fail", "node --test --test-reporter=tap test/", nodeTAPFail, 1, Fail, 1},
+		{"node via npm pass", "npm test", nodeSpecPass, 0, Pass, 0},
+		{"node load error", "node --test", nodeLoadError, 1, Error, 1},
+		{"node none selected", "node --test --test-name-pattern nope", "ℹ tests 0\nℹ suites 0\nℹ pass 0\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 30.1\n", 0, NoTests, 0},
 		{"missing executable", "missing", "not found", 127, Error, 0},
 		{"unknown pass", "make check", "all good\n", 0, Pass, 0},
 		{"unknown fail", "make check", "boom\n", 2, Fail, 0},
@@ -79,5 +87,96 @@ func TestSignatureStableAcrossTimings(t *testing.T) {
 	}
 	if CommandKey("go  test ./...", ".") != CommandKey("go test ./...", ".") {
 		t.Fatal("whitespace must not change command identity")
+	}
+}
+
+// Real node v26 output, with stack frames trimmed.
+const nodeSpecFail = `✔ adds (0.603519ms)
+✖ counts items (0.574854ms)
+﹣ later (0.071787ms) # SKIP
+ℹ tests 3
+ℹ suites 0
+ℹ pass 1
+ℹ fail 1
+ℹ cancelled 0
+ℹ skipped 1
+ℹ todo 0
+ℹ duration_ms 41.022813
+
+✖ failing tests:
+
+test at a.test.mjs:4:1
+✖ counts items (0.574854ms)
+  AssertionError [ERR_ASSERTION]: 3 == 4
+`
+
+const nodeTAPFail = `TAP version 13
+# Subtest: adds
+ok 1 - adds
+  ---
+  duration_ms: 0.6
+  ...
+# Subtest: counts items
+not ok 2 - counts items
+  ---
+  failureType: 'testCodeFailure'
+  error: '3 == 4'
+  ...
+# Subtest: later
+ok 3 - later # SKIP
+1..3
+# tests 3
+# suites 0
+# pass 1
+# fail 1
+# cancelled 0
+# skipped 1
+# todo 0
+# duration_ms 42.557658
+`
+
+const nodeSpecPass = `> todo@1.0.0 test
+> node --test
+
+✔ adds (0.471312ms)
+ℹ tests 1
+ℹ suites 0
+ℹ pass 1
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 41.304629
+`
+
+const nodeLoadError = `Error [ERR_MODULE_NOT_FOUND]: Cannot find module '/repo/missing.mjs' imported from /repo/b.test.mjs
+  code: 'ERR_MODULE_NOT_FOUND',
+✖ b.test.mjs (24.360396ms)
+ℹ tests 1
+ℹ suites 0
+ℹ pass 0
+ℹ fail 1
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 29.883829
+
+✖ failing tests:
+
+test at b.test.mjs:1:1
+✖ b.test.mjs (24.360396ms)
+  'test failed'
+`
+
+func TestNodeFailingNames(t *testing.T) {
+	for _, out := range []string{nodeSpecFail, nodeTAPFail} {
+		tc := ParseTests("node --test", out, 1)
+		if tc.Runner != "node" || tc.Selected != 3 || tc.Skipped != 1 || strings.Join(tc.Failing, ",") != "counts items" {
+			t.Errorf("tests = %+v", tc)
+		}
+		r := Record{Source: "engine", Purpose: "red", Criterion: "AC1", Verdict: Classify("exited", 1, tc), Exit: 1, Tests: tc}
+		if !IsValidRed(r) {
+			t.Errorf("a failing node test must be a valid RED: %+v", r)
+		}
 	}
 }

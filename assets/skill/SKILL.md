@@ -10,7 +10,7 @@ The `ship` engine decides facts (what passed, on which code, whether work is don
 ## Rules
 
 1. **`ship_start` first**, before reading code (`project` = absolute repo path).
-2. **No terminal.** Every build, test or script goes through `ship_run`; look around with file tools.
+2. **No terminal.** Every build, test or script goes through `ship_run`; create, edit and delete files with file tools, never with commands. Read a `ship_*` schema only just before its first use.
 3. **Only `ship_finish` marks work done.** Report its result as it is.
 4. **Don't repeat a failing command unchanged.** After two identical failures, change approach.
 5. **A refused command**: ask the user; retry with `approval` = their exact words only after their yes.
@@ -31,7 +31,7 @@ The `ship` engine decides facts (what passed, on which code, whether work is don
 3. **Criteria in one call:** `ship_record(kind=criteria, criteria=[…], steps=[…] optional)`. One criterion per observable behaviour; `check` = the narrowest test command; `expect_red: true` for behaviour (Debug: AC1 is the reproduction). Plan steps are optional; never mark step progress.
 4. **RED:** write the failing tests, then `ship_run(criterion="all", purpose="red")`. It must be a parsed test failure.
 5. **GREEN:** implement, then `ship_run(criterion="all")`.
-6. **UI work** (HTML, CSS, front-end code): load `taste-skill` before building the UI and `web-design-guidelines` before finishing; fix what it finds.
+6. **UI work** (HTML, CSS, front-end code): one criterion must load the real page and run its script (jsdom or Playwright), not only unit tests. Load `taste-skill` before building the UI and `web-design-guidelines` before finishing; fix what it finds.
 7. **Review (standard and sensitive only):** `ship_review_request` (it reruns stale checks itself), invoke `ship-reviewer` with exactly the message it returns, then wait for the subagent's message without polling or editing files.
 8. `ship_finish(summary)`. It reruns stale checks and done checks, scans for secrets and reports the review result.
 
@@ -41,7 +41,7 @@ SHIP's RED → GREEN → `ship_finish` replaces Superpowers' `test-driven-develo
 
 - **pass / pass_with_caveats** → `ship_finish` now. Don't fix P2/P3 caveats in this item (any edit voids the review); list them for the user as follow-ups.
 - **fail** → fix the blocking findings, then `ship_review_request` again: the next Reviewer sees only what changed. Contest or escalate with `ship_record(kind=finding)`; only the owner dismisses a finding.
-- Reviewer timed out twice → `ship_finish`; the owner reviews.
+- **NO PACKET** (the Reviewer couldn't see its tools) → invoke `ship-reviewer` once more with the same message. Again NO PACKET, or timed out twice → `ship_finish`, and tell the user the Reviewer didn't connect (`ship stats` shows why); the owner reviews.
 
 ## Answer, Design, Review
 

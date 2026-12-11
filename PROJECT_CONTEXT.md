@@ -1,12 +1,12 @@
 # SHIP project context and roadmap to Keel
 
-**12 December 2026 · `m25-lighter` (M2 hardening and M2.5 committed) · Engine `0.2.5`**
+**12 December 2026 · `m26` on the public `main` · Engine `0.2.6`**
 
 Prepared by OpenAI Codex from the owner’s project discussions, Claude’s consolidated design, and the Arch Linux checkout. This is a dated handoff. Later code, tests and user decisions can supersede it.
 
 ## Current baseline
 
-**M1 is committed at `535eed4`. The M2 implementation is committed at `3ae344b`. M2 hardening is committed at `558cf0a` and M2.5 on top of it; 0.2.5 is the installed release.** The [M2 status](docs/m2-status.md) records automated acceptance and limits. M2.5 (lighter /ship: six Lead tools, one-call proof, cosmetic-edit tolerance, delta reviews, a 5 KB skill) is described in the [M2.5 status](docs/m25-status.md). Answer and Review can start without writing repository configuration. Review freezes the starting tree against the chosen base. Build, Debug and Design still require current evidence. The [probe notes](docs/m2-probes.md) separate observed host behaviour from outstanding App checks.
+**M1 is committed at `535eed4`. The M2 implementation is committed at `3ae344b`. M2 hardening and M2.5 are committed; 0.2.5 is the installed release. The public history starts at one squashed `main` commit (SHIP 0.2.5); the old history stays local in `archive/main`, `m2-guard-review` and `m25-lighter`. M2.6 (0.2.6) is on `m26`; see the [M2.6 status](docs/m26-status.md).** The [M2 status](docs/m2-status.md) records automated acceptance and limits. M2.5 (lighter /ship: six Lead tools, one-call proof, cosmetic-edit tolerance, delta reviews, a 5 KB skill) is described in the [M2.5 status](docs/m25-status.md). Answer and Review can start without writing repository configuration. Review freezes the starting tree against the chosen base. Build, Debug and Design still require current evidence. The [probe notes](docs/m2-probes.md) separate observed host behaviour from outstanding App checks.
 
 | Question | Current answer |
 |---|---|

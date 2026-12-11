@@ -64,8 +64,10 @@ const (
 	maxDiffBytes         = 120 << 10
 	// packetDiffBytes caps the diff in a review packet; the Reviewer searches the rest.
 	packetDiffBytes = 30 << 10
-	maxFindings     = 50
-	citationDrift   = 5
+	// maxSearches is each packet's ship_search budget.
+	maxSearches   = 15
+	maxFindings   = 50
+	citationDrift = 5
 )
 
 // Finding is one problem reported by a Reviewer.
@@ -105,6 +107,7 @@ type ReviewRequest struct {
 	Digest    string    `json:"digest"`
 	Seq       int       `json:"-"`
 	Fetched   int       `json:"-"` // times the packet was fetched
+	Searches  int       `json:"-"` // ship_search calls on the packet
 	// Carried lists later snapshots that differ from the reviewed one only cosmetically
 	// (blank lines, trailing whitespace, line endings); the review covers them too.
 	Carried []string `json:"-"`
@@ -866,6 +869,33 @@ func (e *Engine) Search(ctx context.Context, in SearchInput) (string, error) {
 	if strings.TrimSpace(in.Pattern) == "" {
 		return "", errors.New("pattern is required")
 	}
+	// M2.6: a Reviewer made 56 searches over three rounds for a 4-file change. Each packet
+	// gets maxSearches; then the Reviewer reports with what it has.
+	_, dir, err := e.findItem(p.Item)
+	if err != nil {
+		return "", err
+	}
+	lg, err := record.Open(dir, p.Item)
+	if err != nil {
+		return "", err
+	}
+	lg.Now = e.Now
+	e.searchMu.Lock()
+	defer e.searchMu.Unlock()
+	evs, _, err := lg.Events()
+	if err != nil {
+		return "", err
+	}
+	used := 0
+	if r := Project(evs).requestByPacket(p.ID); r != nil {
+		used = r.Searches
+	}
+	if used >= maxSearches {
+		return "", fmt.Errorf("search budget used (%d searches on %s): report now with ship_report. Name anything you could not check in a finding or the summary", maxSearches, p.ID)
+	}
+	if _, err := lg.AppendSide(e.Session, e.Actor, "review_search", p.Snapshot, map[string]string{"packet": p.ID}); err != nil {
+		return "", err
+	}
 	var paths []string
 	if in.Path != "" {
 		paths = []string{in.Path}
@@ -956,7 +986,11 @@ func (e *Engine) Report(ctx context.Context, in ReportInput) (string, error) {
 		cosmetic, _ = snapshot.Cosmetic(ctx, h.st.Root, p.Tree, snap.Tree)
 	}
 	if snap.ID != p.Snapshot && !req.covers(snap.ID) && !cosmetic {
-		return reject("files changed since the packet was made (" + p.Snapshot + " → " + snap.ID + "); the review would not describe the current code. The Lead must request a new review")
+		changed := "files"
+		if files, err := snapshot.ChangedFiles(ctx, h.st.Root, p.Tree, snap.Tree); err == nil && len(files) > 0 {
+			changed = listFiles(files, 8)
+		}
+		return reject(changed + " changed since the packet was made (" + p.Snapshot + " → " + snap.ID + "); the review would not describe the current code. The Lead must request a new review. Notes saved under notes/ or scratch/, or named *.notes.md, don't count while untracked")
 	}
 	in.Verdict = strings.ToLower(strings.TrimSpace(in.Verdict))
 	if in.Verdict != "pass" && in.Verdict != "pass_with_caveats" && in.Verdict != "fail" {
@@ -1114,4 +1148,12 @@ func (s *State) reviewFinding(id string) *Finding {
 		}
 	}
 	return match
+}
+
+// listFiles names up to n files, then how many more.
+func listFiles(files []string, n int) string {
+	if len(files) <= n {
+		return strings.Join(files, ", ")
+	}
+	return strings.Join(files[:n], ", ") + fmt.Sprintf(" and %d more", len(files)-n)
 }

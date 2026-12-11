@@ -2,6 +2,7 @@ package engine
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -11,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/iD024/ship/internal/fsx"
 	"github.com/iD024/ship/internal/record"
 )
 
@@ -58,6 +60,91 @@ func (e *Engine) RecordCall(item, tool string, d time.Duration, isErr bool) {
 	}
 	defer f.Close()
 	f.Write(append(b, '\n'))
+}
+
+// serversFile logs MCP server starts and tool lists, so `ship stats` can tell a Reviewer
+// that never connected from one that connected and didn't fetch its packet.
+const serversFile = "servers.jsonl"
+
+type serverLine struct {
+	TS    time.Time `json:"ts"`
+	Role  string    `json:"role"`
+	Event string    `json:"event"` // initialize | tools_list
+	PID   int       `json:"pid"`
+	Tools int       `json:"tools,omitempty"`
+}
+
+// RecordServer logs one MCP server event. Best-effort, like RecordCall; the log is
+// rotated once it passes maxCallsBytes.
+func (e *Engine) RecordServer(event string, tools int) {
+	role := e.Actor
+	if role == "" {
+		role = "lead"
+	}
+	b, err := json.Marshal(serverLine{TS: e.Now().UTC(), Role: role, Event: event, PID: os.Getpid(), Tools: tools})
+	if err != nil {
+		return
+	}
+	if fsx.MkdirPrivate(e.Home) != nil {
+		return
+	}
+	p := filepath.Join(e.Home, serversFile)
+	if fi, err := os.Stat(p); err == nil && fi.Size() > maxCallsBytes {
+		os.Rename(p, p+".1")
+	}
+	f, err := os.OpenFile(p, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	if err != nil {
+		return
+	}
+	defer f.Close()
+	f.Write(append(b, '\n'))
+}
+
+func (e *Engine) readServers() []serverLine {
+	var out []serverLine
+	for _, p := range []string{filepath.Join(e.Home, serversFile+".1"), filepath.Join(e.Home, serversFile)} {
+		f, err := os.Open(p)
+		if err != nil {
+			continue
+		}
+		sc := bufio.NewScanner(f)
+		for sc.Scan() {
+			var l serverLine
+			if json.Unmarshal(sc.Bytes(), &l) == nil && !l.TS.IsZero() {
+				out = append(out, l)
+			}
+		}
+		f.Close()
+	}
+	return out
+}
+
+// reviewerSeen explains, for a packet nobody fetched, whether a Reviewer server started
+// in [from, to).
+func reviewerSeen(servers []serverLine, from, to time.Time) string {
+	logging, started, listed := false, false, false
+	for _, l := range servers {
+		if !l.TS.After(from) {
+			logging = true
+			continue
+		}
+		if !to.IsZero() && !l.TS.Before(to) {
+			continue
+		}
+		if l.Role == ActorReviewer {
+			started = started || l.Event == "initialize"
+			listed = listed || l.Event == "tools_list" && l.Tools > 0
+		}
+	}
+	switch {
+	case listed:
+		return "a Reviewer server started and listed its tools, but the subagent never fetched the packet"
+	case started:
+		return "a Reviewer server started but was never asked for its tools, so the subagent didn't see them"
+	case logging:
+		return "no Reviewer server started: Antigravity didn't connect the Reviewer's SHIP server"
+	}
+	return "the server log has no entries from before the request, so SHIP can't tell whether the Reviewer connected"
 }
 
 // ItemOfPacket returns the item a review packet belongs to, or "".
@@ -160,10 +247,91 @@ func (e *Engine) Stats(item string) (string, error) {
 	if len(sizes) > 0 {
 		fmt.Fprintf(&b, "Review packets: %d KB in all (%s).\n", sum>>10, strings.Join(sizes, ", "))
 	}
+	var servers []serverLine
+	for i, r := range st.Reviews {
+		if !r.Dedicated {
+			continue
+		}
+		if r.Fetched > 0 {
+			fmt.Fprintf(&b, "Reviewer on %s: fetched the packet %d time(s), %d search(es).\n", r.Packet, r.Fetched, r.Searches)
+			continue
+		}
+		if servers == nil {
+			servers = e.readServers()
+		}
+		var from, to time.Time
+		for _, ev := range evs {
+			if ev.Seq == r.Seq {
+				from = ev.TS
+			}
+			if i+1 < len(st.Reviews) && ev.Seq == st.Reviews[i+1].Seq {
+				to = ev.TS
+			}
+		}
+		fmt.Fprintf(&b, "Reviewer on %s: never fetched the packet; %s.\n", r.Packet, reviewerSeen(servers, from, to))
+	}
 	if st.LastFinish != nil {
 		fmt.Fprintf(&b, "Finish attempts: %d; last result: %s.\n", kinds["finish_attempt"], st.LastFinish.Status)
 	}
 	return b.String(), nil
+}
+
+// ProjectStats is `ship stats` without an item: the newest item of the repository at
+// project in full, or with all set one line per item.
+func (e *Engine) ProjectStats(ctx context.Context, project string, all bool) (string, error) {
+	_, pid, _, err := e.ensureProject(ctx, project, false)
+	if err != nil {
+		return "", err
+	}
+	items, err := e.ListItems(pid)
+	if err != nil {
+		return "", err
+	}
+	if len(items) == 0 {
+		return "No SHIP items in this repository yet.\n", nil
+	}
+	if !all {
+		out, err := e.Stats(items[0].Item)
+		if err != nil {
+			return "", err
+		}
+		return "Newest item in this repository (`ship stats --all` lists every item, `ship stats ITEM` shows one):\n" + out, nil
+	}
+	var b strings.Builder
+	b.WriteString("Items, newest first: status, SHIP calls, commands, review rounds, time.\n")
+	for _, it := range items {
+		fmt.Fprintf(&b, "- %s  %s/%s/%s  %s  %q\n", it.Item, it.Mode, it.Risk, it.Status, e.costLine(it.Item), clip(strings.Join(strings.Fields(it.Request), " "), 60))
+	}
+	return b.String(), nil
+}
+
+// costLine is one item's cost in a few words.
+func (e *Engine) costLine(item string) string {
+	_, dir, err := e.findItem(item)
+	if err != nil {
+		return "?"
+	}
+	lg, err := record.Open(dir, item)
+	if err != nil {
+		return "?"
+	}
+	evs, _, err := lg.Events()
+	if err != nil || len(evs) == 0 {
+		return "?"
+	}
+	st := Project(evs)
+	_, calls, _ := readCalls(filepath.Join(dir, callsFile))
+	c := "calls ?"
+	if calls > 0 {
+		c = fmt.Sprintf("%d calls", calls)
+	}
+	rounds := 0
+	for _, r := range st.Reviews {
+		if st.reportFor(r.Packet) != nil {
+			rounds++
+		}
+	}
+	return fmt.Sprintf("%s, %d commands, %d rounds, %s", c, len(st.Runs), rounds, evs[len(evs)-1].TS.Sub(evs[0].TS).Round(time.Second))
 }
 
 func readCalls(p string) (map[string]int, int, int) {

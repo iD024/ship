@@ -33,14 +33,20 @@ type Budgets struct {
 
 // Charter is the project's rulebook. Only the user edits it.
 type Charter struct {
-	Schema       string   `json:"schema"`
-	DoneChecks   []Check  `json:"done_checks"`
-	ExtraInputs  []string `json:"extra_inputs,omitempty"`
-	EnvKeys      []string `json:"env_keys,omitempty"`
-	Sensitive    []string `json:"sensitive"`
+	Schema      string   `json:"schema"`
+	DoneChecks  []Check  `json:"done_checks"`
+	ExtraInputs []string `json:"extra_inputs,omitempty"`
+	EnvKeys     []string `json:"env_keys,omitempty"`
+	Sensitive   []string `json:"sensitive"`
+	// Scratch globs name untracked notes that never enter a snapshot, so saving them can't
+	// void proof or a review. Absent means DefaultScratch; [] means none.
+	Scratch      []string `json:"scratch"`
 	SecretsAllow []string `json:"secrets_allow,omitempty"`
 	Budgets      Budgets  `json:"budgets"`
 }
+
+// DefaultScratch are untracked paths left out of snapshots.
+var DefaultScratch = []string{"notes/**", "scratch/**", "**/*.notes.md"}
 
 // DefaultSensitive are globs that raise risk to Sensitive.
 var DefaultSensitive = []string{
@@ -80,6 +86,9 @@ func Parse(b []byte) (Charter, error) {
 	if c.Sensitive == nil {
 		c.Sensitive = DefaultSensitive
 	}
+	if c.Scratch == nil {
+		c.Scratch = DefaultScratch
+	}
 	d := DefaultBudgets
 	if c.Budgets.MaxRuns <= 0 {
 		c.Budgets.MaxRuns = d.MaxRuns
@@ -104,7 +113,7 @@ func Parse(b []byte) (Charter, error) {
 
 // RequiresApproval reports whether c relaxes the approved baseline: a done check removed
 // or changed, a budget raised, an env key, extra input or sensitive glob removed, or a
-// secrets allowance added. Strengthening changes (added checks, inputs and sensitive
+// secrets allowance or scratch glob added. Strengthening changes (added checks, inputs and sensitive
 // globs, lower budgets) take effect without approval; only the baseline is protected.
 func (c Charter) RequiresApproval(base Charter) bool {
 	for _, b := range base.DoneChecks {
@@ -118,7 +127,8 @@ func (c Charter) RequiresApproval(base Charter) bool {
 		return true
 	}
 	return !containsAll(c.EnvKeys, base.EnvKeys) || !containsAll(c.ExtraInputs, base.ExtraInputs) ||
-		!containsAll(c.Sensitive, base.Sensitive) || !containsAll(base.SecretsAllow, c.SecretsAllow)
+		!containsAll(c.Sensitive, base.Sensitive) || !containsAll(base.SecretsAllow, c.SecretsAllow) ||
+		!containsAll(base.Scratch, c.Scratch)
 }
 
 func containsAll(set, required []string) bool {

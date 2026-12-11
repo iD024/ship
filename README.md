@@ -4,7 +4,7 @@ SHIP makes a coding agent prove its work. You give it a request with `/ship`. SH
 
 It is a small Go engine with an MCP server and a `/ship` skill for [Antigravity](https://antigravity.google). The engine is agent-neutral: a CLI fallback offers the same rules to agents without MCP.
 
-> Status: personal project, in daily use. Engine `0.2.5` (milestone M2.5). Linux and WSL2 only for now. Expect breaking changes before 1.0.
+> Status: personal project, in daily use. Engine `0.2.6` (milestone M2.6). Linux and WSL2 only for now. Expect breaking changes before 1.0.
 
 ## Why
 
@@ -77,7 +77,7 @@ ship connect antigravity --project path/to/repo --dry-run
 ship connect antigravity --project path/to/repo
 ```
 
-This writes `.agents/hooks.json` (the guard) and `.agents/agents/ship-reviewer.md` (the isolated Reviewer) into the repository. `--undo` removes them again. The first Build, Debug or Design item also creates `.ship/project.json` and `.ship/charter.json`, which hold the done checks, sensitive paths and budgets. Commit those files.
+This writes `.agents/hooks.json` (the guard) and `.agents/agents/ship-reviewer.md` (the isolated Reviewer) into the repository. `--undo` removes them again. The first Build, Debug or Design item also creates `.ship/project.json` and `.ship/charter.json`, which hold the done checks, sensitive paths, scratch paths and budgets. Commit those files. Keep your own notes under `notes/` or `scratch/`, or name them `*.notes.md`: while untracked, they never void proof or a review.
 
 ## Use
 
@@ -97,7 +97,9 @@ The agent shows the mode and risk it chose, agrees the criteria with you, record
 ```sh
 ship status                 # open items in this repository
 ship status ITEM            # one item's briefing
-ship stats ITEM             # calls, runs, review rounds, packet sizes and time
+ship stats                  # the newest item's calls, runs, review rounds and time
+ship stats --all            # one line per item
+ship stats ITEM             # one item
 ship log ITEM               # the raw event log
 ship decide ITEM review-accept --reason "read the diff"
 ship doctor                 # environment checks
@@ -134,11 +136,11 @@ A build does not change the installed release. Run `./bin/ship connect antigravi
 
 To publish a release, bump `Version` in `internal/engine/engine.go`, commit, and push a tag such as `v0.2.6`. The release workflow tests, builds `linux/amd64` and `linux/arm64` archives and publishes them with checksums. See [RELEASING.md](docs/RELEASING.md).
 
-More detail is in `docs/`: the [design](docs/ship-final-design.md), the [M2 guide](docs/m2-guide.md) and the [M2.5 status](docs/m25-status.md).
+More detail is in `docs/`: the [design](docs/ship-final-design.md), the [M2 guide](docs/m2-guide.md) and the [M2.5 status](docs/m25-status.md) and the [M2.6 status](docs/m26-status.md).
 
 ## Roadmap
 
-- **M2.6:** smoother first runs. Parse `node --test` output, keep scratch files out of reviews, add page-level checks for UI work, mark plan steps done, and make `ship stats` useful without an item ID.
+- **M2.6 (0.2.6):** notes under `notes/` or `scratch/` stay out of reviews, `node --test` is parsed, UI work needs a real-page check, the Reviewer's connection is logged, and `ship stats` works without an item id.
 - **M3:** team use and more agents.
 
 ## License

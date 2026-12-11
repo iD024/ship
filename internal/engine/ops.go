@@ -114,7 +114,7 @@ func (e *Engine) Start(ctx context.Context, in StartInput) (string, error) {
 		return "", err
 	}
 	h.policyPending = h.charter.RequiresApproval(base)
-	snap, err := snapshot.Compute(ctx, root, h.charter.ExtraInputs, e.tmpDir())
+	snap, err := snapshot.Compute(ctx, root, h.charter.ExtraInputs, h.charter.Scratch, e.tmpDir())
 	if err != nil {
 		return "", err
 	}
@@ -690,7 +690,15 @@ func (h *handle) execute(ctx context.Context, cmd, dir, rel string, in RunInput,
 	rec.Signature = evidence.Signature(verdict, tests, tail)
 	var notes []string
 	if aerr == nil && after.ID != before.ID {
-		notes = append(notes, "The command changed the tree while running (e.g. formatting or generated files); this result is already stale for the new tree.")
+		changed := ""
+		if files, err := snapshot.ChangedFiles(ctx, h.st.Root, before.Tree, after.Tree); err == nil && len(files) > 0 {
+			changed = " (" + listFiles(files, 8) + ")"
+		}
+		if in.Purpose == "explore" {
+			notes = append(notes, "This look-around run changed files"+changed+". Look-around runs are for reading: create, edit and delete files with the file tools, so the user sees each change.")
+		} else {
+			notes = append(notes, "The command changed the tree while running"+changed+" (e.g. formatting or generated files); this result is already stale for the new tree.")
+		}
 	}
 	if res.Survivors > 0 {
 		notes = append(notes, fmt.Sprintf("%d background process(es) were still running after the command ended; SHIP stopped them.", res.Survivors))

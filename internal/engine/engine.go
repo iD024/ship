@@ -22,7 +22,7 @@ import (
 )
 
 // Version of the engine.
-const Version = "0.2.5"
+const Version = "0.2.6"
 
 // Engine holds the store location and this process's session identity.
 type Engine struct {
@@ -34,6 +34,8 @@ type Engine struct {
 	Now      func() time.Time
 
 	busy sync.Map // item ID -> operation name, for mutations in progress in this session
+	// searchMu serializes the search budget check and its count.
+	searchMu sync.Mutex
 }
 
 // begin reserves an item for one mutation in this session. The lease fences other
@@ -153,7 +155,7 @@ func (e *Engine) ensureProject(ctx context.Context, path string, writable bool) 
 	if _, exists, err := policy.Load(root); writable && err != nil {
 		return "", "", nil, err
 	} else if !exists && writable {
-		c := policy.Charter{Schema: policy.CharterSchema, DoneChecks: policy.Detect(root), Sensitive: policy.DefaultSensitive, Budgets: policy.DefaultBudgets}
+		c := policy.Charter{Schema: policy.CharterSchema, DoneChecks: policy.Detect(root), Sensitive: policy.DefaultSensitive, Scratch: policy.DefaultScratch, Budgets: policy.DefaultBudgets}
 		if c.DoneChecks == nil {
 			c.DoneChecks = []policy.Check{}
 		}
@@ -386,7 +388,7 @@ func (h *handle) warning() string {
 }
 
 func (h *handle) snapshot(ctx context.Context) (snapshot.Snapshot, error) {
-	return snapshot.Compute(ctx, h.st.Root, h.charter.ExtraInputs, h.e.tmpDir())
+	return snapshot.Compute(ctx, h.st.Root, h.charter.ExtraInputs, h.charter.Scratch, h.e.tmpDir())
 }
 
 // ItemSummary is one row of a project listing.

@@ -339,7 +339,7 @@ func checkDecision(evs []Event, after int) error {
 		return ErrDecisionChanged
 	}
 	for _, ev := range evs[after:] {
-		if ev.Kind != "review_packet_fetched" && ev.Kind != "review_rejected" {
+		if ev.Kind != "review_packet_fetched" && ev.Kind != "review_rejected" && ev.Kind != "review_search" {
 			return ErrDecisionChanged
 		}
 	}
@@ -349,7 +349,7 @@ func checkDecision(evs []Event, after int) error {
 var ErrDecisionChanged = errors.New("item changed during evaluation; check ship_status and retry")
 
 // SideKinds are the only events a non-holder may append (see AppendSide).
-var SideKinds = map[string]bool{"review_packet_fetched": true, "review_submitted": true, "review_rejected": true}
+var SideKinds = map[string]bool{"review_packet_fetched": true, "review_search": true, "review_submitted": true, "review_rejected": true}
 
 // AppendSide appends a reviewer's event without holding the lease. A Reviewer runs in
 // a subagent that may use its own SHIP session; it must be able to report while the

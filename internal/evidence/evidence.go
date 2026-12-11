@@ -116,6 +116,13 @@ var (
 	reFlutterLoad = regexp.MustCompile(`Failed to load "|Error: Compilation failed|Compilation failed for testPath`)
 	reFlutterFail = regexp.MustCompile(`(?m)^\d\d:\d\d \+\d+(?: ~\d+)? -\d+: (.+?) \[E\]`)
 
+	// node --test: the spec reporter prints "ℹ tests 3", TAP prints "# tests 3".
+	reNodeCmd     = regexp.MustCompile(`(^|[\s;&|(])node(\s+\S+)*\s+--test\b`)
+	reNodeSummary = regexp.MustCompile(`(?m)^(?:ℹ|#) (tests|pass|fail|cancelled|skipped|todo) (\d+)\s*$`)
+	reNodeFailTAP = regexp.MustCompile(`(?m)^\s*not ok \d+ - (.+?)(?: # .*)?\s*$`)
+	reNodeFailSpc = regexp.MustCompile(`(?m)^\s*✖ (.+?) \([\d.]+m?s\)`)
+	reNodeLoad    = regexp.MustCompile(`ERR_MODULE_NOT_FOUND|Cannot find module|SyntaxError: |ERR_REQUIRE_ESM|ERR_UNKNOWN_FILE_EXTENSION`)
+
 	reCargo    = regexp.MustCompile(`test result: (?:ok|FAILED)\. (\d+) passed; (\d+) failed; (\d+) ignored`)
 	reCargoErr = regexp.MustCompile(`(?m)^error(\[E\d+\])?: could not compile|^error: could not compile`)
 )
@@ -177,6 +184,31 @@ func ParseTests(command, out string, exit int) Tests {
 		} else if t.SetupErr && t.Selected == 0 {
 			t.Selected = -1
 		}
+	case reNodeCmd.MatchString(c) || reNodeSummary.MatchString(out) && strings.Contains(out, "duration_ms"):
+		t.Runner = "node"
+		counts := map[string]int{}
+		for _, m := range reNodeSummary.FindAllStringSubmatch(out, -1) {
+			counts[m[1]] = atoi(m[2]) // the last summary wins
+		}
+		if _, ok := counts["tests"]; !ok {
+			break // no summary: the run never got as far as the test runner
+		}
+		t.Parsed = true
+		t.Passed, t.Failed = counts["pass"], counts["fail"]
+		t.Skipped = counts["skipped"] + counts["todo"]
+		t.Selected = counts["tests"]
+		seen := map[string]bool{}
+		for _, re := range []*regexp.Regexp{reNodeFailTAP, reNodeFailSpc} {
+			for _, f := range re.FindAllStringSubmatch(out, -1) {
+				if n := strings.TrimSpace(f[1]); n != "failing tests:" && !seen[n] {
+					seen[n] = true
+					t.Failing = append(t.Failing, n)
+				}
+			}
+		}
+		// A test file that can't load is a setup error, as a Go build failure is; cancelled
+		// tests without a failure mean a timeout or a crash, not a RED.
+		t.SetupErr = reNodeLoad.MatchString(out) || counts["cancelled"] > 0 && t.Failed == 0
 	case reJest.MatchString(out):
 		t.Runner, t.Parsed = "jest", true
 		m := reJest.FindStringSubmatch(out)

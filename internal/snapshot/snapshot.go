@@ -1,7 +1,8 @@
 // Package snapshot computes three separate identities:
 //
 //   - Snapshot (sn_…): the content of a worktree = git tree of tracked + untracked,
-//     non-ignored files (via a temporary index; the real index is never touched)
+//     non-ignored files (via a temporary index; the real index is never touched), minus
+//     untracked files matching the charter's scratch globs (notes, never code under test)
 //   - digests of declared extra inputs (e.g. ignored .env.test).
 //   - Environment (en_…): what the command runs with = OS, kernel, the resolved tool binary
 //     (path, size, mtime) and declared env vars.
@@ -25,6 +26,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/iD024/ship/internal/policy"
 )
 
 // Snapshot is the content identity of a worktree.
@@ -69,7 +72,8 @@ func HeadCommit(ctx context.Context, root string) string {
 }
 
 // Compute returns the snapshot of the worktree at root. tmpDir holds the temporary index.
-func Compute(ctx context.Context, root string, extras []string, tmpDir string) (Snapshot, error) {
+// Untracked files matching a scratch glob are left out; tracked files always count.
+func Compute(ctx context.Context, root string, extras, scratch []string, tmpDir string) (Snapshot, error) {
 	idxPath, err := Git(ctx, root, nil, "rev-parse", "--git-path", "index")
 	if err != nil {
 		return Snapshot{}, err
@@ -116,8 +120,25 @@ func Compute(ctx context.Context, root string, extras []string, tmpDir string) (
 		}
 	}
 	env := []string{"GIT_INDEX_FILE=" + tmpName}
+	// Untracked as the real index sees it: a scratch file someone staged is tracked work.
+	var skip []string
+	if len(scratch) > 0 {
+		out, err := Git(ctx, root, nil, "ls-files", "-z", "--others", "--exclude-standard")
+		if err != nil {
+			return Snapshot{}, err
+		}
+		skip = ScratchFiles(strings.Split(out, "\x00"), scratch)
+	}
 	if _, err := Git(ctx, root, env, "add", "-A", "--", "."); err != nil {
 		return Snapshot{}, err
+	}
+	for len(skip) > 0 {
+		n := min(len(skip), 200)
+		args := append([]string{"update-index", "--force-remove", "--"}, skip[:n]...)
+		if _, err := Git(ctx, root, env, args...); err != nil {
+			return Snapshot{}, err
+		}
+		skip = skip[n:]
 	}
 	tree, err := Git(ctx, root, env, "write-tree")
 	if err != nil {
@@ -136,6 +157,23 @@ func Compute(ctx context.Context, root string, extras []string, tmpDir string) (
 	}
 	s.ID = IDFor(tree, s.Extras)
 	return s, nil
+}
+
+// ScratchFiles returns the files matching any scratch glob.
+func ScratchFiles(files, globs []string) []string {
+	var out []string
+	for _, f := range files {
+		if f == "" {
+			continue
+		}
+		for _, g := range globs {
+			if policy.MatchGlob(g, f) {
+				out = append(out, f)
+				break
+			}
+		}
+	}
+	return out
 }
 
 // IDFor is the snapshot id of a tree plus the digests of the charter's extra inputs.

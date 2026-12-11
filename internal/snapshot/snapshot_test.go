@@ -32,7 +32,7 @@ func gitRepo(t *testing.T) string {
 
 func snap(t *testing.T, root string, extras ...string) Snapshot {
 	t.Helper()
-	s, err := Compute(context.Background(), root, extras, t.TempDir())
+	s, err := Compute(context.Background(), root, extras, nil, t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -199,5 +199,46 @@ func TestIDForMatchesCompute(t *testing.T) {
 	s := snap(t, r, ".env.test")
 	if IDFor(s.Tree, s.Extras) != s.ID {
 		t.Fatal("IDFor disagrees with Compute")
+	}
+}
+
+func TestScratchUntrackedLeftOut(t *testing.T) {
+	r := gitRepo(t)
+	globs := []string{"notes/**", "scratch/**", "**/*.notes.md"}
+	scr := func() Snapshot {
+		t.Helper()
+		s, err := Compute(context.Background(), r, nil, globs, t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	s1 := scr()
+	os.MkdirAll(filepath.Join(r, "notes"), 0o755)
+	os.WriteFile(filepath.Join(r, "notes", "test-3.md"), []byte("my notes"), 0o644)
+	os.MkdirAll(filepath.Join(r, "src"), 0o755)
+	os.WriteFile(filepath.Join(r, "src", "todo.notes.md"), []byte("more"), 0o644)
+	if s2 := scr(); s2.ID != s1.ID {
+		t.Fatal("untracked scratch files must not change the snapshot")
+	}
+	if s := snap(t, r); s.ID == s1.ID {
+		t.Fatal("without scratch globs the same files count")
+	}
+	os.WriteFile(filepath.Join(r, "notes.md"), []byte("not scratch"), 0o644)
+	s3 := scr()
+	if s3.ID == s1.ID {
+		t.Fatal("a file outside the scratch globs must change the snapshot")
+	}
+	// Once tracked, a scratch path is ordinary work.
+	c := exec.Command("git", "add", "notes/test-3.md")
+	c.Dir = r
+	if out, err := c.CombinedOutput(); err != nil {
+		t.Fatal(string(out))
+	}
+	if s4 := scr(); s4.ID == s3.ID {
+		t.Fatal("a staged scratch file must count")
+	}
+	if got := ScratchFiles([]string{"notes/a.md", "a/b.notes.md", "src/x.go", ""}, globs); strings.Join(got, ",") != "notes/a.md,a/b.notes.md" {
+		t.Fatalf("scratch files = %v", got)
 	}
 }

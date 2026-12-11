@@ -185,7 +185,7 @@ func TestReportRejections(t *testing.T) {
 	}
 	// Files changed during the review: rejected, no verdict.
 	write(t, repo, "notes.txt", "x")
-	if _, err := rv.Report(ctx, ReportInput{Packet: pk, Verdict: "pass", Summary: "x"}); err == nil || !strings.Contains(err.Error(), "files changed") {
+	if _, err := rv.Report(ctx, ReportInput{Packet: pk, Verdict: "pass", Summary: "x"}); err == nil || !strings.Contains(err.Error(), "notes.txt changed since the packet") {
 		t.Fatalf("stale report: %v", err)
 	}
 	os.Remove(filepath.Join(repo, "notes.txt"))

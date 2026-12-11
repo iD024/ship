@@ -27,7 +27,8 @@ You use the CLI:
   ship status [--project DIR] [ITEM]         list items, or one item's briefing
   ship handoff ITEM                          the nine-field handoff note
   ship log ITEM                              raw event log (one line per event)
-  ship stats ITEM                            calls, runs, review rounds, packet size and time for an item
+  ship stats [ITEM | --all] [--project DIR]  calls, runs, review rounds, packet size and time: the newest
+                                             item here, one item, or one line per item
   ship decide ITEM ACTION [TARGET] --reason "…"
         actions: review-accept | approve-charter | approve-design | dismiss-finding ID
                  | waive secrets|review|red:AC1 | lower-risk routine|standard
@@ -275,13 +276,20 @@ func dispatch(ctx context.Context, e *engine.Engine, cmd string, args []string) 
 		fmt.Println(out)
 		return nil
 	case "stats":
+		all := fs.Bool("all", false, "one line per item")
 		if err := fs.Parse(reorder(args)); err != nil {
 			return err
 		}
-		if fs.NArg() != 1 {
-			return errors.New("usage: ship stats ITEM")
+		if fs.NArg() > 1 || fs.NArg() == 1 && *all {
+			return errors.New("usage: ship stats [ITEM | --all] [--project DIR]")
 		}
-		out, err := e.Stats(fs.Arg(0))
+		var out string
+		var err error
+		if fs.NArg() == 1 {
+			out, err = e.Stats(fs.Arg(0))
+		} else {
+			out, err = e.ProjectStats(ctx, cwdRepo(*project), *all)
+		}
 		if err != nil {
 			return err
 		}
@@ -359,7 +367,7 @@ func reorder(args []string) []string {
 
 func isBoolFlag(a string) bool {
 	switch strings.TrimLeft(a, "-") {
-	case "dry-run", "undo", "takeover", "no-run", "allow-mcp":
+	case "dry-run", "undo", "takeover", "no-run", "allow-mcp", "all":
 		return true
 	}
 	return false

@@ -123,6 +123,7 @@ func (s *Server) dispatch(req request) {
 		if v == "" {
 			v = defaultProtocol
 		}
+		s.E.RecordServer("initialize", 0)
 		s.reply(req.ID, map[string]any{
 			"protocolVersion": v,
 			"capabilities":    map[string]any{"tools": map[string]any{"listChanged": false}},
@@ -133,7 +134,9 @@ func (s *Server) dispatch(req request) {
 	case "ping":
 		s.reply(req.ID, map[string]any{})
 	case "tools/list":
-		s.reply(req.ID, map[string]any{"tools": s.tools()})
+		tools := s.tools()
+		s.E.RecordServer("tools_list", len(tools))
+		s.reply(req.ID, map[string]any{"tools": tools})
 	case "tools/call":
 		ctx, cancel := context.WithCancel(context.Background())
 		key := string(req.ID)
