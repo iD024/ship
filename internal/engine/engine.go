@@ -22,7 +22,7 @@ import (
 )
 
 // Version of the engine.
-const Version = "0.2.6"
+const Version = "0.2.7"
 
 // Engine holds the store location and this process's session identity.
 type Engine struct {
@@ -34,8 +34,6 @@ type Engine struct {
 	Now      func() time.Time
 
 	busy sync.Map // item ID -> operation name, for mutations in progress in this session
-	// searchMu serializes the search budget check and its count.
-	searchMu sync.Mutex
 }
 
 // begin reserves an item for one mutation in this session. The lease fences other

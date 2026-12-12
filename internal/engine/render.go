@@ -116,10 +116,15 @@ func Doctor(ctx context.Context, e *Engine) string {
 	}
 	m, _ := filepath.Glob(filepath.Join(e.Home, "projects", "*", "items", "it_*"))
 	fmt.Fprintf(&b, "Items in store: %d\n", len(m))
-	if wd, err := os.Getwd(); err == nil && shipRoot(wd, nil) != "" {
-		b.WriteString(e.GuardStatus(shipRoot(wd, nil)) + "\n")
+	wdRoot := ""
+	if wd, err := os.Getwd(); err == nil {
+		wdRoot = shipRoot(wd, nil)
+	}
+	if wdRoot != "" {
+		b.WriteString(e.GuardStatus(wdRoot) + "\n")
 	} else {
 		b.WriteString("Guard: per repository (opt in with `ship connect antigravity --project DIR`).\n")
 	}
+	e.doctor27(&b, wdRoot)
 	return b.String()
 }

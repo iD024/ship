@@ -1,0 +1,189 @@
+#!/usr/bin/env python3
+"""Mixed-version compatibility check between two SHIP binaries.
+
+    scripts/compat-check.py OLD_BINARY NEW_BINARY
+
+Builds throwaway repositories and a throwaway SHIP_HOME and HOME, then checks:
+  1. an item left RED by OLD is resumed, made GREEN and finished by NEW;
+  2. NEW runs a standard item over MCP (disclosures, a frozen line read, a failed round
+     and a delta round), and OLD's CLI reads every log NEW wrote (rollback);
+  3. an OLD-style Reviewer call (pattern search) still works on NEW;
+  4. NEW's skill passes its new arguments to an OLD server, which ignores them;
+  5. OLD opens a repository whose project.json carries NEW's settings.
+Needs git and Go on PATH (the fixture is a Go module). Never touches the real HOME.
+Exit 0 when every check passes.
+"""
+import json, os, re, subprocess, sys, tempfile
+
+if len(sys.argv) != 3:
+    sys.exit(__doc__)
+OLD, NEW = (os.path.abspath(a) for a in sys.argv[1:])
+W = tempfile.mkdtemp(prefix="ship-compat.")
+env = dict(os.environ, SHIP_HOME=W + "/home", HOME=W + "/userhome")
+os.makedirs(env["HOME"])
+failed = []
+
+
+def ok(cond, msg):
+    print(("PASS " if cond else "FAIL ") + msg)
+    if not cond:
+        failed.append(msg)
+
+
+def version(b):
+    return subprocess.run([b, "version"], capture_output=True, text=True).stdout.split()[-1]
+
+
+OV, NV = version(OLD), version(NEW)
+print(f"old {OV}, new {NV}, workdir {W}")
+
+
+def repo(name):
+    r = os.path.join(W, name)
+    os.makedirs(r)
+    write(r, "go.mod", "module example.com/calc\n\ngo 1.21\n")
+    write(r, "calc.go", "package calc\n\n// Add returns a+b.\nfunc Add(a, b int) int { return a - b }\n")
+    write(r, "use.go", "package calc\n\nfunc Twice(a int) int { return Add(a, a) }\n")
+    for args in (["init", "-q"], ["add", "-A"], ["commit", "-qm", "init"]):
+        subprocess.run(["git", "-c", "user.email=t@t", "-c", "user.name=t", *args], cwd=r, check=True, capture_output=True)
+    return r
+
+
+def write(r, p, s):
+    with open(os.path.join(r, p), "w") as f:
+        f.write(s)
+
+
+def cli(b, r, *a):
+    p = subprocess.run([b, *a], capture_output=True, text=True, env=env, cwd=r)
+    return p.returncode, p.stdout + p.stderr
+
+
+def item_of(text):
+    m = re.search(r"it_[0-9A-Z]{20}", text)
+    return m.group(0) if m else ""
+
+
+TEST = 'package calc\n\nimport "testing"\n\nfunc TestAdd(t *testing.T) { if Add(2, 3) != 5 { t.Fatal("bad") } }\n'
+FIXED = "package calc\n\n// Add returns a+b.\nfunc Add(a, b int) int { return a + b }\n"
+CRIT = [{"id": "AC1", "expect": "Add(2,3)==5", "check": "go test ./...", "expect_red": True}]
+
+# 1. RED by OLD, finished by NEW, read back by OLD.
+r1 = repo("red")
+c, o = cli(OLD, r1, "start", "--project", r1, "--mode", "debug", "--risk", "routine", "--reason", "one func", "Fix Add: it subtracts")
+it = item_of(o)
+cli(OLD, r1, "record", it, "criteria", "--criteria", json.dumps(CRIT))
+write(r1, "calc_test.go", TEST)
+c, o = cli(OLD, r1, "run", it, "--purpose", "red", "--criterion", "AC1", "--", "go", "test", "./...")
+ok("FAIL" in o, f"{OV} records RED")
+c, o = cli(NEW, r1, "status", it)
+ok("RED ✓" in o and "RED checkpoint for AC1 is in place" in o, f"{NV} resumes the {OV} RED checkpoint")
+write(r1, "calc.go", FIXED)
+cli(NEW, r1, "run", it, "--criterion", "all")
+c, o = cli(NEW, r1, "finish", it, "--summary", "fixed Add")
+ok(o.startswith("VERIFIED"), f"{NV} finishes the {OV} item VERIFIED")
+for args in (["status", it], ["handoff", it], ["stats", it]):
+    c, o = cli(OLD, r1, *args)
+    ok(c == 0, f"{OV} `ship {args[0]}` reads it back" + ("" if c == 0 else ": " + o[:300]))
+
+
+# 2-3. A standard item over MCP on NEW.
+class MCP:
+    def __init__(self, binary, cwd, *args):
+        self.p = subprocess.Popen([binary, "mcp", *args], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, env=env, cwd=cwd)
+        self.n = 0
+        self.info = self.rpc("initialize", {"protocolVersion": "2025-06-18"})
+        self.tools = {t["name"]: t for t in self.rpc("tools/list", {})["tools"]}
+
+    def rpc(self, method, params):
+        self.n += 1
+        self.p.stdin.write(json.dumps({"jsonrpc": "2.0", "id": self.n, "method": method, "params": params}) + "\n")
+        self.p.stdin.flush()
+        r = json.loads(self.p.stdout.readline())
+        if "error" in r:
+            raise SystemExit(f"{method}: {r['error']}")
+        return r["result"]
+
+    def call(self, name, **args):
+        r = self.rpc("tools/call", {"name": name, "arguments": args})
+        return "".join(c.get("text", "") for c in r["content"]), r.get("isError", False)
+
+    def close(self):
+        self.p.stdin.close()
+        self.p.wait(15)
+
+
+r2 = repo("review")
+lead = MCP(NEW, r2)
+ok(lead.info["serverInfo"]["version"] == NV, f"server reports {NV}")
+t, _ = lead.call("ship_start", project=r2, request="Fix Add: it subtracts", mode="debug", risk="standard", reason="Add has a caller")
+it = item_of(t)
+ok("Likely files" in t and "- calc.go" in t, "briefing lists calc.go as a likely file")
+lead.call("ship_record", item=it, kind="criteria", criteria=CRIT)
+write(r2, "calc_test.go", TEST)
+t, _ = lead.call("ship_run", item=it, criterion="all", purpose="red")
+ok("fail" in t.lower(), "RED recorded")
+write(r2, "calc.go", FIXED)
+write(r2, "calc_test.go", TEST.replace("Add(2, 3) != 5", "Add(2, 3) != 5 || Add(0, 0) != 0"))
+t, _ = lead.call("ship_run", item=it, criterion="all")
+ok("pass" in t, "GREEN recorded")
+t, _ = lead.call("ship_review_request", item=it, disclosures="Special cases: none. Tests changed after RED: added a zero case.")
+pk = re.search(r"pk_[0-9A-Za-z_]+", t).group(0)
+rv = MCP(NEW, r2, "--role", "reviewer")
+ok(set(rv.tools) == {"ship_packet", "ship_search", "ship_report"}, "Reviewer server offers its three tools")
+p, _ = rv.call("ship_packet", packet=pk)
+ok("Tests changed after RED" in p and "calc_test.go" in p, "packet lists tests changed after RED")
+ok("The Lead's disclosures" in p, "packet shows the disclosures as a claim")
+ok("use.go" in p, "packet references the caller in use.go")
+s, e = rv.call("ship_search", packet=pk, path="calc.go", lines={"start": 3, "end": 4})
+ok(not e and "4: func Add" in s, "frozen line read")
+s, e = rv.call("ship_search", packet=pk, pattern="Add\\(", path=".")
+ok(not e and "use.go" in s, f"{OV}-style pattern search still works")
+_, e = rv.call("ship_report", packet=pk, verdict="fail", summary="Doc comment is stale.",
+               findings=[{"severity": "P1", "title": "doc", "impact": "misleads", "file": "calc.go", "line": 3, "quote": "// Add returns a+b.", "confidence": "high"}])
+ok(not e, "fail report accepted")
+rv.close()
+write(r2, "calc.go", FIXED.replace("returns a+b", "returns the sum a+b"))
+t, _ = lead.call("ship_review_request", item=it)
+pk2 = re.search(r"pk_[0-9A-Za-z_]+", t).group(0)
+rv = MCP(NEW, r2, "--role", "reviewer")
+p, _ = rv.call("ship_packet", packet=pk2)
+ok("since" in p.lower(), "second packet is a delta")
+_, e = rv.call("ship_report", packet=pk2, verdict="pass", summary="Fixed.")
+ok(not e, "pass report accepted")
+rv.close()
+t, _ = lead.call("ship_finish", item=it, summary="Fixed Add", disclosures="Special cases: none.")
+ok(t.startswith("VERIFIED"), "standard item VERIFIED after two rounds")
+lead.close()
+servers = ""
+for root, _, files in os.walk(env["SHIP_HOME"]):
+    if "servers.jsonl" in files:
+        servers += open(os.path.join(root, "servers.jsonl")).read()
+ok(f'"version":"{NV}"' in servers and f'"command":"{NEW}"' in servers, "servers.jsonl records version and command")
+for args in (["status", it], ["handoff", it], ["stats", it], ["log", it]):
+    c, o = cli(OLD, r2, *args)
+    ok(c == 0, f"{OV} `ship {args[0]}` reads the {NV} review log" + ("" if c == 0 else ": " + o[:300]))
+c, o = cli(OLD, r2, "status", it)
+ok("verified" in o, f"{OV} sees the item verified")
+c, o = cli(NEW, r2, "stats", it)
+ok("1.5 of" in o, f"{NV} stats count the narrow delta round as half")
+
+# 4. NEW's arguments on an OLD server.
+old = MCP(OLD, r2)
+t, _ = old.call("ship_start", project=r2, request="What does Add do?", mode="answer", risk="routine", reason="question")
+t, e = old.call("ship_finish", item=item_of(t), summary="Special cases: none. Add sums.", disclosures="Special cases: none.")
+ok(not e and t.startswith("ANSWERED"), f"{OV} server ignores the disclosures argument")
+old.close()
+
+# 5. OLD with NEW's project.json settings.
+pj = os.path.join(r2, ".ship/project.json")
+d = json.load(open(pj))
+d["context"], d["meter"] = {"provider": "auto"}, False
+json.dump(d, open(pj, "w"))
+c, o = cli(OLD, r2, "start", "--project", r2, "--mode", "answer", "--risk", "routine", "--reason", "q", "Where is Add?")
+ok(c == 0, f"{OV} starts with {NV} project.json settings" + ("" if c == 0 else ": " + o[:300]))
+c, o = cli(NEW, r2, "start", "--project", r2, "--mode", "answer", "--risk", "routine", "--reason", "q", "Where is Add called?")
+ok(c == 0 and "Likely files" in o, f"{NV} reads its settings (provider auto falls back to builtin)")
+
+print(f"{len(failed)} failed" if failed else "all checks passed")
+sys.exit(1 if failed else 0)

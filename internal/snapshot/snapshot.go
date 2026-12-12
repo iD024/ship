@@ -262,6 +262,51 @@ func ChangedFiles(ctx context.Context, root, from, to string) ([]string, error) 
 	return files, nil
 }
 
+// Change is one changed path between two trees, with rename detection.
+type Change struct {
+	Status string // A, M, D, R (renamed), C (copied), T (type change)
+	Path   string
+	From   string // the old path of a rename or copy
+}
+
+// NameStatus lists changes between two trees with rename detection.
+func NameStatus(ctx context.Context, root, from, to string) ([]Change, error) {
+	if from == to {
+		return nil, nil
+	}
+	out, err := Git(ctx, root, nil, "diff-tree", "-r", "-M", "--no-commit-id", "--name-status", "-z", from, to)
+	if err != nil {
+		return nil, err
+	}
+	f := strings.Split(out, "\x00")
+	var res []Change
+	for i := 0; i < len(f); i++ {
+		st := f[i]
+		if st == "" {
+			continue
+		}
+		c := Change{Status: st[:1]}
+		if (c.Status == "R" || c.Status == "C") && i+2 < len(f) {
+			c.From, c.Path = f[i+1], f[i+2]
+			i += 2
+		} else if i+1 < len(f) {
+			c.Path = f[i+1]
+			i++
+		}
+		res = append(res, c)
+	}
+	return res, nil
+}
+
+// DiffPaths is the unified diff between two trees limited to paths.
+func DiffPaths(ctx context.Context, root, from, to string, paths []string) (string, error) {
+	args := []string{"diff-tree", "-r", "-p", "-M", "--no-color", "--no-ext-diff", from, to, "--"}
+	for _, p := range paths {
+		args = append(args, filepath.ToSlash(p))
+	}
+	return Git(ctx, root, nil, args...)
+}
+
 // AddedLines returns the lines added between two trees, as "path:line: text" entries.
 func AddedLines(ctx context.Context, root, from, to string) ([]string, error) {
 	if from == to {
@@ -408,6 +453,24 @@ func ShowFile(ctx context.Context, root, tree, path string) (string, error) {
 		return "", fmt.Errorf("path %q is not inside the repository", path)
 	}
 	return Git(ctx, root, nil, "show", tree+":"+filepath.ToSlash(path))
+}
+
+// PathMode returns the git mode of path in tree ("100644", "100755", "120000",
+// "040000", "160000"), or "" when the tree has no such path.
+func PathMode(ctx context.Context, root, tree, path string) (string, error) {
+	if !filepath.IsLocal(path) {
+		return "", fmt.Errorf("path %q is not inside the repository", path)
+	}
+	out, err := Git(ctx, root, nil, "ls-tree", "-z", tree, "--", filepath.ToSlash(path))
+	if err != nil {
+		return "", err
+	}
+	out = strings.TrimRight(out, "\x00")
+	if out == "" {
+		return "", nil
+	}
+	mode, _, _ := strings.Cut(out, " ")
+	return mode, nil
 }
 
 // Grep searches a tree with `git grep` (extended regex, line numbers, binary files

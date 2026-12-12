@@ -44,7 +44,7 @@ Then they start a new Antigravity conversation and type a request with `/ship`. 
 
 ## Every later release (for example 0.2.6)
 
-1. Develop on a branch from `main`, for example `m26`. Run `go vet ./...` and `go test -race ./...`, and test the build with `./bin/ship connect antigravity` on your own machine.
+1. Develop on a branch from `main`, for example `m26`. Run `go vet ./...` and `go test -race ./...`, and test the build with `./bin/ship connect antigravity` on your own machine. Run `scripts/compat-check.py OLD_BINARY bin/ship` against the previous release (build it from its tag) to check both upgrade directions. The release workflow also runs `scripts/smoke-install.sh` on the built tarballs before publishing.
 2. Bump `Version` in `internal/engine/engine.go` to `0.2.6`. Update the README roadmap and the status doc.
 3. Merge to `main` and push it, either through a pull request or with `git push origin main`.
 4. Tag and push the tag:

@@ -25,7 +25,8 @@ if [ "$version" = latest ]; then
 fi
 
 name="ship_${version}_linux_${arch}"
-base="https://github.com/$repo/releases/download/$version"
+# SHIP_BASE_URL is for the release workflow's smoke test, which serves dist/ locally.
+base="${SHIP_BASE_URL:-https://github.com/$repo/releases/download/$version}"
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 

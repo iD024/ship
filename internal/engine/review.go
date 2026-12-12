@@ -12,9 +12,11 @@ import (
 	"regexp"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
+	"github.com/iD024/ship/internal/codemap"
 	"github.com/iD024/ship/internal/fsx"
 	"github.com/iD024/ship/internal/ids"
 	"github.com/iD024/ship/internal/record"
@@ -105,9 +107,14 @@ type ReviewRequest struct {
 	BaseTree  string    `json:"base_tree"`
 	Deadline  time.Time `json:"deadline"`
 	Digest    string    `json:"digest"`
-	Seq       int       `json:"-"`
-	Fetched   int       `json:"-"` // times the packet was fetched
-	Searches  int       `json:"-"` // ship_search calls on the packet
+	// M2.7: a delta packet (changes since a round with a verdict), and whether it was
+	// wide (files outside the earlier review, or over 200 changed lines): a narrow delta
+	// round counts half against the budget.
+	Delta     bool `json:"delta,omitempty"`
+	DeltaWide bool `json:"delta_wide,omitempty"`
+	Seq       int  `json:"-"`
+	Fetched   int  `json:"-"` // times the packet was fetched
+	Searches  int  `json:"-"` // ship_search calls on the packet
 	// Carried lists later snapshots that differ from the reviewed one only cosmetically
 	// (blank lines, trailing whitespace, line endings); the review covers them too.
 	Carried []string `json:"-"`
@@ -167,6 +174,42 @@ func (s *State) reportFor(p string) *ReviewReport {
 		}
 	}
 	return out
+}
+
+// roundsUsed is the review budget used for target: full rounds count 1, a narrow delta
+// round 0.5 (M2.7). It also returns the actual rounds and requests.
+func (s *State) roundsUsed(target string) (used float64, rounds, requests int) {
+	for _, r := range s.Reviews {
+		if r.Target != target {
+			continue
+		}
+		requests++
+		if s.reportFor(r.Packet) == nil {
+			continue
+		}
+		rounds++
+		if r.Delta && !r.DeltaWide {
+			used += 0.5
+		} else {
+			used++
+		}
+	}
+	return used, rounds, requests
+}
+
+// hardRoundLimit caps actual rounds whatever their weight: MaxReviewRounds per budget.
+func (s *State) hardRoundLimit() int {
+	n := MaxReviewRounds
+	for _, x := range s.Notes {
+		if x.Kind == "decision" && x.Actor == "user" && x.Ref == "extend-budget" {
+			n += MaxReviewRounds
+		}
+	}
+	return n
+}
+
+func roundFigure(used float64, limit int) string {
+	return strconv.FormatFloat(used, 'f', -1, 64) + " of " + strconv.Itoa(limit)
 }
 
 func (s *State) reviewLimit() int {
@@ -289,6 +332,8 @@ func reviewAt(s *State, target, snap string, now time.Time) reviewState {
 	switch {
 	case st.Override != nil:
 		st.Status = "pass"
+	case hasCited(st.Blocking) && ownerQuestions(s, req, st.Blocking):
+		st.Status = "owner_question"
 	case hasCited(st.Blocking):
 		st.Status = "fail"
 	case len(st.Blocking) > 0:
@@ -299,6 +344,23 @@ func reviewAt(s *State, target, snap string, now time.Time) reviewState {
 		st.Status = "pass"
 	}
 	return st
+}
+
+// ownerQuestions (M2.7): at standard risk, when every open blocking finding of a code
+// review is a cited P1 the Reviewer marked low confidence, the findings go to the owner
+// as questions instead of starting a fix round. The item can then only reach READY FOR
+// REVIEW, never VERIFIED. P0, sensitive work, design and Review mode, and findings
+// without a confidence keep the fix round.
+func ownerQuestions(s *State, req *ReviewRequest, open []Finding) bool {
+	if s.Risk != "standard" || req.Target != "code" || s.Mode == "review" || len(open) == 0 {
+		return false
+	}
+	for _, f := range open {
+		if f.Severity != "P1" || f.Citation != "ok" || strings.ToLower(f.Confidence) != "low" {
+			return false
+		}
+	}
+	return true
 }
 
 func hasCited(fs []Finding) bool {
@@ -333,6 +395,8 @@ func (r reviewState) describe() string {
 		return description
 	case "fail":
 		return fmt.Sprintf("independent review %s found blocking problems: %s", r.Request.Packet, findingList(r.Blocking, 3))
+	case "owner_question":
+		return fmt.Sprintf("independent review %s raised only low-confidence P1 findings, now questions for the owner: %s", r.Request.Packet, findingList(r.Blocking, 3))
 	case "disputed":
 		return fmt.Sprintf("independent review %s has blocking findings whose citations failed: %s", r.Request.Packet, findingList(r.Blocking, 3))
 	}
@@ -359,7 +423,8 @@ func findingList(fs []Finding, n int) string {
 // Packet is the frozen input of one review. It is stored in the SHIP store, never in
 // the repository, and identified by its digest in the review_requested event.
 type Packet struct {
-	root string // checkout from the verified item log, never the last clone seen
+	root      string // checkout from the verified item log, never the last clone seen
+	deltaWide bool   // a delta packet reaching beyond the earlier review (not stored)
 
 	Plan          []Step            `json:"plan,omitempty"`
 	Schema        string            `json:"schema"`
@@ -392,6 +457,10 @@ type Packet struct {
 	DesignDoc     string    `json:"design_doc,omitempty"`
 	DesignText    string    `json:"design_text,omitempty"`
 	Deadline      time.Time `json:"deadline"`
+	// M2.7
+	Disclosures  string   `json:"disclosures,omitempty"`
+	TestsChanged []string `json:"tests_changed_after_red,omitempty"`
+	TestsDiff    string   `json:"tests_changed_diff,omitempty"`
 }
 
 // PacketCriterion is a criterion with its proof status at request time.
@@ -462,6 +531,9 @@ func verifyDigest(e *Engine, p *Packet, digest string) error {
 type ReviewRequestInput struct {
 	Item   string `json:"item"`
 	Target string `json:"target,omitempty"` // code (default) | design
+	// Disclosures (M2.7, optional): the Lead's account of special cases, shown to the
+	// Reviewer as a claim to check.
+	Disclosures string `json:"disclosures,omitempty"`
 }
 
 // RequestReview freezes a review packet for the current snapshot and records the request.
@@ -498,18 +570,11 @@ func (e *Engine) RequestReview(ctx context.Context, in ReviewRequestInput) (stri
 		return "", errors.New("a command is still running; wait for it before requesting a review")
 	}
 	// A round is a review that reached a verdict. Requests that timed out or whose report
-	// was rejected don't use the budget, but they are capped too.
-	rounds, requests := 0, 0
-	for _, r := range h.st.Reviews {
-		if r.Target == target {
-			requests++
-			if h.st.reportFor(r.Packet) != nil {
-				rounds++
-			}
-		}
-	}
-	if rounds >= h.st.reviewLimit() || requests >= 2*h.st.reviewLimit() {
-		return fmt.Sprintf("Refused: %d review rounds already used for this item. Ask the owner whether to continue (`ship decide %s extend-budget --reason \"…\"`), or let the owner review it.", rounds, h.st.Item), nil
+	// was rejected don't use the budget, but they are capped too. M2.7: a narrow delta
+	// round counts half (see roundsUsed); MaxReviewRounds actual rounds stay a hard stop.
+	used, rounds, requests := h.st.roundsUsed(target)
+	if used >= float64(h.st.reviewLimit()) || rounds >= h.st.hardRoundLimit() || requests >= 2*h.st.reviewLimit() {
+		return fmt.Sprintf("Refused: %s review rounds already used for this item. Ask the owner whether to continue (`ship decide %s extend-budget --reason \"…\"`), or let the owner review it.", roundFigure(used, h.st.reviewLimit()), h.st.Item), nil
 	}
 	snap, err := h.reviewSnapshot(ctx)
 	if err != nil {
@@ -535,12 +600,15 @@ func (e *Engine) RequestReview(ctx context.Context, in ReviewRequestInput) (stri
 	if err := h.carryReviews(ctx, snap); err != nil {
 		return "", err
 	}
+	if err := h.recordDisclosures(in.Disclosures); err != nil {
+		return "", err
+	}
 	if prev := h.st.latestRequest(target); prev != nil && prev.covers(snap.ID) {
 		r := reviewAt(h.st, target, snap.ID, h.e.Now())
 		if r.Status == "pending" {
 			return fmt.Sprintf("Review %s for this exact snapshot is already waiting for its Reviewer (deadline %s). Invoke the reviewer with it; don't request another.\n%s", prev.Packet, prev.Deadline.Local().Format("15:04"), invokeHint(prev.Packet)), nil
 		}
-		if r.Status == "pass" || r.Status == "fail" || r.Status == "disputed" {
+		if r.Status == "pass" || r.Status == "fail" || r.Status == "disputed" || r.Status == "owner_question" {
 			return fmt.Sprintf("This snapshot was already reviewed (%s). A new review needs changed files; the result stands: %s.", prev.Packet, r.describe()), nil
 		}
 	}
@@ -560,6 +628,9 @@ func (e *Engine) RequestReview(ctx context.Context, in ReviewRequestInput) (stri
 	}
 	sum := sha256.Sum256(b)
 	req := ReviewRequest{Scope: h.st.scopeDigest(), Dedicated: ReviewerInstalled(h.st.Root), Packet: p.ID, Target: target, Round: p.Round, Snapshot: snap.ID, Tree: snap.Tree, BaseTree: p.BaseTree, Deadline: p.Deadline, Digest: hex.EncodeToString(sum[:])}
+	if p.DeltaFrom != "" {
+		req.Delta, req.DeltaWide = true, p.deltaWide
+	}
 	if err := h.append("review_requested", snap.ID, req); err != nil {
 		return "", err
 	}
@@ -623,9 +694,16 @@ func (h *handle) buildPacket(ctx context.Context, snap snapshot.Snapshot, target
 	if err != nil {
 		return nil, fmt.Errorf("review packet: %w", err)
 	}
+	if p.DeltaFrom != "" {
+		p.deltaWide = deltaIsWide(ctx, s, p, diff)
+	}
 	p.DiffLimit = packetDiffBytes
 	p.Diff, p.DiffOmitted, p.DiffTruncated = capDiff(secrets.Redact(diff), packetDiffBytes)
 	p.References = references(ctx, s.Root, snap.Tree, diff, p.Changed)
+	p.Disclosures = s.Disclosures
+	if target == "code" && s.Mode != "review" {
+		p.TestsChanged, p.TestsDiff = h.testsChangedAfterRed(ctx, snap)
+	}
 	if b, err := snapshot.ShowFile(ctx, s.Root, snap.Tree, ".ship/standards.md"); err == nil {
 		p.Standards = clip(secrets.Redact(b), 8000)
 	}
@@ -687,21 +765,17 @@ func diffPath(header string) string {
 	return strings.TrimPrefix(header, "diff --git ")
 }
 
-// references lists text-search hits for symbols defined or changed in the diff that
-// appear outside the changed lines: a cheap, language-agnostic hint at callers the
-// change may have missed. It is a starting point for the Reviewer, not proof.
+// references lists text-search hits for symbols defined or changed in the diff: a
+// cheap, language-agnostic hint at callers the change may have missed. It is a starting
+// point for the Reviewer, not proof, and an empty list never proves there are no
+// callers. M2.7: unchanged lines inside a changed file count too (a caller in the same
+// file is as easy to miss as one elsewhere); the definition and the changed lines don't.
+// When the project's map source is graphify or codebase-memory and its map is fresh,
+// its callers are added, each re-checked against the frozen tree and labelled.
 func references(ctx context.Context, root, tree, diff string, changed []string) []string {
 	syms := map[string]bool{}
-	for _, l := range strings.Split(diff, "\n") {
-		text := ""
-		switch {
-		case strings.HasPrefix(l, "@@"):
-			if m := reHunkFunc.FindStringSubmatch(l); m != nil {
-				text = m[1]
-			}
-		case (strings.HasPrefix(l, "+") || strings.HasPrefix(l, "-")) && !strings.HasPrefix(l, "+++") && !strings.HasPrefix(l, "---"):
-			text = l[1:]
-		}
+	added := addedLines(diff)
+	addDefs := func(text string) {
 		for _, re := range reDefs {
 			for _, m := range re.FindAllStringSubmatch(text, -1) {
 				if len(m[1]) >= 3 && !commonWord[m[1]] {
@@ -710,40 +784,304 @@ func references(ctx context.Context, root, tree, diff string, changed []string) 
 			}
 		}
 	}
+	// enclosing is the newest declaration on a context line of the current hunk: a
+	// change inside a function body names that function even when git's hunk header
+	// shows an earlier line.
+	enclosing := ""
+	for _, l := range strings.Split(diff, "\n") {
+		switch {
+		case strings.HasPrefix(l, "@@"):
+			enclosing = ""
+			if m := reHunkFunc.FindStringSubmatch(l); m != nil {
+				addDefs(m[1])
+			}
+		case strings.HasPrefix(l, " "):
+			if declares(l[1:]) {
+				enclosing = l[1:]
+			}
+		case (strings.HasPrefix(l, "+") || strings.HasPrefix(l, "-")) && !strings.HasPrefix(l, "+++") && !strings.HasPrefix(l, "---"):
+			addDefs(l[1:])
+			if enclosing != "" {
+				addDefs(enclosing)
+				enclosing = ""
+			}
+		}
+	}
 	names := make([]string, 0, len(syms))
 	for n := range syms {
 		names = append(names, n)
 	}
 	sort.Strings(names)
+	incomplete := false
 	if len(names) > 15 {
-		names = names[:15]
-	}
-	modified := map[string]bool{}
-	for _, path := range changed {
-		modified[path] = true
+		names, incomplete = names[:15], true
 	}
 	var out []string
+	seen := map[string]bool{}
 	for _, n := range names {
-		lines, more, err := snapshot.Grep(ctx, root, tree, n, true, true, nil, 25)
-		if err != nil || len(lines) == 0 {
+		lines, more, err := snapshot.Grep(ctx, root, tree, n, true, true, nil, 40)
+		if err != nil {
+			incomplete = true
 			continue
 		}
+		perSym := 0
 		for _, l := range lines {
-			path, _, _ := strings.Cut(l, ":")
-			if modified[path] {
+			path, rest, _ := strings.Cut(l, ":")
+			num, text, _ := strings.Cut(rest, ":")
+			ln, _ := strconv.Atoi(num)
+			if added[path][ln] || isDefinition(text, n) || isComment(text) {
 				continue
 			}
+			if perSym == 12 {
+				more = true
+				break
+			}
+			key := path + ":" + num
+			if seen[n+key] {
+				continue
+			}
+			seen[n+key] = true
+			perSym++
 			out = append(out, n+" → "+clip(secrets.Redact(l), 200))
 		}
 		if more {
 			out = append(out, n+" → … more references (use ship_search)")
 		}
 		if len(out) > 120 {
-			out = append(out, "… (more symbols; use ship_search)")
+			incomplete = true
 			break
 		}
 	}
+	out = append(out, providerCallers(ctx, root, tree, names, seen)...)
+	if incomplete {
+		out = append(out, "… lookup incomplete (more symbols, or a search failed); use ship_search")
+	}
 	return out
+}
+
+// deltaIsWide: the delta touches a file the earlier rounds didn't review, or changes
+// more than 200 lines.
+func deltaIsWide(ctx context.Context, s *State, p *Packet, diff string) bool {
+	prev := s.requestByPacket(p.DeltaFrom)
+	if prev == nil {
+		return true
+	}
+	reviewed, err := snapshot.ChangedFiles(ctx, s.Root, p.BaseTree, prev.Tree)
+	if err != nil {
+		return true
+	}
+	for _, f := range p.SinceLast {
+		if !slices.Contains(reviewed, f) {
+			return true
+		}
+	}
+	n := 0
+	for _, l := range strings.Split(diff, "\n") {
+		if (strings.HasPrefix(l, "+") || strings.HasPrefix(l, "-")) && !strings.HasPrefix(l, "+++") && !strings.HasPrefix(l, "---") {
+			n++
+		}
+	}
+	return n > 200
+}
+
+// testsChangedAfterRed lists test files added, changed, renamed or deleted between a
+// criterion's recorded RED run and the reviewed snapshot, with their capped, redacted
+// diff. A RED tree whose objects are gone shows as unknown. Context for the Reviewer,
+// not a gate.
+func (h *handle) testsChangedAfterRed(ctx context.Context, snap snapshot.Snapshot) ([]string, string) {
+	var out, paths []string
+	byTree := map[string][]string{}
+	var trees []string
+	for _, cr := range h.st.Criteria {
+		st := statusOf(h.st, cr, snap.ID, h.charter.EnvKeys)
+		if st.red == nil || st.red.Tree == "" || st.red.Tree == snap.Tree {
+			continue
+		}
+		if byTree[st.red.Tree] == nil {
+			trees = append(trees, st.red.Tree)
+		}
+		byTree[st.red.Tree] = append(byTree[st.red.Tree], cr.ID)
+	}
+	seen := map[string]bool{}
+	var diff strings.Builder
+	for _, tree := range trees {
+		ids := strings.Join(byTree[tree], ", ")
+		changes, err := snapshot.NameStatus(ctx, h.st.Root, tree, snap.Tree)
+		if err != nil {
+			out = append(out, fmt.Sprintf("unknown: the tree of the RED run for %s is no longer available (%s)", ids, shortID(tree)))
+			continue
+		}
+		var mine []string
+		for _, c := range changes {
+			if !codemap.IsTest(c.Path) && !(c.From != "" && codemap.IsTest(c.From)) || seen[c.Path] {
+				continue
+			}
+			seen[c.Path] = true
+			verb := map[string]string{"A": "added", "M": "changed", "D": "deleted", "R": "renamed", "C": "copied", "T": "changed type"}[c.Status]
+			line := fmt.Sprintf("%s %s after the RED run for %s", c.Path, verb, ids)
+			if c.From != "" {
+				line = fmt.Sprintf("%s renamed from %s after the RED run for %s", c.Path, c.From, ids)
+			}
+			out = append(out, line)
+			mine = append(mine, c.Path)
+			if c.From != "" {
+				mine = append(mine, c.From)
+			}
+		}
+		if len(mine) > 0 {
+			if d, err := snapshot.DiffPaths(ctx, h.st.Root, tree, snap.Tree, mine); err == nil {
+				diff.WriteString(d + "\n")
+			}
+			paths = append(paths, mine...)
+		}
+	}
+	d, omitted, cut := capDiff(secrets.Redact(strings.TrimRight(diff.String(), "\n")), 8<<10)
+	if cut {
+		d += "\n(cut at 8 KB"
+		if len(omitted) > 0 {
+			d += "; not shown: " + strings.Join(omitted, ", ")
+		}
+		d += "; use ship_search)"
+	}
+	return out, d
+}
+
+// addedLines maps each file of a unified diff to the new-side line numbers it adds.
+func addedLines(diff string) map[string]map[int]bool {
+	out := map[string]map[int]bool{}
+	file, line := "", 0
+	for _, l := range strings.Split(diff, "\n") {
+		switch {
+		case strings.HasPrefix(l, "diff --git "):
+			file, line = diffPath(l), 0
+		case strings.HasPrefix(l, "+++ ") || strings.HasPrefix(l, "--- "):
+		case strings.HasPrefix(l, "@@"):
+			if m := reHunkNew.FindStringSubmatch(l); m != nil {
+				line, _ = strconv.Atoi(m[1])
+			}
+		case strings.HasPrefix(l, "+"):
+			if out[file] == nil {
+				out[file] = map[int]bool{}
+			}
+			out[file][line] = true
+			line++
+		case strings.HasPrefix(l, "-"):
+		default:
+			line++
+		}
+	}
+	return out
+}
+
+var reHunkNew = regexp.MustCompile(`^@@ -\d+(?:,\d+)? \+(\d+)`)
+
+func isComment(text string) bool {
+	t := strings.TrimSpace(text)
+	return strings.HasPrefix(t, "//") || strings.HasPrefix(t, "#") || strings.HasPrefix(t, "/*") || strings.HasPrefix(t, "* ") || strings.HasPrefix(t, "<!--")
+}
+
+// declares reports whether a line declares any symbol the reference search knows.
+func declares(text string) bool {
+	for _, re := range reDefs {
+		if re.MatchString(text) {
+			return true
+		}
+	}
+	return false
+}
+
+// isDefinition reports whether a line declares name (so it isn't a call site).
+func isDefinition(text, name string) bool {
+	for _, re := range reDefs {
+		for _, m := range re.FindAllStringSubmatch(text, -1) {
+			if m[1] == name {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// providerCallers adds call sites from a fresh graphify graph or codebase-memory index,
+// when the project names one. Each site is re-located in the frozen tree by the
+// symbol's name; sites that don't match are dropped and counted.
+func providerCallers(ctx context.Context, root, tree string, names []string, seen map[string]bool) []string {
+	provider := readProjectSettings(root).Context.Provider
+	if provider != "graphify" && provider != "codebase-memory" && provider != "auto" || len(names) == 0 {
+		return nil
+	}
+	pctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	useGraph := provider == "graphify" || provider == "auto" && codemap.GraphifyPresent(root)
+	useCBM := provider == "codebase-memory" || provider == "auto" && !useGraph && codemap.CBMAvailable()
+	var out []string
+	dropped := 0
+	for i, n := range names {
+		if i == 5 || pctx.Err() != nil {
+			break
+		}
+		var sites []codemap.Site
+		var err error
+		switch {
+		case useGraph:
+			sites, err = codemap.GraphifyCallers(pctx, root, n, 10)
+		case useCBM:
+			sites, err = codemap.CBMCallers(pctx, root, n, 10)
+		}
+		if err != nil {
+			return append(out, "("+provider+" callers not used: "+clip(err.Error(), 100)+")")
+		}
+		for _, site := range sites {
+			if site.Path == "" {
+				// A name only: keep it when the frozen tree has it.
+				if hits, _, err := snapshot.Grep(pctx, root, tree, site.Caller, true, true, nil, 1); err == nil && len(hits) > 0 {
+					out = append(out, fmt.Sprintf("%s ← called by %s (%s; no location given, use ship_search)", n, site.Caller, site.Source))
+				} else {
+					dropped++
+				}
+				continue
+			}
+			text, err := snapshot.ShowFile(pctx, root, tree, site.Path)
+			if err != nil {
+				dropped++
+				continue
+			}
+			ln := relocate(strings.Split(text, "\n"), n, site.Line)
+			if ln == 0 {
+				dropped++
+				continue
+			}
+			key := fmt.Sprintf("%s:%d", site.Path, ln)
+			if seen[n+key] {
+				continue
+			}
+			seen[n+key] = true
+			line := strings.Split(text, "\n")[ln-1]
+			out = append(out, fmt.Sprintf("%s → %s:%s (%s)", n, key, clip(secrets.Redact(strings.TrimSpace(line)), 160), site.Source))
+		}
+	}
+	if dropped > 0 {
+		out = append(out, fmt.Sprintf("(%s hints dropped: %d did not match the frozen tree)", provider, dropped))
+	}
+	return out
+}
+
+// relocate finds the line (1-based) nearest to near that mentions name, or 0.
+func relocate(lines []string, name string, near int) int {
+	best, dist := 0, 1<<30
+	for i, l := range lines {
+		if !strings.Contains(l, name) || isDefinition(l, name) {
+			continue
+		}
+		d := i + 1 - near
+		if d < 0 {
+			d = -d
+		}
+		if d < dist {
+			best, dist = i+1, d
+		}
+	}
+	return best
 }
 
 var commonWord = map[string]bool{"main": true, "init": true, "test": true, "new": true, "get": true, "set": true, "run": true, "self": true, "this": true, "build": true, "String": true, "Error": true}
@@ -804,8 +1142,20 @@ func RenderPacket(p *Packet) string {
 	if len(p.SinceLast) > 0 {
 		fmt.Fprintf(&b, "\nChanged since the previous review round: %s\n", strings.Join(p.SinceLast, ", "))
 	}
+	if len(p.TestsChanged) > 0 {
+		b.WriteString("\n## Tests changed after RED\nThese test files changed after a criterion's failing run was recorded. Check each change: a test weakened or rewritten to pass is a P1 (criterion without a real test). Say in your summary that you checked them.\n")
+		for _, t := range p.TestsChanged {
+			fmt.Fprintf(&b, "- %s\n", t)
+		}
+		if p.TestsDiff != "" {
+			b.WriteString("```diff\n" + p.TestsDiff + "\n```\n")
+		}
+	}
+	if p.Disclosures != "" {
+		fmt.Fprintf(&b, "\n## The Lead's disclosures (a claim to check, not a fact)\n%s\n", p.Disclosures)
+	}
 	if len(p.References) > 0 {
-		b.WriteString("\n## References to changed symbols (text search on the reviewed tree; may be incomplete)\n")
+		b.WriteString("\n## References to changed symbols (text search on the reviewed tree, plus a map source where labelled; may be incomplete: an empty or short list never proves there are no other callers)\n")
 		for _, r := range p.References {
 			fmt.Fprintf(&b, "- %s\n", r)
 		}
@@ -839,35 +1189,75 @@ func RenderPacket(p *Packet) string {
 	return b.String()
 }
 
+// ReportInstructions is the footer of every packet; exported so the MCP schema test can
+// check that the calls it shows match the advertised tools.
+const ReportInstructions = reportInstructions
+
 const reportInstructions = `## How to report
 
-Use ship_search(packet, pattern, path) for changed files and callers. A live read_file may show later edits. Verify citations in the frozen tree. Look for: callers or call sites the change missed, behaviour that contradicts the goal or a criterion, missing or weak tests for a criterion, error and edge cases, security and data-loss risks, and violations of the project standards.
+Use ship_search(packet, pattern, path) for changed files and callers, and ship_search(packet, path, lines={start, end}) to read up to 100 numbered lines as reviewed. A live read_file may show later edits. Verify citations in the frozen tree. The references may be incomplete. Tests changed after RED must still prove their criterion; the Lead's disclosures are claims to check. Look for: callers or call sites the change missed, behaviour that contradicts the goal or a criterion, missing or weak tests for a criterion, error and edge cases, security and data-loss risks, and violations of the project standards.
 
 Severity: P0 = data loss, security hole or the core goal broken; P1 = wrong behaviour a user will hit, a missed caller, or a criterion without a real test; P2 = should fix; P3 = minor.
-Every finding cites one line: file (repository-relative), line (1-based, in the reviewed tree) and quote (text copied exactly from that line). A citation that doesn't match within 5 lines makes a P0/P1 "disputed" and drops a P2/P3.
+Every finding cites one line: file (repository-relative), line (1-based, in the reviewed tree) and quote (text copied exactly from that line), with confidence high, medium or low (low = not confirmed in the frozen tree). A citation that doesn't match within 5 lines makes a P0/P1 "disputed" and drops a P2/P3.
 Verdict: fail if you report any P0 or P1; pass_with_caveats for P2/P3 only; pass when you found nothing.
 
 Be terse: a two-sentence summary and one-sentence impacts. A delta packet covers only the changes since the previous round: check that its blocking findings are fixed and that nothing new broke; don't re-review the rest.
 
 Submit once: ship_report(packet, verdict, summary, findings=[{severity, title, impact, file, line, quote, reproduction?, confidence?}]). Then stop. Don't edit files, don't run commands, and don't ask the Lead for its opinion.`
 
-// SearchInput is a Reviewer's search of the reviewed tree.
+// SearchInput is a Reviewer's search of the reviewed tree: a pattern (git grep), or
+// (M2.7) a line range of one file.
 type SearchInput struct {
-	Packet  string `json:"packet"`
-	Pattern string `json:"pattern"`
-	Path    string `json:"path,omitempty"`
-	Fixed   bool   `json:"fixed,omitempty"`
-	Words   bool   `json:"words,omitempty"`
+	Packet  string     `json:"packet"`
+	Pattern string     `json:"pattern,omitempty"`
+	Path    string     `json:"path,omitempty"`
+	Fixed   bool       `json:"fixed,omitempty"`
+	Words   bool       `json:"words,omitempty"`
+	Lines   *LineRange `json:"lines,omitempty"`
 }
 
-// Search runs git grep over the packet's reviewed tree (read-only).
+// LineRange is an inclusive, 1-based range of lines.
+type LineRange struct {
+	Start int `json:"start"`
+	End   int `json:"end"`
+}
+
+const (
+	maxRangeLines = 100
+	maxRangeBytes = 16 << 10
+)
+
+// checkSearchShape validates a search before it spends a slot of the budget.
+func checkSearchShape(in SearchInput) error {
+	hasPattern := strings.TrimSpace(in.Pattern) != ""
+	switch {
+	case in.Lines == nil && !hasPattern:
+		return errors.New("pass pattern (a search) or path with lines={start,end} (read frozen lines)")
+	case in.Lines == nil:
+		return nil
+	case hasPattern:
+		return errors.New("pass either pattern or lines, not both")
+	case in.Fixed || in.Words:
+		return errors.New("fixed and words apply only to a pattern search")
+	case strings.TrimSpace(in.Path) == "":
+		return errors.New("lines needs path: one repository-relative file")
+	case !filepath.IsLocal(in.Path) || filepath.Clean(in.Path) == ".":
+		return fmt.Errorf("path %q is not a file inside the repository", in.Path)
+	case in.Lines.Start < 1 || in.Lines.End < in.Lines.Start:
+		return errors.New("lines needs 1 <= start <= end")
+	}
+	return nil
+}
+
+// Search runs git grep over the packet's reviewed tree (read-only), or returns a range
+// of lines of one file in that tree. Both forms share the packet's search budget.
 func (e *Engine) Search(ctx context.Context, in SearchInput) (string, error) {
 	p, err := e.findPacket(in.Packet)
 	if err != nil {
 		return "", err
 	}
-	if strings.TrimSpace(in.Pattern) == "" {
-		return "", errors.New("pattern is required")
+	if err := checkSearchShape(in); err != nil {
+		return "", err
 	}
 	// M2.6: a Reviewer made 56 searches over three rounds for a 4-file change. Each packet
 	// gets maxSearches; then the Reviewer reports with what it has.
@@ -880,21 +1270,20 @@ func (e *Engine) Search(ctx context.Context, in SearchInput) (string, error) {
 		return "", err
 	}
 	lg.Now = e.Now
-	e.searchMu.Lock()
-	defer e.searchMu.Unlock()
-	evs, _, err := lg.Events()
-	if err != nil {
+	// The budget is checked and the slot reserved under the item log's file lock, so it
+	// holds across processes: the Reviewer's own server and the Lead's, or a restarted
+	// one. A slot is spent once reserved, even if the search then fails.
+	budget := func(evs []record.Event) error {
+		if r := Project(evs).requestByPacket(p.ID); r != nil && r.Searches >= maxSearches {
+			return fmt.Errorf("search budget used (%d searches on %s): report now with ship_report. Name anything you could not check in a finding or the summary", maxSearches, p.ID)
+		}
+		return nil
+	}
+	if _, err := lg.AppendSideIf(e.Session, e.Actor, "review_search", p.Snapshot, map[string]string{"packet": p.ID}, budget); err != nil {
 		return "", err
 	}
-	used := 0
-	if r := Project(evs).requestByPacket(p.ID); r != nil {
-		used = r.Searches
-	}
-	if used >= maxSearches {
-		return "", fmt.Errorf("search budget used (%d searches on %s): report now with ship_report. Name anything you could not check in a finding or the summary", maxSearches, p.ID)
-	}
-	if _, err := lg.AppendSide(e.Session, e.Actor, "review_search", p.Snapshot, map[string]string{"packet": p.ID}); err != nil {
-		return "", err
+	if in.Lines != nil {
+		return frozenLines(ctx, p.root, p.Tree, filepath.ToSlash(filepath.Clean(in.Path)), *in.Lines)
 	}
 	var paths []string
 	if in.Path != "" {
@@ -912,6 +1301,62 @@ func (e *Engine) Search(ctx context.Context, in SearchInput) (string, error) {
 		out += "\n… more matches; narrow the pattern or pass path."
 	}
 	return out, nil
+}
+
+// frozenLines renders lines start..end of path in tree, numbered, redacted and fenced.
+// The end is clamped to the file's length and to maxRangeLines; the text to maxRangeBytes.
+func frozenLines(ctx context.Context, root, tree, path string, r LineRange) (string, error) {
+	mode, err := snapshot.PathMode(ctx, root, tree, path)
+	switch {
+	case err != nil:
+		return "", err
+	case mode == "":
+		return "", fmt.Errorf("%s is not in the reviewed tree", path)
+	case mode == "120000":
+		return "", fmt.Errorf("%s is a symbolic link in the reviewed tree; read its target instead", path)
+	case mode == "040000" || mode == "160000":
+		return "", fmt.Errorf("%s is a directory or submodule, not a file", path)
+	}
+	text, err := snapshot.ShowFile(ctx, root, tree, path)
+	if err != nil {
+		return "", err
+	}
+	if strings.IndexByte(text, 0) >= 0 {
+		return "", fmt.Errorf("%s is a binary file", path)
+	}
+	all := strings.Split(text, "\n")
+	if r.Start > len(all) {
+		return "", fmt.Errorf("%s has %d lines; start %d is past the end", path, len(all), r.Start)
+	}
+	var notes []string
+	end := min(r.End, len(all))
+	if end-r.Start+1 > maxRangeLines {
+		end = r.Start + maxRangeLines - 1
+		notes = append(notes, fmt.Sprintf("at most %d lines per call", maxRangeLines))
+	}
+	var body strings.Builder
+	shown := r.Start - 1
+	for i := r.Start; i <= end; i++ {
+		line := fmt.Sprintf("%d: %s\n", i, all[i-1])
+		if body.Len()+len(line) > maxRangeBytes {
+			notes = append(notes, fmt.Sprintf("cut at %d KB", maxRangeBytes>>10))
+			break
+		}
+		body.WriteString(line)
+		shown = i
+	}
+	content := secrets.Redact(body.String())
+	fence := "```"
+	for strings.Contains(content, fence) {
+		fence += "`"
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "%s lines %d-%d of %d (reviewed tree)", path, r.Start, shown, len(all))
+	if len(notes) > 0 {
+		fmt.Fprintf(&b, "; truncated: %s, ask for the next range from line %d", strings.Join(notes, ", "), shown+1)
+	}
+	fmt.Fprintf(&b, "\n%s\n%s%s\n", fence, content, fence)
+	return b.String(), nil
 }
 
 // ReportInput is a Reviewer's report.
@@ -990,7 +1435,8 @@ func (e *Engine) Report(ctx context.Context, in ReportInput) (string, error) {
 		if files, err := snapshot.ChangedFiles(ctx, h.st.Root, p.Tree, snap.Tree); err == nil && len(files) > 0 {
 			changed = listFiles(files, 8)
 		}
-		return reject(changed + " changed since the packet was made (" + p.Snapshot + " → " + snap.ID + "); the review would not describe the current code. The Lead must request a new review. Notes saved under notes/ or scratch/, or named *.notes.md, don't count while untracked")
+		files, _ := snapshot.ChangedFiles(ctx, h.st.Root, p.Tree, snap.Tree)
+		return reject(changed + " changed since the packet was made (" + p.Snapshot + " → " + snap.ID + "); the review would not describe the current code. The Lead must request a new review. " + notesHint(files, h.charter.Scratch))
 	}
 	in.Verdict = strings.ToLower(strings.TrimSpace(in.Verdict))
 	if in.Verdict != "pass" && in.Verdict != "pass_with_caveats" && in.Verdict != "fail" {
@@ -1096,6 +1542,11 @@ func (h *handle) reviewGate(snap string, res *FinishResult) {
 		res.Missing = append(res.Missing, capitalize(r.describe())+fmt.Sprintf(". Fix them and request a new review, or ask the owner to dismiss a finding (`ship decide %s dismiss-finding <ID> --reason \"…\"`).", s.Item))
 		return
 	}
+	if r.Status == "owner_question" {
+		res.Status = StReadyForReview
+		res.Proof = append(res.Proof, capitalize(r.describe())+fmt.Sprintf(". The owner decides each one: dismiss it (`ship decide %s dismiss-finding <ID> --reason \"…\"`), accept the work (`ship decide %s review-accept`), or ask for a fix.", s.Item, s.Item))
+		return
+	}
 	if r.Status == "pass" {
 		res.ReviewPacket = r.Request.Packet
 		res.Proof = append(res.Proof, capitalize(r.describe())+" for snapshot "+snap+".")
@@ -1148,6 +1599,28 @@ func (s *State) reviewFinding(id string) *Finding {
 		}
 	}
 	return match
+}
+
+// notesHint explains where notes go so they don't count. A changed file that looks
+// like a note (a Markdown or text file at the repo root, or named like notes) is named;
+// it still counts, because it may be a real input. SHIP never moves it.
+func notesHint(files, scratch []string) string {
+	var notes []string
+	for _, f := range files {
+		base := strings.ToLower(filepath.Base(f))
+		ext := filepath.Ext(base)
+		if (ext == ".md" || ext == ".txt") && (!strings.Contains(f, "/") || strings.Contains(base, "note") || strings.HasPrefix(base, "test-")) && !strings.EqualFold(base, "readme.md") {
+			notes = append(notes, f)
+		}
+	}
+	where := "Notes saved untracked under " + strings.Join(scratch, ", ") + " don't count."
+	if len(scratch) == 0 {
+		where = "This repo's charter turns scratch paths off (\"scratch\": []), so keep notes outside the repository."
+	}
+	if len(notes) == 0 {
+		return where
+	}
+	return listFiles(notes, 4) + " looks like a note: it counts because it is outside the approved scratch paths (it might be a real input, so SHIP never hides or moves it). " + where + " Save future notes there."
 }
 
 // listFiles names up to n files, then how many more.

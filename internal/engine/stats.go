@@ -72,6 +72,9 @@ type serverLine struct {
 	Event string    `json:"event"` // initialize | tools_list
 	PID   int       `json:"pid"`
 	Tools int       `json:"tools,omitempty"`
+	// M2.7: which SHIP answered, so a run can be attributed to a version.
+	Version string `json:"version,omitempty"`
+	Command string `json:"command,omitempty"`
 }
 
 // RecordServer logs one MCP server event. Best-effort, like RecordCall; the log is
@@ -81,7 +84,8 @@ func (e *Engine) RecordServer(event string, tools int) {
 	if role == "" {
 		role = "lead"
 	}
-	b, err := json.Marshal(serverLine{TS: e.Now().UTC(), Role: role, Event: event, PID: os.Getpid(), Tools: tools})
+	exe, _ := os.Executable()
+	b, err := json.Marshal(serverLine{TS: e.Now().UTC(), Role: role, Event: event, PID: os.Getpid(), Tools: tools, Version: Version, Command: exe})
 	if err != nil {
 		return
 	}
@@ -273,6 +277,14 @@ func (e *Engine) Stats(item string) (string, error) {
 	if st.LastFinish != nil {
 		fmt.Fprintf(&b, "Finish attempts: %d; last result: %s.\n", kinds["finish_attempt"], st.LastFinish.Status)
 	}
+	// M2.7: what the briefing suggested, and the meter's view of every tool call.
+	if st.MapSource != "" {
+		fmt.Fprintf(&b, "Start map (%s): %s.\n", st.MapSource, orNone(st.Map))
+	}
+	if used, rounds, _ := st.roundsUsed("code"); rounds > 0 {
+		fmt.Fprintf(&b, "Review budget: %s used (a narrow delta round counts half).\n", roundFigure(used, st.reviewLimit()))
+	}
+	b.WriteString(e.meterStats(pid, st, total))
 	return b.String(), nil
 }
 

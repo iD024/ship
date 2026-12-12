@@ -140,6 +140,9 @@ func (e *Engine) Hook(ctx context.Context, event string, stdin io.Reader) []byte
 	}
 	out, herr := e.hookDecide(ctx, event, root, &in)
 	e.beat(root, event, herr, bytes.Contains(out, []byte(`"decision":"deny"`)))
+	if pid, err := projectIDAt(root); err == nil {
+		e.meter(pid, root, event, &in) // M2.7: never changes the decision
+	}
 	if herr != nil || out == nil {
 		return allow
 	}
@@ -480,19 +483,20 @@ func (e *Engine) preInvocation(pid string, in *hookInput) ([]byte, error) {
 			_ = os.Remove(filepath.Join(dir, en.Name()))
 		}
 	}
-	marker := filepath.Join(dir, rootKey(pid+"-"+in.ConversationID))
-	f, err := os.OpenFile(marker, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
-	if errors.Is(err, os.ErrExist) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	if err := f.Close(); err != nil {
-		return nil, err
-	}
 	it := open[0]
 	msg := fmt.Sprintf("SHIP: item %s (%s/%s, %s) is open in this workspace: %s. For work on it use /ship continue (ship_start continue=true); run commands with ship_run, not the terminal.", it.Item, it.Mode, it.Risk, it.Status, clip(it.Request, 120))
+	// M2.7: inject again only when the note changes (another item, a new status), so an
+	// unchanged note costs nothing after the first turn of a conversation.
+	sum := sha256.Sum256([]byte(msg))
+	digest := hex.EncodeToString(sum[:8])
+	marker := filepath.Join(dir, rootKey(pid+"-"+in.ConversationID))
+	if prev, err := os.ReadFile(marker); err == nil && (len(prev) == 0 || string(prev) == digest) {
+		// An empty marker was written by 0.2.6, which notified once per conversation.
+		return nil, nil
+	}
+	if err := fsx.WriteFileAtomic(marker, []byte(digest), 0o600); err != nil {
+		return nil, err
+	}
 	b, _ := json.Marshal(map[string]any{"injectSteps": []any{map[string]any{"systemMessage": map[string]any{"systemMessage": msg}}}})
 	return append(b, '\n'), nil
 }

@@ -120,6 +120,14 @@ func (e *Engine) Start(ctx context.Context, in StartInput) (string, error) {
 	}
 	p := startedPayload{Charter: &base, Request: in.Request, Mode: in.Mode, Risk: in.Risk, Reason: in.Reason, Root: root, Project: pid,
 		BaseCommit: snapshot.HeadCommit(ctx, root), BaseTree: snap.Tree, Snapshot: snap.ID, ReviewBase: reviewBase, ReviewBaseTree: reviewBaseTree}
+	// M2.7: likely files for a fresh Answer, Build or Debug item (never on resume, where
+	// the handoff leads). A map failure is a note, never an error.
+	var mapText string
+	if in.Mode == "answer" || in.Mode == "build" || in.Mode == "debug" {
+		m := likelyFiles(ctx, root, in.Request, h.charter.Scratch)
+		p.MapSource, p.Map, mapText = m.Source, candidatePaths(m), m.Render()
+	}
+	p.Skills = skillsFor(&State{Mode: in.Mode, Criteria: in.Criteria}, p.Map)
 	if _, err := h.log.Append(w, "item_started", snap.ID, p); err != nil {
 		return "", err
 	}
@@ -143,12 +151,21 @@ func (e *Engine) Start(ctx context.Context, in StartInput) (string, error) {
 		}
 	}
 	h.writeHandoff()
-	var extra []string
+	extra := []string{ledgerLine(h.st)}
 	if len(created) > 0 {
 		extra = append(extra, fmt.Sprintf("Created %s (first SHIP use in this repo). Tell the user; they may want to commit them and edit done_checks.", strings.Join(created, ", ")))
 	}
-	if others := e.otherOpen(pid, item); len(others) > 0 {
-		extra = append(extra, "Other open items in this project: "+strings.Join(others, "; ")+". If this request continues one of them, use ship_start with item=<id> instead.")
+	if line := skillsLine(root, h.st.Skills); line != "" {
+		extra = append(extra, line)
+	}
+	if mapText != "" {
+		extra = append(extra, mapText)
+	}
+	if others := e.recentOpen(pid, item); others != "" {
+		extra = append(extra, others)
+	}
+	if pin := e.ReviewerPinNote(root); pin != "" && in.Risk != "routine" {
+		extra = append(extra, pin)
 	}
 	return RenderBriefing(h.st, h.charter, snap.ID, extra) + h.warning(), nil
 }
@@ -160,20 +177,6 @@ func openLog(dir, item string, e *Engine) (*recordLog, error) {
 	}
 	lg.Now = e.Now
 	return lg, nil
-}
-
-func (e *Engine) otherOpen(pid, except string) []string {
-	items, _ := e.ListItems(pid)
-	var out []string
-	for _, it := range items {
-		if it.Item != except && !Terminal(it.Status) {
-			out = append(out, fmt.Sprintf("%s [%s/%s] %s", it.Item, it.Mode, it.Status, clip(it.Request, 60)))
-		}
-	}
-	if len(out) > 3 {
-		out = out[:3]
-	}
-	return out
 }
 
 // resume takes the lease, reconciles the tree with the record and returns the briefing.
@@ -232,7 +235,11 @@ func (e *Engine) resume(ctx context.Context, item string, takeover bool) (string
 	if err := h.append("reconciled", snap.ID, rec); err != nil {
 		return "", err
 	}
-	return RenderBriefing(h.st, h.charter, snap.ID, nil) + h.warning(), nil
+	var extra []string
+	if line := skillsLine(h.st.Root, skillsFor(h.st, h.st.Map)); line != "" {
+		extra = append(extra, line)
+	}
+	return RenderBriefing(h.st, h.charter, snap.ID, extra) + h.warning(), nil
 }
 
 // ---------- record ----------
@@ -426,6 +433,19 @@ type RunOutput struct {
 
 var purposes = map[string]bool{"red": true, "green": true, "check": true, "explore": true, "done": true}
 
+var reInstaller = regexp.MustCompile(`(?:^|[;&|]\s*)(?:(?:npm|pnpm|bun)\s+(?:install|i|ci|add)\b|yarn(?:\s+(?:add|install)\b|\s*$)|pip3?\s+install\b|python3?\s+-m\s+pip\s+install\b|go\s+get\b|cargo\s+add\b|uv\s+(?:add|pip\s+install)\b)`)
+
+// usageLine returns the first line of output that starts a usage message, or "".
+func usageLine(out string) string {
+	for _, l := range strings.Split(out, "\n") {
+		t := strings.TrimSpace(l)
+		if low := strings.ToLower(t); strings.HasPrefix(low, "usage:") || strings.HasPrefix(low, "error: unknown option") || strings.HasPrefix(low, "unknown flag") {
+			return t
+		}
+	}
+	return ""
+}
+
 // Run runs a command under the item's lease and records evidence. onStart (optional)
 // receives the run id as soon as the process starts.
 func (e *Engine) Run(ctx context.Context, in RunInput, onStart func(runID string)) (*RunOutput, error) {
@@ -445,7 +465,7 @@ func (e *Engine) Run(ctx context.Context, in RunInput, onStart func(runID string
 		in.Purpose = "check"
 	}
 	if !purposes[in.Purpose] {
-		return nil, fmt.Errorf("purpose must be red, green, check or explore")
+		return nil, fmt.Errorf("purpose must be red, green, check or explore; got %q", in.Purpose)
 	}
 	cmd := in.Command
 	if strings.TrimSpace(cmd) == "" {
@@ -703,6 +723,16 @@ func (h *handle) execute(ctx context.Context, cmd, dir, rel string, in RunInput,
 	if res.Survivors > 0 {
 		notes = append(notes, fmt.Sprintf("%d background process(es) were still running after the command ended; SHIP stopped them.", res.Survivors))
 	}
+	// M2.7: installs change the project, and a helper that printed its usage needs other
+	// arguments, not a retry.
+	if reInstaller.MatchString(cmd) && in.Purpose == "explore" {
+		notes = append(notes, "This is an install: it changes the project (manifests, lockfiles), so it isn't a look-around. Its changes are part of the work and go to review. Don't rerun it to relabel it; next time run installs with purpose=check.")
+	}
+	if verdict != evidence.Pass {
+		if u := usageLine(text); u != "" {
+			notes = append(notes, "The command printed its usage ("+clip(u, 160)+"): fix the arguments instead of retrying.")
+		}
+	}
 	switch verdict {
 	case evidence.Timeout:
 		notes = append(notes, fmt.Sprintf("Stopped after hitting a limit (%s). Timeouts give no verdict. Check why it hangs (waiting for input? a server? a stuck test?) before rerunning.", res.Outcome))
@@ -802,6 +832,9 @@ type FinishInput struct {
 	Item      string `json:"item"`
 	Summary   string `json:"summary"`
 	RunChecks *bool  `json:"run_checks,omitempty"` // default true: run missing criteria and fresh done checks
+	// Disclosures (M2.7, optional) is the Lead's own account of special cases, skipped
+	// checks, stubs and tests changed after RED. Context for the owner; never a gate.
+	Disclosures string `json:"disclosures,omitempty"`
 }
 
 // Finish applies the completion gate. Only this sets verified/answered.
@@ -819,6 +852,9 @@ func (e *Engine) Finish(ctx context.Context, in FinishInput) (*FinishResult, str
 		return &FinishResult{Status: h.st.Status}, RenderHandoff(h.st, h.charter), nil
 	}
 	runChecks := in.RunChecks == nil || *in.RunChecks
+	if err := h.recordDisclosures(in.Disclosures); err != nil {
+		return nil, "", err
+	}
 	snap, err := h.snapshot(ctx)
 	if err != nil {
 		return h.conclude(FinishResult{Missing: []string{"Snapshot failed: " + err.Error()}}, in.Summary)
@@ -1125,4 +1161,13 @@ func (h *handle) decide(snap snapshot.Snapshot, action, target, reason string) (
 		return "Closed with exception.", h.append("status", snap.ID, map[string]string{"status": StException, "summary": reason})
 	}
 	return "", fmt.Errorf("unknown action %q (review-accept, approve-charter, approve-design, dismiss-finding, waive, lower-risk, extend-budget, unblock, cancel, close-with-exception)", action)
+}
+
+// recordDisclosures records the Lead's disclosures when given and new.
+func (h *handle) recordDisclosures(text string) error {
+	text = strings.TrimSpace(text)
+	if text == "" || text == h.st.Disclosures {
+		return nil
+	}
+	return h.append("disclosures", "", map[string]string{"text": clip(text, 2000)})
 }

@@ -127,6 +127,11 @@ type State struct {
 	Rejected                   []Note
 	Resolutions                []Note
 	Dismissed                  map[string]*Note // finding id or packet id -> owner's dismissal
+	// M2.7
+	MapSource   string
+	Map         []string
+	Skills      []string
+	Disclosures string // the newest disclosures given at review request or finish
 }
 
 // DesignApproval records that a design passed its gate.
@@ -167,6 +172,11 @@ type startedPayload struct {
 	// Review mode: the ref whose tree the reviewed change is compared with.
 	ReviewBase     string `json:"review_base,omitempty"`
 	ReviewBaseTree string `json:"review_base_tree,omitempty"`
+	// M2.7: the map source and files suggested at start, and the skills the briefing
+	// named. Shown by ship stats; never a gate.
+	MapSource string   `json:"map_source,omitempty"`
+	Map       []string `json:"map,omitempty"`
+	Skills    []string `json:"skills,omitempty"`
 }
 
 // Project folds events into State.
@@ -208,6 +218,7 @@ func Project(evs []record.Event) *State {
 			s.Created = e.TS
 			s.Approved = p.Charter
 			s.ReviewBase, s.ReviewBaseTree = p.ReviewBase, p.ReviewBaseTree
+			s.MapSource, s.Map, s.Skills = p.MapSource, p.Map, p.Skills
 		case "design":
 			var p struct {
 				Path string `json:"path"`
@@ -393,6 +404,10 @@ func Project(evs []record.Event) *State {
 			if s.Status == StReadyForReview && (s.LastFinish == nil || p.Snapshot != s.LastFinish.Snapshot || p.EnvChanged) {
 				s.Status = StActive
 			}
+		case "disclosures":
+			var p struct{ Text string }
+			_ = e.Decode(&p)
+			s.Disclosures = p.Text
 		case "status":
 			var p struct {
 				Status  string `json:"status"`

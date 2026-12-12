@@ -363,6 +363,18 @@ func (l *Log) AppendSide(session, actor, kind, snapshot string, payload any) (Ev
 // AppendSideAt rejects a stale decision under the log lock. Packet reads and
 // rejected reports are observations and cannot change a gate.
 func (l *Log) AppendSideAt(after int, session, actor, kind, snapshot string, payload any) (Event, error) {
+	return l.appendSide(after, session, actor, kind, snapshot, payload, nil)
+}
+
+// AppendSideIf appends a side event only when allow accepts the events already in the
+// log. Both run under the log's file lock, so a budget shared by several processes (two
+// Reviewer servers on one packet) can't be overrun: of two calls racing for the last
+// slot, exactly one is appended.
+func (l *Log) AppendSideIf(session, actor, kind, snapshot string, payload any, allow func([]Event) error) (Event, error) {
+	return l.appendSide(-1, session, actor, kind, snapshot, payload, allow)
+}
+
+func (l *Log) appendSide(after int, session, actor, kind, snapshot string, payload any, allow func([]Event) error) (Event, error) {
 	if !SideKinds[kind] {
 		return Event{}, fmt.Errorf("event kind %q needs the item's lease", kind)
 	}
@@ -377,6 +389,11 @@ func (l *Log) AppendSideAt(after int, session, actor, kind, snapshot string, pay
 	}
 	if err := checkDecision(evs, after); err != nil {
 		return Event{}, err
+	}
+	if allow != nil {
+		if err := allow(evs); err != nil {
+			return Event{}, err
+		}
 	}
 	epoch := 0
 	for _, e := range evs {

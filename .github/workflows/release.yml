@@ -37,6 +37,8 @@ jobs:
             tar -czf "dist/$dir.tar.gz" "$dir"
           done
           (cd dist && sha256sum *.tar.gz > checksums.txt)
+      - name: Smoke-test the installer against these tarballs
+        run: sh scripts/smoke-install.sh dist "$GITHUB_REF_NAME"
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}

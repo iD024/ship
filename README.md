@@ -4,7 +4,7 @@ SHIP makes a coding agent prove its work. You give it a request with `/ship`. SH
 
 It is a small Go engine with an MCP server and a `/ship` skill for [Antigravity](https://antigravity.google). The engine is agent-neutral: a CLI fallback offers the same rules to agents without MCP.
 
-> Status: personal project, in daily use. Engine `0.2.6` (milestone M2.6). Linux and WSL2 only for now. Expect breaking changes before 1.0.
+> Status: personal project, in daily use. Engine `0.2.7` (milestone M2.7). Linux and WSL2 only for now. Expect breaking changes before 1.0.
 
 ## Why
 
@@ -134,13 +134,14 @@ go test -race ./...         # for runner, concurrency or recovery changes
 
 A build does not change the installed release. Run `./bin/ship connect antigravity` to install it.
 
-To publish a release, bump `Version` in `internal/engine/engine.go`, commit, and push a tag such as `v0.2.6`. The release workflow tests, builds `linux/amd64` and `linux/arm64` archives and publishes them with checksums. See [RELEASING.md](docs/RELEASING.md).
+To publish a release, bump `Version` in `internal/engine/engine.go`, commit, and push a tag such as `v0.2.7`. The release workflow tests, builds `linux/amd64` and `linux/arm64` archives and publishes them with checksums. See [RELEASING.md](docs/RELEASING.md).
 
-More detail is in `docs/`: the [design](docs/ship-final-design.md), the [M2 guide](docs/m2-guide.md) and the [M2.5 status](docs/m25-status.md) and the [M2.6 status](docs/m26-status.md).
+More detail is in `docs/`: the [design](docs/ship-final-design.md), the [M2 guide](docs/m2-guide.md) and the [M2.5 status](docs/m25-status.md) the [M2.6 status](docs/m26-status.md) and the [M2.7 status](docs/m27-status.md).
 
 ## Roadmap
 
 - **M2.6 (0.2.6):** notes under `notes/` or `scratch/` stay out of reviews, `node --test` is parsed, UI work needs a real-page check, the Reviewer's connection is logged, and `ship stats` works without an item id.
+- **M2.7 (0.2.7):** new items start with a short list of likely files (builtin, graphify or codebase-memory), the Reviewer can read frozen line ranges and sets a confidence on each finding, packets list tests changed after RED and callers from the frozen tree, an optional meter shows where calls go, `ship doctor` checks skill folders, and the Lead can attach disclosures that never gate.
 - **M3:** team use and more agents.
 
 ## License

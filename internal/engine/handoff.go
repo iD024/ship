@@ -69,7 +69,16 @@ func nextAction(s *State, c policy.Charter, snap string) string {
 		return designNext(s, snap)
 	}
 	if len(s.Criteria) == 0 {
-		return "Record acceptance criteria with ship_record(kind=criteria): [{id:\"AC1\", expect:\"…\", check:\"<test command>\", expect_red:true}]. Debug: AC1 is the reproduction."
+		record := "Record acceptance criteria with ship_record(kind=criteria): [{id:\"AC1\", expect:\"…\", check:\"<test command>\", expect_red:true}]."
+		if s.Mode != "build" {
+			return record + " Debug: AC1 is the reproduction."
+		}
+		// M2.7: one design ask, then criteria. The test runs showed the design question
+		// asked twice around a status lookup; the next action now matches the skill.
+		if d := latestUserDecision(s); d != nil {
+			return "The user's agreement is recorded (\"" + clip(d.Text, 120) + "\"). Don't ask again: " + record
+		}
+		return "If a design choice is open, show one short proposal in chat and end your turn; don't call ship_status while you wait. When the user agrees, record their exact words with ship_record(kind=decision, source=user_chat, text=…), then the criteria. If the request is already specific (or the user said \"just build it\"), state your assumptions and " + strings.ToLower(record[:1]) + record[1:]
 	}
 	step := ""
 	for _, p := range s.Plan {
@@ -117,6 +126,8 @@ func reviewNext(s *State, snap, prefix string) string {
 		return prefix + capitalize(r.describe()) + ". " + finish + " Don't fix P2/P3 caveats in this item: any code edit voids the review. They are listed in the handoff for a later item."
 	case "pending":
 		return prefix + capitalize(r.describe()) + ". Wait for the Reviewer's message without polling or editing files, then call ship_finish: it reports the review result."
+	case "owner_question":
+		return prefix + capitalize(r.describe()) + ". Don't start a fix round: call ship_finish, which hands these questions to the owner (READY FOR REVIEW)."
 	case "fail", "disputed":
 		return prefix + capitalize(r.describe()) + fmt.Sprintf(". Fix the blocking findings, then call ship_review_request again: it reruns stale checks and the next Reviewer sees only what changed. To contest or escalate a finding, ship_record(kind=finding). Only the owner can dismiss one: `ship decide %s dismiss-finding <ID> --reason \"…\"`.", s.Item)
 	case "timed_out":
@@ -229,18 +240,40 @@ func RenderBriefing(s *State, c policy.Charter, snap string, extra []string) str
 		snap, _ = latest(s)
 	}
 	var b strings.Builder
+	// M2.7: stable lines first (repo, guard, charter, skills), then the item's state.
 	fmt.Fprintf(&b, "SHIP item %s — %s / %s — %s\n", s.Item, s.Mode, s.Risk, displayedStatus(s, c, snap))
+	fmt.Fprintf(&b, "Repo: %s\n", s.Root)
+	b.WriteString(guardText(s) + "\n")
+	fmt.Fprintf(&b, "Adapters: %s\n", adapters())
+	if !readOnly(s.Mode) {
+		if len(c.DoneChecks) > 0 {
+			var names []string
+			for _, d := range c.DoneChecks {
+				names = append(names, "`"+d.Command+"`")
+			}
+			fmt.Fprintf(&b, "Done checks (run fresh by ship_finish): %s\n", strings.Join(names, ", "))
+		} else {
+			b.WriteString("Done checks: none in .ship/charter.json (only criteria will be checked).\n")
+		}
+	}
+	var volatile []string
+	for _, x := range extra {
+		if strings.HasPrefix(x, "Ledger:") || strings.HasPrefix(x, "Skills for this step:") {
+			b.WriteString(x + "\n")
+		} else {
+			volatile = append(volatile, x)
+		}
+	}
+	extra = volatile
 	fmt.Fprintf(&b, "Request: %s\n", clip(s.Request, 400))
 	fmt.Fprintf(&b, "Why this mode and risk: %s\n", clip(s.Reason, 200))
 	for _, r := range s.RiskRaises {
 		fmt.Fprintf(&b, "Risk change: %s\n", clip(r, 200))
 	}
-	fmt.Fprintf(&b, "Repo: %s   Snapshot now: %s\n", s.Root, snap)
-	b.WriteString(guardText(s) + "\n")
+	fmt.Fprintf(&b, "Snapshot now: %s\n", snap)
 	if line := reviewLine(s, snap); line != "" {
 		b.WriteString(line + "\n")
 	}
-	fmt.Fprintf(&b, "Adapters: %s\n", adapters())
 	if r := s.LastReconcile; r != nil && r.Seq == s.lastReconcileSeq() {
 		if r.Takeover {
 			b.WriteString("Resume: took over the lease from another session (the user asked).\n")
@@ -265,15 +298,6 @@ func RenderBriefing(s *State, c policy.Charter, snap string, extra []string) str
 				b.WriteString(critLine(s, c, cr, snap) + "\n")
 			}
 		}
-		if len(c.DoneChecks) > 0 {
-			var names []string
-			for _, d := range c.DoneChecks {
-				names = append(names, "`"+d.Command+"`")
-			}
-			fmt.Fprintf(&b, "Done checks (run fresh by ship_finish): %s\n", strings.Join(names, ", "))
-		} else {
-			b.WriteString("Done checks: none in .ship/charter.json (only criteria will be checked).\n")
-		}
 	}
 	if len(s.Plan) > 0 {
 		var ps []string
@@ -291,6 +315,9 @@ func RenderBriefing(s *State, c policy.Charter, snap string, extra []string) str
 		fmt.Fprintf(&b, "Last run: %s %s `%s` → %s (%s, %s ago)\n", r.ID, r.Purpose, clip(r.Command, 80), r.Verdict, testCount(r.Tests), s.Now.Sub(r.Started).Round(time.Minute))
 	}
 	fmt.Fprintf(&b, "Runs used: %d of %d\n", len(s.Runs), s.runLimit(c.Budgets.MaxRuns))
+	if d := latestUserDecision(s); d != nil && !readOnly(s.Mode) {
+		fmt.Fprintf(&b, "Latest user decision: %s\n", clip(d.Text, 200))
+	}
 	for _, n := range lastN(s.NotesOf("dead_end"), 3) {
 		fmt.Fprintf(&b, "Dead end (don't repeat): %s\n", clip(n.Text, 200))
 	}
@@ -354,6 +381,13 @@ func renderHandoffAt(s *State, c policy.Charter, snap, tree string) string {
 		cps = []string{"none yet"}
 	}
 	fmt.Fprintf(&b, "Checkpoints: %s.\n", strings.Join(firstN(cps, 12), ", "))
+	if !readOnly(s.Mode) && (s.Summary != "" || s.LastFinish != nil || s.Disclosures != "") {
+		if s.Disclosures != "" {
+			fmt.Fprintf(&b, "Disclosures (the Lead's own account; not checked by the engine): %s\n", clip(s.Disclosures, 600))
+		} else {
+			b.WriteString("Disclosures: not given.\n")
+		}
+	}
 	if s.Summary != "" {
 		fmt.Fprintf(&b, "Summary: %s\n", clip(s.Summary, 600))
 	}
@@ -419,6 +453,11 @@ func renderHandoffAt(s *State, c policy.Charter, snap, tree string) string {
 				fmt.Fprintf(&b, "- Blocking finding %s %s: %s (%s:%d, citation %s). Fix it, or the owner dismisses it.\n", f.ID, f.Severity, clip(f.Title, 160), f.File, f.Line, f.Citation)
 				q++
 			}
+		} else if r.Status == "owner_question" {
+			for _, f := range r.Blocking {
+				fmt.Fprintf(&b, "- Question for the owner (low-confidence %s) %s: %s (%s:%d). Dismiss it (`ship decide %s dismiss-finding %s`) or ask for a fix.\n", f.Severity, f.ID, clip(f.Title, 160), f.File, f.Line, s.Item, f.ID)
+				q++
+			}
 		}
 	}
 	if q == 0 {
@@ -464,6 +503,9 @@ func reviewLine(s *State, snap string) string {
 	}
 	r := reviewAt(s, target, snap, s.Now)
 	line := "Review: " + r.describe()
+	if used, rounds, _ := s.roundsUsed(target); rounds > 0 {
+		line += "; " + roundFigure(used, s.reviewLimit()) + " review rounds used"
+	}
 	if r.Status == "pending" && r.Request.Fetched == 0 {
 		line += " (packet not fetched yet)"
 	}

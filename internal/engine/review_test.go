@@ -345,9 +345,10 @@ func TestPacketTamperingDetected(t *testing.T) {
 
 func TestReviewRoundsBudget(t *testing.T) {
 	// Standard work: rounds that reach a verdict are budgeted at two (one full review,
-	// one delta round). Requests without a verdict are capped at twice that.
+	// one delta round). Requests without a verdict are capped at twice that. M2.7: a
+	// narrow delta round counts half, so one full and two narrow delta rounds fit.
 	e, item, repo := provenStandard(t, "standard")
-	for i := 0; i < standardReviewRounds; i++ {
+	for i := 0; i < standardReviewRounds+1; i++ {
 		write(t, repo, "notes.txt", strings.Repeat("x", i+1))
 		pk := requestReview(t, e, item, "")
 		if _, err := reviewer(e).Report(ctx, ReportInput{Packet: pk, Verdict: "pass_with_caveats", Summary: "x"}); err != nil {
