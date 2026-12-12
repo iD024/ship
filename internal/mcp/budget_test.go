@@ -180,3 +180,34 @@ func TestCallArgsParser(t *testing.T) {
 		}
 	}
 }
+
+// The Builder role and the task packet's header call only builder tools, with
+// arguments the builder schema has.
+func TestBuilderCallsMatchTools(t *testing.T) {
+	props := map[string]map[string]bool{}
+	for _, tl := range builderToolList() {
+		p := map[string]bool{}
+		for k := range tl["inputSchema"].(obj)["properties"].(obj) {
+			p[k] = true
+		}
+		props[tl["name"].(string)] = p
+	}
+	for src, text := range map[string]string{"ship-builder.md": string(assets.Builder), "task packet": engine.TaskPacketHeader} {
+		calls := callArgs(text)
+		if len(calls) == 0 {
+			t.Errorf("%s shows no calls", src)
+		}
+		for tool, args := range calls {
+			p, ok := props[tool]
+			if !ok {
+				t.Errorf("%s calls %s, which the builder server doesn't offer", src, tool)
+				continue
+			}
+			for _, a := range args {
+				if !p[a] {
+					t.Errorf("%s calls %s with %q, which the builder schema doesn't have", src, tool, a)
+				}
+			}
+		}
+	}
+}

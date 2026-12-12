@@ -15,6 +15,9 @@ const testBinary = "/home/u/.local/share/ship/bin/ship-0.2.0-abcd1234"
 
 var testRole = []byte("---\nname: ship-reviewer\n---\nreview\n")
 
+// rv wraps one reviewer template as the role list.
+func rv(tmpl []byte) []Role { return []Role{{Name: "ship-reviewer", Tmpl: tmpl}} }
+
 func readGroups(t *testing.T, path string) map[string]any {
 	t.Helper()
 	b, err := os.ReadFile(path)
@@ -35,14 +38,14 @@ func TestWorkspaceFreshInstallAndUndo(t *testing.T) {
 	os.WriteFile(filepath.Join(root, "main.go"), []byte("package main\n"), 0o644)
 	original := tree(t, root)
 
-	acts, err := Workspace(home, root, testBinary, testRole, true, false)
+	acts, err := Workspace(home, root, testBinary, rv(testRole), true, false)
 	if err != nil || len(acts) != 2 {
 		t.Fatalf("dry run: %v %v", acts, err)
 	}
 	if !maps.Equal(original, tree(t, root)) {
 		t.Fatal("dry run changed the repository")
 	}
-	if _, err := Workspace(home, root, testBinary, testRole, false, false); err != nil {
+	if _, err := Workspace(home, root, testBinary, rv(testRole), false, false); err != nil {
 		t.Fatal(err)
 	}
 	g := readGroups(t, filepath.Join(root, ".agents", "hooks.json"))
@@ -55,7 +58,7 @@ func TestWorkspaceFreshInstallAndUndo(t *testing.T) {
 	if b, _ := os.ReadFile(filepath.Join(root, ".agents", "agents", "ship-reviewer.md")); string(b) != string(testRole) {
 		t.Fatalf("role file: %q", b)
 	}
-	acts, err = Workspace(home, root, testBinary, testRole, false, false)
+	acts, err = Workspace(home, root, testBinary, rv(testRole), false, false)
 	if err != nil || len(acts) != 1 || acts[0] != "already up to date" {
 		t.Fatalf("rerun: %v %v", acts, err)
 	}
@@ -79,7 +82,7 @@ func TestWorkspaceKeepsOtherHookGroups(t *testing.T) {
 	orig := `{"mine":{"enabled":true,"Stop":[{"type":"command","command":"echo hi"}]}}`
 	os.WriteFile(hooks, []byte(orig), 0o644)
 
-	if _, err := Workspace(home, root, testBinary, testRole, false, false); err != nil {
+	if _, err := Workspace(home, root, testBinary, rv(testRole), false, false); err != nil {
 		t.Fatal(err)
 	}
 	if g := readGroups(t, hooks); g["mine"] == nil || g[GuardGroup] == nil {
@@ -94,7 +97,7 @@ func TestWorkspaceKeepsOtherHookGroups(t *testing.T) {
 	}
 
 	// Edited afterwards: undo removes only SHIP's group.
-	if _, err := Workspace(home, root, testBinary, testRole, false, false); err != nil {
+	if _, err := Workspace(home, root, testBinary, rv(testRole), false, false); err != nil {
 		t.Fatal(err)
 	}
 	g := readGroups(t, hooks)
@@ -120,18 +123,18 @@ func TestWorkspaceProtectsUserFiles(t *testing.T) {
 	role := filepath.Join(root, ".agents", "agents", "ship-reviewer.md")
 	os.MkdirAll(filepath.Dir(role), 0o755)
 	os.WriteFile(role, []byte("someone else's reviewer"), 0o644)
-	if _, err := Workspace(home, root, testBinary, testRole, false, false); err == nil || !strings.Contains(err.Error(), "not written by SHIP") {
+	if _, err := Workspace(home, root, testBinary, rv(testRole), false, false); err == nil || !strings.Contains(err.Error(), "not written by SHIP") {
 		t.Fatalf("foreign role file: %v", err)
 	}
 	if b, _ := os.ReadFile(role); string(b) != "someone else's reviewer" {
 		t.Fatal("foreign role file changed")
 	}
 	os.Remove(role)
-	if _, err := Workspace(home, root, testBinary, testRole, false, false); err != nil {
+	if _, err := Workspace(home, root, testBinary, rv(testRole), false, false); err != nil {
 		t.Fatal(err)
 	}
 	// An upgrade of SHIP's own role file is allowed.
-	if _, err := Workspace(home, root, testBinary, []byte("v2 role"), false, false); err != nil {
+	if _, err := Workspace(home, root, testBinary, rv([]byte("v2 role")), false, false); err != nil {
 		t.Fatal(err)
 	}
 	os.WriteFile(role, []byte("v2 role, edited by hand"), 0o644)
@@ -146,10 +149,10 @@ func TestWorkspaceProtectsUserFiles(t *testing.T) {
 	bad := t.TempDir()
 	os.MkdirAll(filepath.Join(bad, ".agents"), 0o755)
 	os.WriteFile(filepath.Join(bad, ".agents", "hooks.json"), []byte("{not json"), 0o644)
-	if _, err := Workspace(home, bad, testBinary, testRole, false, false); err == nil || !strings.Contains(err.Error(), "not valid JSON") {
+	if _, err := Workspace(home, bad, testBinary, rv(testRole), false, false); err == nil || !strings.Contains(err.Error(), "not valid JSON") {
 		t.Fatalf("invalid hooks.json: %v", err)
 	}
-	if _, err := Workspace(home, t.TempDir(), "", testRole, false, false); err == nil || !strings.Contains(err.Error(), "install SHIP first") {
+	if _, err := Workspace(home, t.TempDir(), "", rv(testRole), false, false); err == nil || !strings.Contains(err.Error(), "install SHIP first") {
 		t.Fatalf("no pinned binary: %v", err)
 	}
 }
@@ -164,7 +167,7 @@ func TestWorkspaceInterruptedAtEveryStep(t *testing.T) {
 			os.WriteFile(filepath.Join(root, ".agents", "hooks.json"), []byte(`{"mine":{"enabled":true}}`), 0o644)
 			original := tree(t, root)
 			restore := failAt(n)
-			_, err := Workspace(home, root, testBinary, testRole, false, false)
+			_, err := Workspace(home, root, testBinary, rv(testRole), false, false)
 			restore()
 			if err == nil {
 				if n < 3 {
@@ -173,7 +176,7 @@ func TestWorkspaceInterruptedAtEveryStep(t *testing.T) {
 				break
 			}
 			if retry {
-				if _, err := Workspace(home, root, testBinary, testRole, false, false); err != nil {
+				if _, err := Workspace(home, root, testBinary, rv(testRole), false, false); err != nil {
 					t.Fatalf("retry after %d: %v", n, err)
 				}
 			}
@@ -194,7 +197,7 @@ func TestWorkspaceInterruptedAtEveryStep(t *testing.T) {
 	for n := 1; ; n++ {
 		root, home := t.TempDir(), t.TempDir()
 		original := tree(t, root)
-		if _, err := Workspace(home, root, testBinary, testRole, false, false); err != nil {
+		if _, err := Workspace(home, root, testBinary, rv(testRole), false, false); err != nil {
 			t.Fatal(err)
 		}
 		restore := failAt(n)
@@ -203,7 +206,7 @@ func TestWorkspaceInterruptedAtEveryStep(t *testing.T) {
 		if err == nil {
 			break
 		}
-		if _, err := Workspace(home, root, testBinary, testRole, false, false); err == nil || !strings.Contains(err.Error(), "interrupted") {
+		if _, err := Workspace(home, root, testBinary, rv(testRole), false, false); err == nil || !strings.Contains(err.Error(), "interrupted") {
 			t.Fatalf("reinstall during interrupted undo %d: %v", n, err)
 		}
 		if _, err := Workspace(home, root, "", nil, false, true); err != nil {
@@ -226,7 +229,7 @@ func readGroupsBytes(b []byte) map[string]any {
 func TestWorkspaceRendersReviewerServer(t *testing.T) {
 	root, home := t.TempDir(), t.TempDir()
 	tmpl := assets.Reviewer
-	if _, err := Workspace(home, root, testBinary, tmpl, false, false); err != nil {
+	if _, err := Workspace(home, root, testBinary, rv(tmpl), false, false); err != nil {
 		t.Fatal(err)
 	}
 	b, _ := os.ReadFile(filepath.Join(root, ".agents", "agents", "ship-reviewer.md"))
@@ -238,7 +241,7 @@ func TestWorkspaceRendersReviewerServer(t *testing.T) {
 		t.Fatalf("opted in: %v", got)
 	}
 	// A new pinned binary rewrites SHIP's own role file and hooks.
-	acts, err := Workspace(home, root, testBinary+"-v2", tmpl, false, false)
+	acts, err := Workspace(home, root, testBinary+"-v2", rv(tmpl), false, false)
 	if err != nil || len(acts) < 2 {
 		t.Fatalf("upgrade: %v %v", acts, err)
 	}
@@ -258,7 +261,7 @@ func TestWorkspaceUpgradePreservesAddedGroups(t *testing.T) {
 			os.MkdirAll(filepath.Dir(hooks), 0755)
 			os.WriteFile(hooks, []byte(`{"mine":{"enabled":true}}`), 0644)
 		}
-		if _, err := Workspace(home, root, testBinary, []byte("role"), false, false); err != nil {
+		if _, err := Workspace(home, root, testBinary, rv([]byte("role")), false, false); err != nil {
 			t.Fatal(err)
 		}
 		groups := readGroups(t, hooks)
@@ -267,7 +270,7 @@ func TestWorkspaceUpgradePreservesAddedGroups(t *testing.T) {
 		if err := os.WriteFile(hooks, marshal(groups), 0644); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := Workspace(home, root, testBinary+"2", []byte("role2"), false, false); err != nil {
+		if _, err := Workspace(home, root, testBinary+"2", rv([]byte("role2")), false, false); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := Workspace(home, root, "", nil, false, true); err != nil {
@@ -277,5 +280,56 @@ func TestWorkspaceUpgradePreservesAddedGroups(t *testing.T) {
 		if got["added"] == nil || len(got) != 1 {
 			t.Fatalf("lost groups: %v", got)
 		}
+	}
+}
+
+// M3: an opted-in repository from 0.2.x gains the Builder role on the next refresh; the
+// Builder runs its own builder server; a user's own ship-builder.md stops the opt-in
+// before anything is written; undo removes both roles.
+func TestWorkspaceBuilderRole(t *testing.T) {
+	root, home := t.TempDir(), t.TempDir()
+	original := tree(t, root)
+	if _, err := Workspace(home, root, testBinary, rv(assets.Reviewer), false, false); err != nil {
+		t.Fatal(err)
+	}
+	both := []Role{{Name: "ship-reviewer", Tmpl: assets.Reviewer}, {Name: "ship-builder", Tmpl: assets.Builder}}
+	acts, err := Workspace(home, root, testBinary, both, false, false)
+	if err != nil || len(acts) != 2 || !strings.Contains(acts[0], "ship-builder") {
+		t.Fatalf("refresh: %v %v", acts, err)
+	}
+	builder := filepath.Join(root, ".agents", "agents", "ship-builder.md")
+	b, _ := os.ReadFile(builder)
+	want := "command: \"" + testBinary + "\"\n    args:\n      - mcp\n      - --role\n      - builder\n      - --home\n      - \"" + home + "\""
+	if !strings.Contains(string(b), want) || !strings.Contains(string(b), "tools: [read_file]\n") || !strings.Contains(string(b), "NO TOOLS") {
+		t.Fatalf("builder role:\n%s", b)
+	}
+	if _, err := Workspace(home, root, "", nil, false, true); err != nil {
+		t.Fatal(err)
+	}
+	if got := tree(t, root); !maps.Equal(original, got) {
+		t.Fatalf("undo left %v", got)
+	}
+
+	// The user's own builder role: nothing is written, not even the hooks.
+	os.MkdirAll(filepath.Dir(builder), 0o755)
+	os.WriteFile(builder, []byte("mine"), 0o644)
+	if _, err := Workspace(home, root, testBinary, both, false, false); err == nil || !strings.Contains(err.Error(), "not written by SHIP") {
+		t.Fatalf("own role file: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(root, ".agents", "hooks.json")); !os.IsNotExist(err) {
+		t.Fatal("hooks written before the role check")
+	}
+	os.Remove(builder)
+
+	// An edited Builder role makes undo refuse, changing nothing.
+	if _, err := Workspace(home, root, testBinary, both, false, false); err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(builder, []byte("edited"), 0o644)
+	if _, err := Workspace(home, root, "", nil, false, true); err == nil || !strings.Contains(err.Error(), "edited") {
+		t.Fatalf("undo over an edited builder: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(root, ".agents", "agents", "ship-reviewer.md")); err != nil {
+		t.Fatal("undo removed the reviewer although it refused")
 	}
 }

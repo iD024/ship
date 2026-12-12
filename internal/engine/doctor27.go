@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
@@ -217,6 +218,12 @@ func (e *Engine) doctor27(b *strings.Builder, wdRoot string) {
 		}
 	}
 	roots := connect.OptedIn(e.Home)
+	if !slices.Contains(roots, wdRoot) {
+		e.doctor3(b, wdRoot)
+	}
+	for _, r := range roots {
+		e.doctor3(b, r)
+	}
 	if len(roots) > 0 {
 		b.WriteString("Opted-in repositories (Reviewer / guard version, open items):\n")
 	}

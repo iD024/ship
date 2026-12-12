@@ -183,10 +183,10 @@ func dispatch(ctx context.Context, e *engine.Engine, cmd string, args []string) 
 			return errors.New("connect is run by the user")
 		}
 		if *project != "" { // opt this repository in: guard hooks and the ship-reviewer subagent
-			acts, err := connect.Workspace(e.Home, *project, connect.PinnedBinary(e.Home), assets.Reviewer, *dry, *undo)
+			acts, err := connect.Workspace(e.Home, *project, connect.PinnedBinary(e.Home), workspaceRoles(), *dry, *undo)
 			printActs(acts)
 			if err == nil && !*dry && !*undo {
-				fmt.Println("Done. New Antigravity conversations in this repository load the guard and the ship-reviewer subagent. Undo: ship connect antigravity --project DIR --undo")
+				fmt.Println("Done. New Antigravity conversations in this repository load the guard and the ship-reviewer and ship-builder subagents. Undo: ship connect antigravity --project DIR --undo")
 			}
 			return err
 		}
@@ -204,11 +204,11 @@ func dispatch(ctx context.Context, e *engine.Engine, cmd string, args []string) 
 					fmt.Printf("  - deferred refresh for %s (open items or unavailable state). Retry ship connect antigravity --project %s after checking status.\n", root, root)
 					continue
 				}
-				wacts, werr := connect.Workspace(e.Home, root, connect.PinnedBinary(e.Home), assets.Reviewer, false, false)
+				wacts, werr := connect.Workspace(e.Home, root, connect.PinnedBinary(e.Home), workspaceRoles(), false, false)
 				if werr != nil {
 					fmt.Printf("  ! %s: %v (rerun ship connect antigravity --project %s)\n", root, werr, root)
 				} else if len(wacts) > 0 && wacts[0] != "already up to date" {
-					fmt.Printf("  - updated the SHIP guard and reviewer in %s\n", root)
+					fmt.Printf("  - updated the SHIP guard and subagents in %s\n", root)
 				}
 			}
 		}
@@ -425,4 +425,9 @@ func hook(ctx context.Context, e *engine.Engine, event string) (out []byte) {
 		}
 	}()
 	return e.Hook(ctx, event, os.Stdin)
+}
+
+// workspaceRoles are the subagent role files `connect --project` writes.
+func workspaceRoles() []connect.Role {
+	return []connect.Role{{Name: "ship-reviewer", Tmpl: assets.Reviewer}, {Name: "ship-builder", Tmpl: assets.Builder}}
 }

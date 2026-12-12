@@ -17,7 +17,7 @@ func TestInterruptedEffectsAreInspected(t *testing.T) {
 	}
 	r := h.repo()
 	head, _ := r.RefCommit(ctx, "HEAD")
-	wt := taskWorktree(repo, "t1")
+	wt := taskWorktree(repo, "it_x", "t1")
 	// A completed effect.
 	res, err := h.effect("add", map[string]string{"path": wt, "branch": taskBranch(item, "t1")}, func() (map[string]string, error) {
 		return nil, r.Add(ctx, wt, taskBranch(item, "t1"), head, nil)
@@ -29,7 +29,7 @@ func TestInterruptedEffectsAreInspected(t *testing.T) {
 		t.Fatal("a finished effect isn't pending")
 	}
 	// The Lead died after an add took effect, and after a commit intent that didn't.
-	wt2 := taskWorktree(repo, "t2")
+	wt2 := taskWorktree(repo, "it_x", "t2")
 	if err := h.append("effect_intent", "", Effect{ID: "ef_A", Op: "add", Args: map[string]string{"path": wt2}}); err != nil {
 		t.Fatal(err)
 	}

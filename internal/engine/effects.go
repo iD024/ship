@@ -56,11 +56,15 @@ func (s *State) foldEffect(kind string, seq int, ef Effect) {
 func (h *handle) repo() worktree.Repo { return worktree.Repo{Root: h.st.Root} }
 
 // Crew paths and names for an item.
-func taskWorktree(root, task string) string { return filepath.Join(root, ".ship", "wt", task) }
-func mergeWorktree(root string) string      { return filepath.Join(root, ".ship", "wt", "_merge") }
-func taskBranch(item, task string) string   { return "ship/" + item + "/" + task }
-func integrationBranch(item string) string  { return "ship/" + item + "/integration" }
-func baseRef(item string) string            { return "refs/ship/" + item + "/base" }
+func taskWorktree(root, item, task string) string {
+	return filepath.Join(root, ".ship", "wt", item, task)
+}
+func mergeWorktree(root, item string) string {
+	return filepath.Join(root, ".ship", "wt", item, "_merge")
+}
+func taskBranch(item, task string) string  { return "ship/" + item + "/" + task }
+func integrationBranch(item string) string { return "ship/" + item + "/integration" }
+func baseRef(item string) string           { return "refs/ship/" + item + "/base" }
 
 // effect records an intent, runs fn and records its outcome. An error from fn is
 // recorded as the effect's error and returned.

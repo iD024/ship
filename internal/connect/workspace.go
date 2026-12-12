@@ -14,11 +14,12 @@ import (
 	"github.com/iD024/ship/internal/fsx"
 )
 
-// Workspace opt-in (M2): `ship connect antigravity --project DIR` writes two files into
+// Workspace opt-in (M2): `ship connect antigravity --project DIR` writes these files into
 // the repository, and only there:
 //
 //	DIR/.agents/hooks.json                the ship_guard_m2 hook group (`ship hook <event>`)
 //	DIR/.agents/agents/ship-reviewer.md   the isolated Reviewer subagent
+//	DIR/.agents/agents/ship-builder.md    the Builder subagent of a crew (M3)
 //
 // Other hook groups in hooks.json are kept. Every change is journaled in the SHIP store
 // before it happens; --undo removes SHIP's group (keeping later edits to other groups)
@@ -137,9 +138,15 @@ func RenderReviewer(tmpl []byte, binary, home string) []byte {
 	return []byte(r.Replace(string(tmpl)))
 }
 
-// Workspace installs (or with undo removes) the guard hooks and the Reviewer role in
-// root. binary is the pinned ship binary the hooks run.
-func Workspace(home, root, binary string, reviewer []byte, dry, undo bool) ([]string, error) {
+// Role is one subagent role file a workspace opt-in writes to .agents/agents/<Name>.md.
+type Role struct {
+	Name string // ship-reviewer, ship-builder
+	Tmpl []byte // with __SHIP_BINARY__ and __SHIP_HOME__ placeholders
+}
+
+// Workspace installs (or with undo removes) the guard hooks and the role files in root.
+// binary is the pinned ship binary the hooks run.
+func Workspace(home, root, binary string, roles []Role, dry, undo bool) ([]string, error) {
 	root, err := filepath.Abs(root)
 	if err != nil {
 		return nil, err
@@ -171,10 +178,16 @@ func Workspace(home, root, binary string, reviewer []byte, dry, undo bool) ([]st
 		return nil, errors.New("install SHIP first (`ship connect antigravity`): the hooks run the pinned binary")
 	}
 	m.Binary = binary
-	reviewer = RenderReviewer(reviewer, binary, home)
 	hooksPath := filepath.Join(root, ".agents", "hooks.json")
-	rolePath := filepath.Join(root, ".agents", "agents", "ship-reviewer.md")
 	var acts []string
+
+	// A user's own role file stops the whole opt-in before anything is written.
+	for _, r := range roles {
+		rolePath := filepath.Join(root, ".agents", "agents", r.Name+".md")
+		if cur, err := os.ReadFile(rolePath); err == nil && !bytes.Equal(cur, RenderReviewer(r.Tmpl, binary, home)) && !m.wrote(rolePath, cur) {
+			return nil, fmt.Errorf("%s exists and was not written by SHIP; move it aside and retry", rolePath)
+		}
+	}
 
 	// 1. Hooks: add or update SHIP's group, keep the others.
 	cur, err := os.ReadFile(hooksPath)
@@ -202,19 +215,24 @@ func Workspace(home, root, binary string, reviewer []byte, dry, undo bool) ([]st
 		}
 	}
 
-	// 2. Reviewer role file.
-	cur, err = os.ReadFile(rolePath)
-	existed = err == nil
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return acts, err
-	}
-	if !existed || !bytes.Equal(cur, reviewer) {
+	// 2. Role files.
+	for _, r := range roles {
+		rendered := RenderReviewer(r.Tmpl, binary, home)
+		rolePath := filepath.Join(root, ".agents", "agents", r.Name+".md")
+		cur, err := os.ReadFile(rolePath)
+		existed := err == nil
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return acts, err
+		}
+		if existed && bytes.Equal(cur, rendered) {
+			continue
+		}
 		if existed && !m.wrote(rolePath, cur) {
 			return acts, fmt.Errorf("%s exists and was not written by SHIP; move it aside and retry", rolePath)
 		}
-		acts = append(acts, "write the ship-reviewer subagent "+rolePath)
+		acts = append(acts, "write the "+r.Name+" subagent "+rolePath)
 		if !dry {
-			if err := m.writeFile(home, root, rolePath, cur, existed, reviewer); err != nil {
+			if err := m.writeFile(home, root, rolePath, cur, existed, rendered); err != nil {
 				return acts, err
 			}
 		}

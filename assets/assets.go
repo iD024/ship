@@ -13,3 +13,10 @@ var Skill []byte
 //
 //go:embed agents/ship-reviewer.md
 var Reviewer []byte
+
+// Builder is the ship-builder subagent, written beside the Reviewer by
+// `ship connect antigravity --project DIR`. Builders write only through the ship_build
+// server's own tools (docs/m3-probes.md).
+//
+//go:embed agents/ship-builder.md
+var Builder []byte

@@ -66,7 +66,7 @@ func issuePackets(t *testing.T, e *Engine, item string) map[string]string {
 	}
 	out := map[string]string{}
 	for _, tk := range h.st.Tasks {
-		if err := r.Add(ctx, taskWorktree(h.st.Root, tk.ID), taskBranch(item, tk.ID), base, nil); err != nil {
+		if err := r.Add(ctx, taskWorktree(h.st.Root, item, tk.ID), taskBranch(item, tk.ID), base, nil); err != nil {
 			t.Fatal(err)
 		}
 		p, err := h.createTaskPacket(tk, 1, 1, base, "", "")
@@ -92,12 +92,12 @@ func crewItem(t *testing.T) (*Engine, *Engine, string, string, map[string]string
 }
 
 func TestBuilderClaimsPacketOnce(t *testing.T) {
-	_, b, _, repo, pk := crewItem(t)
+	_, b, item, repo, pk := crewItem(t)
 	txt, err := b.BuilderPacket(ctx, pk["t1"])
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"# SHIP task packet " + pk["t1"], "Worktree: " + filepath.Join(repo, ".ship", "wt", "t1"), "AC1: a.txt says alpha", "a.txt, c.txt", "DATA"} {
+	for _, want := range []string{"# SHIP task packet " + pk["t1"], "Worktree: " + taskWorktree(repo, item, "t1"), "AC1: a.txt says alpha", "a.txt, c.txt", "DATA"} {
 		if !strings.Contains(txt, want) {
 			t.Fatalf("missing %q in:\n%s", want, txt)
 		}
@@ -117,8 +117,8 @@ func TestBuilderClaimsPacketOnce(t *testing.T) {
 }
 
 func TestBuilderWriteGuard(t *testing.T) {
-	_, b, _, repo, pk := crewItem(t)
-	wt := filepath.Join(repo, ".ship", "wt", "t1")
+	_, b, item, repo, pk := crewItem(t)
+	wt := taskWorktree(repo, item, "t1")
 	if _, err := b.BuilderWrite(ctx, pk["t1"], "a.txt", "alpha\n"); err == nil || !strings.Contains(err.Error(), "ship_packet first") {
 		t.Fatalf("writes need a claim: %v", err)
 	}
@@ -250,7 +250,7 @@ func TestBuilderReportChecks(t *testing.T) {
 	e, b, item, repo, pk := crewItem(t)
 	p := pk["t1"]
 	b.BuilderPacket(ctx, p)
-	wt := filepath.Join(repo, ".ship", "wt", "t1")
+	wt := taskWorktree(repo, item, "t1")
 	// No RED yet, and no GREEN.
 	if _, err := b.BuilderReport(ctx, BuilderReportInput{Packet: p, Summary: "done"}); err == nil || !strings.Contains(err.Error(), "AC1 has no RED") {
 		t.Fatalf("missing RED: %v", err)
