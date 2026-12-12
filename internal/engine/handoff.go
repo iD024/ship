@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os/exec"
+	"slices"
 	"strings"
 	"time"
 
@@ -79,6 +80,9 @@ func nextAction(s *State, c policy.Charter, snap string) string {
 			return "The user's agreement is recorded (\"" + clip(d.Text, 120) + "\"). Don't ask again: " + record
 		}
 		return "If a design choice is open, show one short proposal in chat and end your turn; don't call ship_status while you wait. When the user agrees, record their exact words with ship_record(kind=decision, source=user_chat, text=…), then the criteria. If the request is already specific (or the user said \"just build it\"), state your assumptions and " + strings.ToLower(record[:1]) + record[1:]
+	}
+	if n := crewNext(s, c, snap); n != "" {
+		return n
 	}
 	step := ""
 	for _, p := range s.Plan {
@@ -520,4 +524,62 @@ func guardText(s *State) string {
 		return s.Guard
 	}
 	return "Guard: OFF (checked mode: the engine enforces its gates through ship_* tools). Run every build/test command with ship_run, never in the terminal."
+}
+
+// crewNext is the next action while a crew item's work isn't in the checkout yet, or
+// right after it landed; "" when the ordinary rules apply (no crew, solo, or proven).
+func crewNext(s *State, c policy.Charter, snap string) string {
+	if !s.CrewPlanned || s.Crew != nil && s.Crew.Solo != "" {
+		return ""
+	}
+	cr := s.Crew
+	if cr != nil && cr.Apply != nil {
+		if !cr.Apply.Applied {
+			return fmt.Sprintf("The crew's work is held on branch %s (%s). Tell the user: they merge it themselves, or put those files back and run `ship decide %s apply-integration`.", cr.Apply.Branch, cr.Apply.Reason, s.Item)
+		}
+		for _, k := range s.Criteria {
+			if st := statusOf(s, k, snap, c.EnvKeys); st.current == nil && !st.needsRed(s, k) {
+				return "The crew's work is applied to your checkout: prove it there with ship_run(criterion=all, purpose=green), then fix anything that fails in your checkout."
+			}
+		}
+		return ""
+	}
+	own := map[string]bool{}
+	for _, t := range s.Tasks {
+		for _, id := range t.Criteria {
+			own[id] = true
+		}
+	}
+	var lead []string
+	for _, t := range s.Tasks {
+		if t.LeadFirst {
+			lead = append(lead, t.ID)
+		}
+	}
+	for _, k := range s.Criteria {
+		if own[k.ID] && !slices.Contains(leadOwned(s), k.ID) {
+			continue
+		}
+		if st := statusOf(s, k, snap, c.EnvKeys); st.needsRed(s, k) {
+			return fmt.Sprintf("Before the crew starts, write the failing test for %s (%s) in your checkout and run `%s` with ship_run(purpose=red, criterion=%s).", k.ID, k.Expect, k.Check, k.ID)
+		}
+	}
+	if cr == nil || len(cr.Waves) == 0 {
+		if len(lead) > 0 {
+			return fmt.Sprintf("Do the lead-first task(s) %s in your checkout first (dependency changes), then start the crew: ship_wave(item=%s).", strings.Join(lead, ", "), s.Item)
+		}
+		return fmt.Sprintf("Start the crew: ship_wave(item=%s). Send each Builder its message, then wait for their replies.", s.Item)
+	}
+	return fmt.Sprintf("The crew is working: wait for the Builders' replies, then call ship_wave(item=%s).", s.Item)
+}
+
+// leadOwned are the criteria of lead-first tasks, which the Lead proves in the checkout.
+func leadOwned(s *State) []string {
+	var out []string
+	for _, t := range s.Tasks {
+		if t.LeadFirst {
+			out = append(out, t.Criteria...)
+		}
+	}
+	return out
 }

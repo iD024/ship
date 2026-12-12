@@ -454,3 +454,27 @@ func (r Repo) Branches(ctx context.Context, prefix string) ([]string, error) {
 	}
 	return bs, nil
 }
+
+// IsAncestor reports whether commit a is an ancestor of (or equal to) commit b.
+func (r Repo) IsAncestor(ctx context.Context, a, b string) (bool, error) {
+	_, err := r.git(ctx, r.Root, 0, nil, "merge-base", "--is-ancestor", a, b)
+	if err == nil {
+		return true, nil
+	}
+	var ee *ExitError
+	var xe *exec.ExitError
+	if errors.As(err, &ee) && errors.As(ee.Err, &xe) && xe.ExitCode() == 1 {
+		return false, nil
+	}
+	return false, err
+}
+
+// ReverseApplies reports whether patch is already in the checkout's working tree: its
+// reverse applies cleanly. Recovery uses it to tell whether an interrupted apply landed.
+func (r Repo) ReverseApplies(ctx context.Context, patch []byte) bool {
+	if len(patch) == 0 {
+		return true
+	}
+	_, err := r.run(ctx, r.Root, 0, nil, patch, "apply", "--check", "--reverse", "--binary", "--whitespace=nowarn", "-")
+	return err == nil
+}

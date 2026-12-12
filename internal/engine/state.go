@@ -107,6 +107,9 @@ type State struct {
 	Plan                         []Step
 	// M3: the task plan, carried on the plan event beside steps derived from it.
 	Tasks []Task
+	// M3: whether the recorded task plan runs as a crew, and why not.
+	CrewPlanned bool
+	CrewWhy     string
 	// M3: git effects behind a crew, by id, in the order they were intended.
 	Effects     map[string]*Effect
 	EffectOrder []string
@@ -324,11 +327,13 @@ func Project(evs []record.Event) *State {
 			}
 		case "plan":
 			var p struct {
-				Steps []Step `json:"steps"`
-				Tasks []Task `json:"tasks"`
+				Steps   []Step `json:"steps"`
+				Tasks   []Task `json:"tasks"`
+				Crew    bool   `json:"crew"`
+				CrewWhy string `json:"crew_why"`
 			}
 			_ = e.Decode(&p)
-			s.Plan, s.Tasks = p.Steps, p.Tasks
+			s.Plan, s.Tasks, s.CrewPlanned, s.CrewWhy = p.Steps, p.Tasks, p.Crew, p.CrewWhy
 		case "step":
 			var p Step
 			_ = e.Decode(&p)
@@ -415,7 +420,7 @@ func Project(evs []record.Event) *State {
 			if s.Status == StReadyForReview && (s.LastFinish == nil || p.Snapshot != s.LastFinish.Snapshot || p.EnvChanged) {
 				s.Status = StActive
 			}
-		case "wave_started", "task_packet", "task_superseded", "task_claimed", "task_write", "task_run", "task_reported", "task_rejected", "wave_integrated", "integration_applied", "integration_held", "crew_solo", "crew_poll":
+		case "wave_started", "task_packet", "task_superseded", "task_claimed", "task_write", "task_run", "task_reported", "task_rejected", "wave_integrated", "integration_applied", "integration_held", "crew_solo", "crew_poll", "crew_grant":
 			s.foldCrew(e)
 		case "effect_intent", "effect_done":
 			var p Effect

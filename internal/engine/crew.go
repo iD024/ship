@@ -51,11 +51,12 @@ type TaskReport struct {
 
 // WaveState is one wave of the crew.
 type WaveState struct {
-	N       int       `json:"wave"`
-	Base    string    `json:"base"` // commit every task worktree of this wave starts from
-	Tasks   []string  `json:"tasks"`
-	Started time.Time `json:"-"`
-	Seq     int       `json:"-"`
+	N       int        `json:"wave"`
+	Base    string     `json:"base"` // commit every task worktree of this wave starts from
+	Tasks   []string   `json:"tasks"`
+	Plan    [][]string `json:"plan,omitempty"` // wave 1 only: the layout every wave follows
+	Started time.Time  `json:"-"`
+	Seq     int        `json:"-"`
 
 	Integrated *Integration `json:"-"`
 }
@@ -89,8 +90,9 @@ type Crew struct {
 	Waves    []*WaveState
 	Attempts []*TaskAttempt
 	Apply    *ApplyResult
-	Solo     string // why the Lead turned the plan into solo steps, if it did
-	Polls    int    // ship_wave calls that found a wave still running
+	Solo     string         // why the Lead turned the plan into solo steps, if it did
+	Polls    int            // ship_wave calls that found a wave still running
+	Grants   map[string]int // task -> extra attempts the owner granted (ship decide retry-task)
 }
 
 func (c *Crew) attempt(packet string) *TaskAttempt {
@@ -263,6 +265,13 @@ func (s *State) foldCrew(e record.Event) {
 		}
 	case "crew_poll":
 		c.Polls++
+	case "crew_grant":
+		var p struct{ Task string }
+		_ = decode(&p)
+		if c.Grants == nil {
+			c.Grants = map[string]int{}
+		}
+		c.Grants[p.Task]++
 	}
 }
 
@@ -289,5 +298,5 @@ func itoaInt(n int) string {
 var crewKinds = map[string]bool{
 	"wave_started": true, "task_packet": true, "task_superseded": true, "task_claimed": true, "task_write": true,
 	"task_run": true, "task_reported": true, "task_rejected": true, "wave_integrated": true,
-	"integration_applied": true, "integration_held": true, "crew_solo": true, "crew_poll": true,
+	"integration_applied": true, "integration_held": true, "crew_solo": true, "crew_poll": true, "crew_grant": true,
 }

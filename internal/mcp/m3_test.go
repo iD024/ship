@@ -59,3 +59,25 @@ func TestBuilderRoleServer(t *testing.T) {
 		t.Fatalf("task packet on the reviewer server: %s", out)
 	}
 }
+
+// M3 Day 6: ship_wave is on the Lead's server; a plan that doesn't qualify is refused
+// with the reason, and the Lead builds solo.
+func TestWaveOverMCP(t *testing.T) {
+	c := newClient(t)
+	c.call("initialize", map[string]any{"protocolVersion": "2025-06-18", "capabilities": map[string]any{}, "clientInfo": map[string]any{"name": "t"}})
+	r := repo(t)
+	b := c.tool("ship_start", map[string]any{"project": r, "request": "two features", "mode": "build", "risk": "routine", "reason": "test"})
+	item := regexp.MustCompile(`it_[0-9A-Z]{20}`).FindString(b)
+	if out := c.tool("ship_wave", map[string]any{"item": item}); !strings.Contains(out, "no task plan") {
+		t.Fatalf("no plan: %s", out)
+	}
+	c.tool("ship_record", map[string]any{"item": item, "kind": "criteria",
+		"criteria": []any{map[string]any{"id": "AC1", "expect": "a", "check": "true"}, map[string]any{"id": "AC2", "expect": "b", "check": "true"}},
+		"tasks": []any{
+			map[string]any{"id": "t1", "title": "First", "criteria": []any{"AC1"}, "writes": []any{"one.js", "one.test.js"}},
+			map[string]any{"id": "t2", "title": "Second", "criteria": []any{"AC2"}, "writes": []any{"two.js", "two.test.js"}},
+		}})
+	if out := c.tool("ship_wave", map[string]any{"item": item}); !strings.Contains(out, "doesn't run as a crew (the Builder role isn't installed") {
+		t.Fatalf("not a crew: %s", out)
+	}
+}

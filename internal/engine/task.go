@@ -244,10 +244,10 @@ func (e *Engine) BuilderPacket(ctx context.Context, packet string) (string, erro
 	return RenderTaskPacket(b.p), nil
 }
 
-// RenderTaskPacket is the Builder's view of its packet.
 // TaskPacketHeader is the call card every task packet carries.
 const TaskPacketHeader = "Calls: ship_write(packet, path, content) for a whole file; ship_edit(packet, path, old, new) for one exact replacement; ship_run(packet, criterion, purpose) with purpose red before the fix and green after; ship_report(packet, summary, skipped, risks) once, at the end.\n\n"
 
+// RenderTaskPacket is the Builder's view of its packet.
 func RenderTaskPacket(p *TaskPacket) string {
 	var s strings.Builder
 	fmt.Fprintf(&s, "# SHIP task packet %s\n\n", p.ID)
@@ -458,24 +458,26 @@ func (e *Engine) BuilderRun(ctx context.Context, in BuilderRunInput) (string, er
 	return strings.Join(out, "\n"), nil
 }
 
-func (b *builderCtx) runCheck(ctx context.Context, c Criterion, purpose string) (string, error) {
+// runCriterionIn runs criterion c's check in the tree at root (a worktree) under the
+// charter's budgets and returns its evidence record, unsigned by any event, and the
+// redacted output tail.
+func runCriterionIn(ctx context.Context, e *Engine, charter policy.Charter, root, item string, c Criterion, purpose string) (evidence.Record, string, error) {
 	if reInstaller.MatchString(c.Check) {
-		return "", errors.New("dependency changes are lead-first tasks; report the need in risks")
+		return evidence.Record{}, "", errors.New("dependency changes are lead-first tasks; report the need in risks")
 	}
-	wt := b.a.Worktree
-	dir, rel, err := within(wt, c.Cwd)
+	dir, rel, err := within(root, c.Cwd)
 	if err != nil {
-		return "", err
+		return evidence.Record{}, "", err
 	}
-	tmp := b.e.tmpDir()
+	tmp := e.tmpDir()
 	if err := fsx.MkdirPrivate(tmp); err != nil {
-		return "", err
+		return evidence.Record{}, "", err
 	}
-	before, err := snapshot.Compute(ctx, wt, b.charter.ExtraInputs, b.charter.Scratch, tmp)
+	before, err := snapshot.Compute(ctx, root, charter.ExtraInputs, charter.Scratch, tmp)
 	if err != nil {
-		return "", err
+		return evidence.Record{}, "", err
 	}
-	bud := b.charter.Budgets
+	bud := charter.Budgets
 	if bud.DefaultTimeoutS == 0 {
 		bud = policy.DefaultBudgets
 	}
@@ -488,11 +490,20 @@ func (b *builderCtx) runCheck(ctx context.Context, c Criterion, purpose string) 
 	tests := evidence.ParseTests(c.Check, text, res.Exit)
 	verdict := evidence.Classify(string(res.Outcome), res.Exit, tests)
 	tail := tailOf(text, 4096)
-	env := snapshot.EnvFor(c.Check, dir, os.Environ(), b.charter.EnvKeys)
-	rec := evidence.Record{Schema: evidence.Schema, ID: ids.New("ev"), Item: b.st.Item, Command: c.Check, CommandKey: evidence.CommandKey(c.Check, rel), Cwd: rel,
+	env := snapshot.EnvFor(c.Check, dir, os.Environ(), charter.EnvKeys)
+	rec := evidence.Record{Schema: evidence.Schema, ID: ids.New("ev"), Item: item, Command: c.Check, CommandKey: evidence.CommandKey(c.Check, rel), Cwd: rel,
 		Snapshot: before.ID, Tree: before.Tree, Env: env.ID, Purpose: purpose, Criterion: c.ID, Exit: res.Exit, Verdict: verdict, Tests: tests,
-		Started: b.e.Now().UTC().Add(-res.Duration), DurationMs: res.Duration.Milliseconds(), OutputBytes: res.OutputBytes, Survivors: res.Survivors, Source: "engine"}
+		Started: e.Now().UTC().Add(-res.Duration), DurationMs: res.Duration.Milliseconds(), OutputBytes: res.OutputBytes, Survivors: res.Survivors, Source: "engine"}
 	rec.Signature = evidence.Signature(verdict, tests, tail)
+	return rec, tail, nil
+}
+
+func (b *builderCtx) runCheck(ctx context.Context, c Criterion, purpose string) (string, error) {
+	rec, tail, err := runCriterionIn(ctx, b.e, b.charter, b.a.Worktree, b.st.Item, c, purpose)
+	if err != nil {
+		return "", err
+	}
+	verdict, tests := rec.Verdict, rec.Tests
 	if err := b.appendIf("task_run", map[string]any{"packet": b.p.ID, "evidence": rec}); err != nil {
 		return "", fmt.Errorf("the check ran but its result was NOT recorded: %w", err)
 	}

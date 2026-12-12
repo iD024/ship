@@ -257,7 +257,7 @@ func (s *Server) instructions() string {
 	return "SHIP engine. Use ship_start first; run every build/test command with ship_run; only ship_finish can mark work done."
 }
 
-// The Lead's server lists six tools. ship_handoff, ship_run_wait and ship_doctor (0.2.0)
+// The Lead's server lists seven tools (M3 added ship_wave). ship_handoff, ship_run_wait and ship_doctor (0.2.0)
 // and the reviewer tools stay callable for older skills and clients, but are not listed:
 // every listed tool costs the agent a schema read.
 func (s *Server) tools() []obj {
@@ -361,6 +361,16 @@ func (s *Server) call(ctx context.Context, name string, args json.RawMessage) (s
 			return errOut(err)
 		}
 		return s.waitRun(ctx, in.RunID, in.WaitS, in.Cancel)
+	case "ship_wave":
+		var in engine.WaveInput
+		if err := decode(args, &in); err != nil {
+			return errOut(err)
+		}
+		b, err := e.Wave(ctx, in)
+		if err != nil {
+			return errOut(err)
+		}
+		return b, false
 	case "ship_finish":
 		var in engine.FinishInput
 		if err := decode(args, &in); err != nil {

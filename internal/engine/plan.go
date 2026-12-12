@@ -419,6 +419,8 @@ type planResult struct {
 	tasks  []Task
 	layout PlanLayout
 	text   string
+	crew   bool   // the plan runs as a crew
+	why    string // why it doesn't, when crew is false
 }
 
 // mergeCriteria returns the criteria as they will stand after upserting more by id.
@@ -477,7 +479,7 @@ func (h *handle) layoutTasks(ctx context.Context, tasks []Task, criteria []Crite
 		parallel = "off"
 	}
 	crew, why := Qualify(l, parallel, statErr == nil)
-	return &planResult{tasks: norm, layout: l, text: renderLayout(l, norm, crew, why)}, nil
+	return &planResult{tasks: norm, layout: l, text: renderLayout(l, norm, crew, why), crew: crew, why: why}, nil
 }
 
 // recordTasks appends the plan event: the tasks, and one step per task for readers
@@ -487,5 +489,5 @@ func (h *handle) recordTasks(p *planResult) error {
 	for i, t := range p.tasks {
 		steps[i] = Step{ID: t.ID, Title: t.Title, Status: "todo"}
 	}
-	return h.append("plan", "", map[string]any{"steps": steps, "tasks": p.tasks})
+	return h.append("plan", "", map[string]any{"steps": steps, "tasks": p.tasks, "crew": p.crew, "crew_why": p.why})
 }

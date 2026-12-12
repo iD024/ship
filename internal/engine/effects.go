@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"fmt"
+	"os"
 	"path/filepath"
 
 	"github.com/iD024/ship/internal/ids"
@@ -116,13 +117,20 @@ func (h *handle) inspectEffect(ctx context.Context, ef Effect) (done bool, resul
 		ok, err := r.WorktreeExists(ctx, a["path"])
 		return !ok, nil, err
 	case "apply":
-		// Whether a patch reached the working tree can't be told from git refs. The
-		// recorded post-apply snapshot settles it.
+		// Whether a patch reached the working tree can't be told from git refs: an
+		// unchanged checkout means it didn't; a patch whose reverse applies means it did.
 		snap, err := h.snapshot(ctx)
 		if err != nil {
 			return false, nil, err
 		}
-		return snap.ID == a["expect_snapshot"], nil, nil
+		if snap.ID == a["before_snapshot"] {
+			return false, nil, nil
+		}
+		patch, err := os.ReadFile(a["patch"])
+		if err != nil {
+			return false, nil, err
+		}
+		return r.ReverseApplies(ctx, patch), nil, nil
 	}
 	return false, nil, fmt.Errorf("unknown effect %q", ef.Op)
 }
