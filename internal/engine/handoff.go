@@ -410,6 +410,7 @@ func renderHandoffAt(s *State, c policy.Charter, snap, tree string) string {
 			fmt.Fprintf(&b, "- %s %s\n", p.ID, p.Title)
 		}
 	}
+	b.WriteString(crewBlock(s))
 
 	b.WriteString("\n## 4. What changed, and what is not saved\n")
 	if files, err := snapshot.ChangedFiles(context.Background(), s.Root, s.BaseTree, tree); err != nil {
@@ -582,4 +583,47 @@ func leadOwned(s *State) []string {
 		}
 	}
 	return out
+}
+
+// crewBlock is the handoff's view of a crew: where it stands and each task's state.
+func crewBlock(s *State) string {
+	if len(s.Tasks) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	c := s.Crew
+	switch {
+	case !s.CrewPlanned:
+		fmt.Fprintf(&b, "Crew: not used (%s); the Lead builds the tasks in order.\n", orUnknown(s.CrewWhy))
+		return b.String()
+	case c == nil || len(c.Waves) == 0:
+		b.WriteString("Crew: planned, not started (ship_wave).\n")
+		return b.String()
+	case c.Solo != "":
+		fmt.Fprintf(&b, "Crew: stopped (%s); the Lead builds what's left.\n", c.Solo)
+	case c.Apply != nil && c.Apply.Applied:
+		fmt.Fprintf(&b, "Crew: done; work applied to the checkout from %s (branches kept until `ship clean %s`).\n", shortID(c.Apply.Commit), s.Item)
+	case c.Apply != nil:
+		fmt.Fprintf(&b, "Crew: work held on branch %s (%s).\n", c.Apply.Branch, c.Apply.Reason)
+	default:
+		plan := len(c.wavePlan())
+		fmt.Fprintf(&b, "Crew: wave %d of %d running.\n", len(c.Waves), plan)
+	}
+	for _, t := range s.Tasks {
+		a := c.Latest(t.ID)
+		state := "not started"
+		switch {
+		case t.LeadFirst:
+			state = "lead-first (the Lead's)"
+		case a == nil:
+		case a.Report != nil:
+			state = fmt.Sprintf("reported, attempt %d (%s)", a.Attempt, listFiles(a.Report.Files, 6))
+		case a.Superseded != "":
+			state = fmt.Sprintf("attempt %d stopped (%s)", a.Attempt, a.Superseded)
+		default:
+			state = fmt.Sprintf("attempt %d open (%s, due %s)", a.Attempt, a.Packet, a.Deadline.Local().Format("15:04"))
+		}
+		fmt.Fprintf(&b, "- %s %s: %s\n", t.ID, t.Title, state)
+	}
+	return b.String()
 }

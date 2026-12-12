@@ -211,3 +211,10 @@ func TestBuilderCallsMatchTools(t *testing.T) {
 		}
 	}
 }
+
+// The skill is read on every /ship start: it stays at 7.4 KB or less.
+func TestSkillSize(t *testing.T) {
+	if n := len(assets.Skill); n > 7577 {
+		t.Fatalf("SKILL.md is %d bytes; keep it at 7.4 KB (7577 bytes) or less", n)
+	}
+}

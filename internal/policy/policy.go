@@ -192,6 +192,11 @@ func (c Charter) RequiresApproval(base Charter) bool {
 	if nt.Builders() > ot.Builders() || nt.DeadlineMin() > ot.DeadlineMin() || nt.HeartbeatMinutes() > ot.HeartbeatMinutes() {
 		return true
 	}
+	// A shared directory is linked from the checkout into every Builder worktree, so a
+	// new one lets Builders' checks reach more of the checkout.
+	if !containsAll(ot.Shared(), nt.Shared()) {
+		return true
+	}
 	return !containsAll(c.EnvKeys, base.EnvKeys) || !containsAll(c.ExtraInputs, base.ExtraInputs) ||
 		!containsAll(c.Sensitive, base.Sensitive) || !containsAll(base.SecretsAllow, c.SecretsAllow) ||
 		!containsAll(base.Scratch, c.Scratch)

@@ -167,6 +167,9 @@ func (e *Engine) Start(ctx context.Context, in StartInput) (string, error) {
 	if pin := e.ReviewerPinNote(root); pin != "" && in.Risk != "routine" {
 		extra = append(extra, pin)
 	}
+	if line := crewLine(root, in.Mode, h.charter); line != "" {
+		extra = append(extra, line)
+	}
 	return RenderBriefing(h.st, h.charter, snap.ID, extra) + h.warning(), nil
 }
 

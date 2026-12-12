@@ -469,13 +469,20 @@ func (h *handle) layoutTasks(ctx context.Context, tasks []Task, criteria []Crite
 	if err != nil {
 		return nil, err
 	}
-	l, norm, err := LayoutPlan(tasks, criteria, files, h.charter.Team.Builders())
+	// Until the owner approves a changed charter, the approved team limits apply.
+	team := h.charter.Team
+	if h.policyPending {
+		if b := itemBaseline(ctx, h.st); b != nil {
+			team = b.Team
+		}
+	}
+	l, norm, err := LayoutPlan(tasks, criteria, files, team.Builders())
 	if err != nil {
 		return nil, err
 	}
 	_, statErr := os.Stat(builderRolePath(h.st.Root))
 	parallel := "auto"
-	if h.charter.Team.Off() {
+	if team.Off() || h.charter.Team.Off() {
 		parallel = "off"
 	}
 	crew, why := Qualify(l, parallel, statErr == nil)
@@ -490,4 +497,24 @@ func (h *handle) recordTasks(p *planResult) error {
 		steps[i] = Step{ID: t.ID, Title: t.Title, Status: "todo"}
 	}
 	return h.append("plan", "", map[string]any{"steps": steps, "tasks": p.tasks, "crew": p.crew, "crew_why": p.why})
+}
+
+// crewLine is the briefing's crew line for Build and Debug items: whether a plan with
+// independent tasks can run as a crew here, and what it costs.
+func crewLine(root, mode string, c policy.Charter) string {
+	if mode != "build" && mode != "debug" {
+		return ""
+	}
+	if c.Team.Off() {
+		return "Crew: off (team.parallel is off); build tasks yourself."
+	}
+	if _, err := os.Stat(builderRolePath(root)); err != nil {
+		// Only an opted-in repository that lacks the Builder (wired by 0.2.x) hears about
+		// it; elsewhere the line would cost every start for nothing.
+		if _, rerr := os.Stat(filepath.Join(root, ".agents", "agents", "ship-reviewer.md")); rerr != nil {
+			return ""
+		}
+		return "Crew: unavailable (the Builder role isn't installed; the user runs `ship connect antigravity --project " + root + "`)."
+	}
+	return fmt.Sprintf("Crew: available for 2+ independent tasks writing %d+ files (up to %d Builders at once, each a separate model run).", CrewMinFiles, c.Team.Builders())
 }
