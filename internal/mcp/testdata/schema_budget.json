@@ -1,4 +1,9 @@
 {
+  "builder:ship_edit": 487,
+  "builder:ship_packet": 265,
+  "builder:ship_report": 646,
+  "builder:ship_run": 516,
+  "builder:ship_write": 418,
   "ship_finish": 941,
   "ship_packet": 272,
   "ship_record": 2879,
@@ -8,6 +13,7 @@
   "ship_search": 1146,
   "ship_start": 2395,
   "ship_status": 494,
+  "total:builder": 2332,
   "total:lead": 9267,
   "total:reviewer": 3250
 }

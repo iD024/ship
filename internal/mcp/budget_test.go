@@ -38,6 +38,14 @@ func schemaSizes(t *testing.T) map[string]int {
 		}
 		sizes["total:"+role] += len(b)
 	}
+	for _, tl := range builderToolList() {
+		b, err := json.Marshal(tl)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sizes["builder:"+tl["name"].(string)] = len(b)
+		sizes["total:builder"] += len(b)
+	}
 	return sizes
 }
 

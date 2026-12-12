@@ -43,6 +43,66 @@ type Charter struct {
 	Scratch      []string `json:"scratch"`
 	SecretsAllow []string `json:"secrets_allow,omitempty"`
 	Budgets      Budgets  `json:"budgets"`
+	// Team configures parallel Builders (M3). Absent means the defaults.
+	Team Team `json:"team,omitzero"`
+}
+
+// Team configures parallel Builders. Zero values mean the defaults.
+type Team struct {
+	Parallel           string   `json:"parallel,omitempty"` // "auto" (default) or "off"
+	MaxBuilders        int      `json:"max_builders,omitempty"`
+	BuilderDeadlineMin int      `json:"builder_deadline_min,omitempty"`
+	HeartbeatMin       int      `json:"heartbeat_min,omitempty"`
+	ShareDirs          []string `json:"share_dirs,omitempty"`
+}
+
+// Team defaults and the hard ceiling on Builders at once.
+const (
+	DefaultMaxBuilders     = 2
+	CeilingMaxBuilders     = 3
+	DefaultBuilderDeadline = 20
+	DefaultHeartbeat       = 10
+)
+
+// DefaultShareDirs are linked into Builder worktrees when they exist in the checkout.
+var DefaultShareDirs = []string{"node_modules", ".venv", "venv"}
+
+// Off reports whether parallel Builders are turned off.
+func (t Team) Off() bool { return t.Parallel == "off" }
+
+// Builders is the effective number of Builders at once.
+func (t Team) Builders() int {
+	switch {
+	case t.MaxBuilders <= 0:
+		return DefaultMaxBuilders
+	case t.MaxBuilders > CeilingMaxBuilders:
+		return CeilingMaxBuilders
+	}
+	return t.MaxBuilders
+}
+
+// DeadlineMin is the effective Builder deadline in minutes.
+func (t Team) DeadlineMin() int {
+	if t.BuilderDeadlineMin <= 0 {
+		return DefaultBuilderDeadline
+	}
+	return t.BuilderDeadlineMin
+}
+
+// HeartbeatMinutes is the effective heartbeat in minutes.
+func (t Team) HeartbeatMinutes() int {
+	if t.HeartbeatMin <= 0 {
+		return DefaultHeartbeat
+	}
+	return t.HeartbeatMin
+}
+
+// Shared is the effective list of directories linked into Builder worktrees.
+func (t Team) Shared() []string {
+	if t.ShareDirs == nil {
+		return DefaultShareDirs
+	}
+	return t.ShareDirs
 }
 
 // DefaultScratch are untracked paths left out of snapshots.
@@ -124,6 +184,12 @@ func (c Charter) RequiresApproval(base Charter) bool {
 	nb, ob := c.Budgets, base.Budgets
 	if nb.MaxRuns > ob.MaxRuns || nb.MaxSameFailure > ob.MaxSameFailure || nb.DefaultTimeoutS > ob.DefaultTimeoutS ||
 		nb.MaxTimeoutS > ob.MaxTimeoutS || nb.IdleTimeoutS > ob.IdleTimeoutS || nb.MaxOutputMB > ob.MaxOutputMB {
+		return true
+	}
+	// More Builders at once, a longer Builder deadline or a slower stall check weakens
+	// the crew's limits. Turning parallel off never does.
+	nt, ot := c.Team, base.Team
+	if nt.Builders() > ot.Builders() || nt.DeadlineMin() > ot.DeadlineMin() || nt.HeartbeatMinutes() > ot.HeartbeatMinutes() {
 		return true
 	}
 	return !containsAll(c.EnvKeys, base.EnvKeys) || !containsAll(c.ExtraInputs, base.ExtraInputs) ||

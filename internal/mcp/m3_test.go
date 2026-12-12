@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"github.com/iD024/ship/internal/engine"
 	"regexp"
 	"strings"
 	"testing"
@@ -26,5 +27,35 @@ func TestRecordTasksOverMCP(t *testing.T) {
 		if !strings.Contains(out, want) {
 			t.Fatalf("missing %q in:\n%s", want, out)
 		}
+	}
+}
+
+// M3 Day 4: the builder server lists only its own tools and refuses everything else.
+func TestBuilderRoleServer(t *testing.T) {
+	c := newClientAs(t, engine.ActorBuilder)
+	init := c.call("initialize", map[string]any{"protocolVersion": "2025-06-18"})
+	if info := init["result"].(map[string]any)["serverInfo"].(map[string]any); info["name"] != "ship_build" {
+		t.Fatalf("server name %v", info["name"])
+	}
+	list := c.call("tools/list", map[string]any{})["result"].(map[string]any)["tools"].([]any)
+	var names []string
+	for _, x := range list {
+		names = append(names, x.(map[string]any)["name"].(string))
+	}
+	if strings.Join(names, ",") != "ship_packet,ship_write,ship_edit,ship_run,ship_report" {
+		t.Fatalf("builder tools %v", names)
+	}
+	for name, want := range map[string]string{"ship_start": "builder server offers only", "ship_search": "builder server offers only"} {
+		if out := c.tool(name, map[string]any{"project": t.TempDir()}); !strings.Contains(out, want) {
+			t.Fatalf("%s: %s", name, out)
+		}
+	}
+	if out := c.tool("ship_packet", map[string]any{"packet": "pk_01J00000000000000000"}); !strings.Contains(out, "is a review packet") {
+		t.Fatalf("review packet on the builder server: %s", out)
+	}
+	// The reviewer server refuses a task packet.
+	r := newClientAs(t, engine.ActorReviewer)
+	if out := r.tool("ship_packet", map[string]any{"packet": "tk_01J00000000000000000"}); !strings.Contains(out, "ship-builder") {
+		t.Fatalf("task packet on the reviewer server: %s", out)
 	}
 }

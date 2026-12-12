@@ -73,14 +73,14 @@ func main() {
 	if cmd == "mcp" {
 		actor = "lead"
 		mf := flag.NewFlagSet("mcp", flag.ContinueOnError)
-		role := mf.String("role", "lead", "lead, or reviewer: a server for the ship-reviewer subagent offering only ship_packet, ship_search and ship_report")
+		role := mf.String("role", "lead", "lead; reviewer: a server for the ship-reviewer subagent (ship_packet, ship_search, ship_report); builder: a server for ship-builder subagents (ship_packet, ship_write, ship_edit, ship_run, ship_report)")
 		mf.StringVar(&home, "home", "", "SHIP store (default: $SHIP_HOME or ~/.local/share/ship)")
-		if err := mf.Parse(args); err != nil || (*role != "lead" && *role != engine.ActorReviewer) {
-			fmt.Fprintln(os.Stderr, "usage: ship mcp [--role lead|reviewer] [--home DIR]")
+		if err := mf.Parse(args); err != nil || (*role != "lead" && *role != engine.ActorReviewer && *role != engine.ActorBuilder) {
+			fmt.Fprintln(os.Stderr, "usage: ship mcp [--role lead|reviewer|builder] [--home DIR]")
 			os.Exit(2)
 		}
-		if *role == engine.ActorReviewer {
-			actor = engine.ActorReviewer
+		if *role == engine.ActorReviewer || *role == engine.ActorBuilder {
+			actor = *role
 		}
 	} else if os.Getenv("SHIP_RUN") == "1" || os.Getenv("ANTIGRAVITY_AGENT") != "" {
 		actor = "lead" // invoked from an agent's terminal or from inside ship_run

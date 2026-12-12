@@ -467,12 +467,16 @@ func (h *handle) layoutTasks(ctx context.Context, tasks []Task, criteria []Crite
 	if err != nil {
 		return nil, err
 	}
-	l, norm, err := LayoutPlan(tasks, criteria, files, DefaultMaxBuilders)
+	l, norm, err := LayoutPlan(tasks, criteria, files, h.charter.Team.Builders())
 	if err != nil {
 		return nil, err
 	}
 	_, statErr := os.Stat(builderRolePath(h.st.Root))
-	crew, why := Qualify(l, "auto", statErr == nil)
+	parallel := "auto"
+	if h.charter.Team.Off() {
+		parallel = "off"
+	}
+	crew, why := Qualify(l, parallel, statErr == nil)
 	return &planResult{tasks: norm, layout: l, text: renderLayout(l, norm, crew, why)}, nil
 }
 
