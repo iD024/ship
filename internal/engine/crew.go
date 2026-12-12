@@ -51,12 +51,14 @@ type TaskReport struct {
 
 // WaveState is one wave of the crew.
 type WaveState struct {
-	N       int        `json:"wave"`
-	Base    string     `json:"base"` // commit every task worktree of this wave starts from
-	Tasks   []string   `json:"tasks"`
-	Plan    [][]string `json:"plan,omitempty"` // wave 1 only: the layout every wave follows
-	Started time.Time  `json:"-"`
-	Seq     int        `json:"-"`
+	N     int        `json:"wave"`
+	Base  string     `json:"base"` // commit every task worktree of this wave starts from
+	Tasks []string   `json:"tasks"`
+	Plan  [][]string `json:"plan,omitempty"` // wave 1 only: the layout every wave follows
+	// Checkout is the owner's checkout tree when the wave started.
+	Checkout string    `json:"checkout,omitempty"`
+	Started  time.Time `json:"-"`
+	Seq      int       `json:"-"`
 
 	Integrated *Integration `json:"-"`
 }

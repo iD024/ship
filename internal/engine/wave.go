@@ -12,6 +12,7 @@ import (
 
 	"github.com/iD024/ship/internal/evidence"
 	"github.com/iD024/ship/internal/fsx"
+	"github.com/iD024/ship/internal/worktree"
 )
 
 // M3: ship_wave, the Lead's one crew tool. Each call does whatever comes next: start a
@@ -100,7 +101,8 @@ func (e *Engine) Wave(ctx context.Context, in WaveInput) (string, error) {
 		txt, err := h.retryTask(ctx, w, in.Retry, in.Reason)
 		return out.String() + txt + h.warning(), err
 	}
-	states, all := h.taskStates(w)
+	out.WriteString(h.checkoutDrift(ctx, w))
+	states, all := h.taskStates(ctx, w)
 	if !all {
 		if err := h.append("crew_poll", "", map[string]int{"wave": w.N}); err != nil {
 			return "", err
@@ -201,6 +203,9 @@ func (h *handle) startWave(ctx context.Context, n int, plan [][]string) (string,
 		from = h.st.Crew.Head()
 	}
 	ws := WaveState{N: n, Base: from, Tasks: plan[n-1]}
+	if snap, err := h.snapshot(ctx); err == nil {
+		ws.Checkout = snap.Tree // to notice checkout edits during the wave
+	}
 	if n == 1 {
 		ws.Plan = plan
 	}
@@ -262,8 +267,9 @@ func (h *handle) issueAttempt(ctx context.Context, t Task, n int, from, reason, 
 }
 
 // taskStates describes each task of wave w and reports whether all have reported.
-func (h *handle) taskStates(w *WaveState) (string, bool) {
+func (h *handle) taskStates(ctx context.Context, w *WaveState) (string, bool) {
 	c, now := h.st.Crew, h.e.Now()
+	r := h.repo()
 	var lines []string
 	all := true
 	for _, id := range w.Tasks {
@@ -274,6 +280,8 @@ func (h *handle) taskStates(w *WaveState) (string, bool) {
 			s, all = "no live attempt: ship_wave(item, retry=\""+id+"\")", false
 		case a.Report != nil:
 			s = fmt.Sprintf("reported (%s; %s)", shortID(a.Report.Commit), listFiles(a.Report.Files, 6))
+		case !worktreeThere(ctx, r, a.Worktree):
+			s, all = fmt.Sprintf("lost: its worktree %s is gone. ship_wave(item, retry=\"%s\") starts it again", a.Worktree, id), false
 		case now.After(a.Deadline):
 			s, all = fmt.Sprintf("timed out at %s: ship_wave(item, retry=\"%s\"), or solo=true to build the rest yourself", a.Deadline.Local().Format("15:04"), id), false
 		case a.ClaimSession == "":
@@ -696,4 +704,27 @@ func (h *handle) goSolo(ctx context.Context, reason string) (string, error) {
 	}
 	fmt.Fprintf(&b, "The crew stopped (%s). Build these tasks yourself in your checkout, in plan order: %s. Their criteria and any RED a Builder recorded carry over.\nNext: %s", reason, orNone(left), NextAction(h.st, h.charter, ""))
 	return b.String(), nil
+}
+
+func worktreeThere(ctx context.Context, r worktree.Repo, path string) bool {
+	ok, err := r.WorktreeExists(ctx, path)
+	return ok || err != nil // unknown counts as there: a git hiccup isn't a lost task
+}
+
+// checkoutDrift reports files in the owner's checkout that changed since wave w started.
+// A Builder could write there with an absolute path; SHIP can't tell who did it, so it
+// says what changed. The apply step decides whether the change collides.
+func (h *handle) checkoutDrift(ctx context.Context, w *WaveState) string {
+	if w.Checkout == "" {
+		return ""
+	}
+	snap, err := h.snapshot(ctx)
+	if err != nil || snap.Tree == w.Checkout {
+		return ""
+	}
+	changed, err := h.repo().ChangedPaths(ctx, w.Checkout, snap.Tree)
+	if err != nil || len(changed) == 0 {
+		return ""
+	}
+	return fmt.Sprintf("Your checkout changed during wave %d: %s (by you, or a Builder writing outside its worktree; SHIP can't tell which). Overlap with the crew's files holds the apply.\n", w.N, listFiles(changed, 8))
 }
