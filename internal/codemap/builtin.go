@@ -174,6 +174,19 @@ func namedInText(request string, i, j int) bool {
 	return k >= 0 && !strings.ContainsRune(".!?:;\n", rune(request[k]))
 }
 
+// Overlap counts the search terms two requests share (M2.8), to spot a new request that
+// repeats an open item.
+func Overlap(a, b string) int {
+	tb := Terms(b)
+	n := 0
+	for _, t := range Terms(a) {
+		if slices.ContainsFunc(tb, func(u string) bool { return match(t, u) }) {
+			n++
+		}
+	}
+	return n
+}
+
 // match reports whether a request term and a code word name the same thing: equal, or
 // one a prefix of the other when both have at least four letters (todo/todos).
 func match(term, word string) bool {
@@ -189,9 +202,10 @@ func match(term, word string) bool {
 type fileScore struct {
 	path    string
 	score   float64
-	nameHit []string // terms matched in the file name
-	dirHit  []string // terms matched in the directory
-	decl    []string // declarations or selectors that matched, as written
+	nameHit []string       // terms matched in the file name
+	dirHit  []string       // terms matched in the directory
+	decl    []string       // declarations or selectors that matched, as written
+	at      map[string]int // M2.8: the line of each decl, when found
 	storage string
 	changed bool
 }
@@ -253,6 +267,7 @@ func Builtin(ctx context.Context, opt Options) Result {
 				for _, h := range hits {
 					fs.decl = addOnce(fs.decl, h, 3)
 				}
+				fs.at = lineOf(text, fs.decl)
 				weight := 1.0
 				if ext == ".css" || ext == ".scss" {
 					weight = 0.5 // styles match many words; read them only when they lead
@@ -296,12 +311,30 @@ func (s fileScore) reason() string {
 		parts = append(parts, "uses "+s.storage)
 	}
 	if len(s.decl) > 0 {
-		parts = append(parts, "has "+quoteList(s.decl))
+		q := make([]string, len(s.decl))
+		for i, d := range s.decl {
+			q[i] = "`" + d + "`"
+			if n := s.at[d]; n > 0 {
+				q[i] += fmt.Sprintf(" (L%d)", n)
+			}
+		}
+		parts = append(parts, "has "+strings.Join(q, ", "))
 	}
 	if s.changed {
 		parts = append(parts, "changed in the working tree")
 	}
 	return strings.Join(parts, "; ")
+}
+
+// lineOf finds the 1-based line of each name's first occurrence in text.
+func lineOf(text string, names []string) map[string]int {
+	at := map[string]int{}
+	for _, n := range names {
+		if i := strings.Index(text, strings.TrimSuffix(n, "…")); i >= 0 {
+			at[n] = strings.Count(text[:i], "\n") + 1
+		}
+	}
+	return at
 }
 
 func quoteList(xs []string) string {

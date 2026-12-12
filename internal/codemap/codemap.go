@@ -15,9 +15,13 @@
 package codemap
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"time"
@@ -30,6 +34,7 @@ var Providers = map[string]bool{"auto": true, "builtin": true, "graphify": true,
 type Candidate struct {
 	Path   string  `json:"path"`
 	Reason string  `json:"reason"`
+	Lines  int     `json:"lines,omitempty"` // M2.8: the file's length, so the Lead reads big files in ranges
 	Score  float64 `json:"-"`
 }
 
@@ -63,6 +68,37 @@ const (
 
 // Find returns candidates for a request. It never fails: problems become notes.
 func Find(ctx context.Context, opt Options) Result {
+	r := find(ctx, opt)
+	for i := range r.Candidates {
+		r.Candidates[i].Lines = countLines(filepath.Join(opt.Root, r.Candidates[i].Path))
+	}
+	return r
+}
+
+// BigFile is the length from which the briefing asks for ranged reads.
+const BigFile = 150
+
+// countLines counts the lines of a regular file (no symlinks), reading at most 4 MiB; 0
+// when it can't.
+func countLines(path string) int {
+	fi, err := os.Lstat(path)
+	if err != nil || !fi.Mode().IsRegular() {
+		return 0
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return 0
+	}
+	defer f.Close()
+	b, _ := io.ReadAll(io.LimitReader(f, 4<<20))
+	n := bytes.Count(b, []byte{'\n'})
+	if len(b) > 0 && b[len(b)-1] != '\n' {
+		n++
+	}
+	return n
+}
+
+func find(ctx context.Context, opt Options) Result {
 	p := opt.Provider
 	if p == "" {
 		p = "builtin"
@@ -146,8 +182,17 @@ func (r Result) Render() string {
 		fmt.Fprintf(&b, "Likely files (%s map): none matched the request. Search for a named symbol or file instead of reading the whole project.", r.Source)
 	default:
 		fmt.Fprintf(&b, "Likely files (%s map; a starting point, not a limit; read these first):", r.Source)
+		big := false
 		for _, c := range r.Candidates {
-			fmt.Fprintf(&b, "\n- %s: %s", c.Path, c.Reason)
+			size := ""
+			if c.Lines > 0 {
+				size = fmt.Sprintf(" (%d lines)", c.Lines)
+				big = big || c.Lines >= BigFile
+			}
+			fmt.Fprintf(&b, "\n- %s%s: %s", c.Path, size, c.Reason)
+		}
+		if big {
+			fmt.Fprintf(&b, "\nRead files over %d lines in ranges around the named lines, not whole.", BigFile)
 		}
 	}
 	if r.Partial {

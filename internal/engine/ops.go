@@ -161,7 +161,7 @@ func (e *Engine) Start(ctx context.Context, in StartInput) (string, error) {
 	if mapText != "" {
 		extra = append(extra, mapText)
 	}
-	if others := e.recentOpen(pid, item); others != "" {
+	if others := e.recentOpen(pid, item, in.Request); others != "" {
 		extra = append(extra, others)
 	}
 	if pin := e.ReviewerPinNote(root); pin != "" && in.Risk != "routine" {
@@ -444,6 +444,32 @@ func usageLine(out string) string {
 		}
 	}
 	return ""
+}
+
+var reUnrecognized = regexp.MustCompile(`(?m)error: unrecognized arguments?: (.+)$`)
+
+// argHint spells out an argparse-style rejection (M2.8): which positional arguments the
+// usage line takes and which ones it refused, so the retry covers every path instead of
+// silently dropping the extras.
+func argHint(usage, out string) string {
+	m := reUnrecognized.FindStringSubmatch(out)
+	if m == nil {
+		return ""
+	}
+	var pos []string
+	f := strings.Fields(usage)
+	for i := 2; i < len(f); i++ { // "usage:", program, then arguments
+		t := f[i]
+		if strings.HasPrefix(t, "[") || strings.HasPrefix(t, "-") || strings.HasSuffix(t, "]") || strings.HasSuffix(t, ")") || t == "..." {
+			continue
+		}
+		pos = append(pos, t)
+	}
+	if len(pos) == 0 || strings.Contains(usage, "...") {
+		return fmt.Sprintf(" It refused: %s.", clip(strings.TrimSpace(m[1]), 120))
+	}
+	return fmt.Sprintf(" It takes %d positional argument(s) (%s) and refused: %s. Run it once for each of those paths (separate ship_run calls) or give it a directory if it accepts one; don't drop them.",
+		len(pos), strings.Join(pos, " "), clip(strings.TrimSpace(m[1]), 120))
 }
 
 // Run runs a command under the item's lease and records evidence. onStart (optional)
@@ -730,7 +756,7 @@ func (h *handle) execute(ctx context.Context, cmd, dir, rel string, in RunInput,
 	}
 	if verdict != evidence.Pass {
 		if u := usageLine(text); u != "" {
-			notes = append(notes, "The command printed its usage ("+clip(u, 160)+"): fix the arguments instead of retrying.")
+			notes = append(notes, "The command printed its usage ("+clip(u, 160)+"): fix the arguments instead of retrying."+argHint(u, text))
 		}
 	}
 	switch verdict {
@@ -972,6 +998,11 @@ func (e *Engine) Status(ctx context.Context, item, project string) (string, erro
 		if err != nil {
 			return "", err
 		}
+		if e.Actor == "lead" {
+			if w := waitingForReviewer(h.st, snap.ID, e.Now()); w != "" {
+				return w, nil
+			}
+		}
 		return RenderBriefing(h.st, h.charter, snap.ID, nil), nil
 	}
 	_, pid, _, err := e.ensureProject(ctx, project, false)
@@ -995,6 +1026,9 @@ func (e *Engine) Status(ctx context.Context, item, project string) (string, erro
 		holder := ""
 		if it.Holder != "" {
 			holder = " [lease: " + it.Holder + "]"
+		}
+		if it.Status == StReadyForReview {
+			holder += "  ← waiting for you: ship decide " + it.Item + " review-accept (or cancel)"
 		}
 		fmt.Fprintf(&b, "- %s  %s/%s/%s  %s  (%s)%s\n", it.Item, it.Mode, it.Risk, it.Status, it.Request, it.Updated.Local().Format("02 Jan 15:04"), holder)
 	}
@@ -1170,4 +1204,26 @@ func (h *handle) recordDisclosures(text string) error {
 		return nil
 	}
 	return h.append("disclosures", "", map[string]string{"text": clip(text, 2000)})
+}
+
+// waitingForReviewer is the Lead's whole status answer while its review is pending (M2.8):
+// short, so a poll costs little, and it says how to stop polling. "" when no review is
+// pending on this snapshot.
+func waitingForReviewer(s *State, snap string, now time.Time) string {
+	r := reviewAt(s, "code", snap, now)
+	if s.Mode == "design" {
+		r = reviewAt(s, "design", snap, now)
+	}
+	if r.Status != "pending" || r.Request == nil {
+		return ""
+	}
+	req := r.Request
+	fetched := "the Reviewer hasn't fetched the packet yet"
+	if req.Fetched > 0 {
+		fetched = fmt.Sprintf("the Reviewer has fetched it and used %d of %d searches", req.Searches, maxSearches)
+	}
+	return fmt.Sprintf("SHIP item %s: review %s (round %d) is still running; %s. It must report by %s.\n"+
+		"Next: end your turn now and don't call ship_status again: the subagent's message will reach you, and then you call ship_finish. "+
+		"If the subagent already replied NO PACKET, its tools hadn't loaded (this happens on its first start): invoke ship-reviewer once more with exactly \"Review SHIP packet %s.\"",
+		s.Item, req.Packet, req.Round, fetched, req.Deadline.Local().Format("15:04"), req.Packet)
 }

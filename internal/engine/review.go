@@ -642,7 +642,7 @@ func (e *Engine) RequestReview(ctx context.Context, in ReviewRequestInput) (stri
 }
 
 func invokeHint(packet string) string {
-	return fmt.Sprintf("Next: invoke the subagent `ship-reviewer` with exactly this message: \"Review SHIP packet %s.\" Pass nothing else: no summary, no opinions, no conversation. Wait for its message (don't poll or edit files meanwhile), then call ship_finish: it reports the review result.", packet)
+	return fmt.Sprintf("Next: invoke the subagent `ship-reviewer` with exactly this message: \"Review SHIP packet %s.\" Pass nothing else: no summary, no opinions, no conversation. Wait for its message (don't poll or edit files meanwhile), then call ship_finish: it reports the review result. If it replies NO PACKET, its tools hadn't loaded yet (common on its first start in a conversation): invoke it once more with the same message.", packet)
 }
 
 func (h *handle) buildPacket(ctx context.Context, snap snapshot.Snapshot, target string, round int) (*Packet, error) {
@@ -1550,6 +1550,13 @@ func (h *handle) reviewGate(snap string, res *FinishResult) {
 	if r.Status == "pass" {
 		res.ReviewPacket = r.Request.Packet
 		res.Proof = append(res.Proof, capitalize(r.describe())+" for snapshot "+snap+".")
+		if r.Override == nil {
+			for _, f := range r.Report.Findings {
+				if !f.Blocking() && f.Citation == "ok" {
+					res.Caveats = append(res.Caveats, fmt.Sprintf("%s %s: %s (%s:%d)", f.Severity, f.ID, clip(f.Title, 120), f.File, f.Line))
+				}
+			}
+		}
 	}
 	waived := s.Waived("review", snap)
 	switch s.Risk {

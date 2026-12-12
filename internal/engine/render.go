@@ -49,6 +49,11 @@ func RenderFinish(r *FinishResult, handoff string) string {
 		for _, m := range r.Missing {
 			b.WriteString("- " + m + "\n")
 		}
+	case r.Status == StVerified && len(r.Caveats) > 0:
+		fmt.Fprintf(&b, "VERIFIED with %d caveat(s). The item is done; tell the user what was proven, and list each caveat below as a known issue to fix in a new item (not this one).\n", len(r.Caveats))
+		for _, c := range r.Caveats {
+			b.WriteString("- Caveat " + c + "\n")
+		}
 	case r.Status == StVerified:
 		b.WriteString("VERIFIED. The item is done; tell the user what was proven.\n")
 	case r.Status == StAnswered:

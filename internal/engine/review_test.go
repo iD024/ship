@@ -94,7 +94,12 @@ func TestReviewPacketShowsChangeAndCallers(t *testing.T) {
 		t.Fatalf("search: %v\n%s", err, got)
 	}
 	st, _ := e.Status(ctx, item, "")
-	if !strings.Contains(st, "waiting for the Reviewer") {
+	if !strings.Contains(st, pk+" (round 1) is still running") || !strings.Contains(st, "don't call ship_status again") || strings.Contains(st, "Repo:") {
+		t.Fatalf("the Lead's status while the review runs is the short waiting note:\n%s", st)
+	}
+	// The owner's CLI still gets the whole briefing.
+	st, _ = New(e.Home, "user").Status(ctx, item, "")
+	if !strings.Contains(st, "waiting for the Reviewer") || !strings.Contains(st, "Repo:") {
 		t.Fatalf("briefing must show the pending review:\n%s", st)
 	}
 }

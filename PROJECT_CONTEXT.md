@@ -1,12 +1,12 @@
 # SHIP project context and roadmap to Keel
 
-**12 December 2026 · `m27` from local `main` · Engine `0.2.7`**
+**12 December 2026 · `m28` (from `m27`) · Engine `0.2.8`**
 
 Prepared by OpenAI Codex from the owner’s project discussions, Claude’s consolidated design, and the Arch Linux checkout. This is a dated handoff. Later code, tests and user decisions can supersede it.
 
 ## Current baseline
 
-**M1 is committed at `535eed4`. The M2 implementation is committed at `3ae344b`. M2 hardening and M2.5 are committed; 0.2.5 is the installed release. The public history starts at one squashed `main` commit (SHIP 0.2.5); the old history stays local in `archive/main`, `m2-guard-review` and `m25-lighter`. M2.6 (0.2.6) is on `m26` and in local `main` (89cfd18); see the [M2.6 status](docs/m26-status.md). M2.7 (0.2.7) is on `m27`, built and tested locally but not yet committed, installed or tried in the App; see the [M2.7 status](docs/m27-status.md) and the [test prompts](docs/m27-test-prompts.md).** The [M2 status](docs/m2-status.md) records automated acceptance and limits. M2.5 (lighter /ship: six Lead tools, one-call proof, cosmetic-edit tolerance, delta reviews, a 5 KB skill) is described in the [M2.5 status](docs/m25-status.md). Answer and Review can start without writing repository configuration. Review freezes the starting tree against the chosen base. Build, Debug and Design still require current evidence. The [probe notes](docs/m2-probes.md) separate observed host behaviour from outstanding App checks.
+**M1 is committed at `535eed4`. The M2 implementation is committed at `3ae344b`. M2 hardening and M2.5 are committed; 0.2.5 is the installed release. The public history starts at one squashed `main` commit (SHIP 0.2.5); the old history stays local in `archive/main`, `m2-guard-review` and `m25-lighter`. M2.6 (0.2.6) is on `m26` and in local `main` (89cfd18); see the [M2.6 status](docs/m26-status.md). M2.7 (0.2.7) is on `m27`; the owner installed it and ran three App tests ([M2.7 status](docs/m27-status.md), [test prompts](docs/m27-test-prompts.md)). M2.8 (0.2.8) on `m28` fixes what those runs showed ([M2.8 status](docs/m28-status.md)); it is the first release candidate with the M2.7 work. M3 branches from the 0.2.8 commit.** The [M2 status](docs/m2-status.md) records automated acceptance and limits. M2.5 (lighter /ship: six Lead tools, one-call proof, cosmetic-edit tolerance, delta reviews, a 5 KB skill) is described in the [M2.5 status](docs/m25-status.md). Answer and Review can start without writing repository configuration. Review freezes the starting tree against the chosen base. Build, Debug and Design still require current evidence. The [probe notes](docs/m2-probes.md) separate observed host behaviour from outstanding App checks.
 
 | Question | Current answer |
 |---|---|
@@ -18,7 +18,7 @@ Prepared by OpenAI Codex from the owner’s project discussions, Claude’s cons
 
 ### Next decision
 
-Review the M2.7 changes on `m27`, install 0.2.7, and run App scenarios A to E from [the M2.7 test prompts](docs/m27-test-prompts.md) against a 0.2.6 baseline. Release only if none of the listed blockers appears. Installation and committing are separate owner decisions. Keep ordinary small questions lightweight. Use `/ship` when recorded proof, review or resumption matters.
+Install 0.2.8, rerun App scenarios A to C from [the M2.7 test prompts](docs/m27-test-prompts.md), then merge `m28` to `main` and tag `v0.2.8` (see [RELEASING.md](docs/RELEASING.md)). Owner decision pending: whether P2 review caveats should block VERIFIED (0.2.8 keeps them non-blocking and lists them). Installation and committing are separate owner decisions. Keep ordinary small questions lightweight. Use `/ship` when recorded proof, review or resumption matters.
 
 For an interrupted SHIP task, resume the specific item instead of assuming “continue” means start M2. The engine’s current work item and handoff hold the relevant goal, proof and next action.
 

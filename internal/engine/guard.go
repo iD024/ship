@@ -484,7 +484,18 @@ func (e *Engine) preInvocation(pid string, in *hookInput) ([]byte, error) {
 		}
 	}
 	it := open[0]
+	for _, o := range open {
+		if o.Status != StReadyForReview { // prefer an item the Lead can act on
+			it = o
+			break
+		}
+	}
 	msg := fmt.Sprintf("SHIP: item %s (%s/%s, %s) is open in this workspace: %s. For work on it use /ship continue (ship_start continue=true); run commands with ship_run, not the terminal.", it.Item, it.Mode, it.Risk, it.Status, clip(it.Request, 120))
+	if it.Status == StReadyForReview {
+		// M2.8: the Lead can't finish an item that waits for the owner; pointing it at
+		// /ship continue only invites a duplicate.
+		msg = fmt.Sprintf("SHIP: item %s (%s/%s) is waiting for the owner's review: %s. Only the owner can close it (`ship decide %s review-accept`, or `ship decide %s cancel --reason …`); mention it once if the user's request is about the same thing. Run commands with ship_run during /ship work, not the terminal.", it.Item, it.Mode, it.Risk, clip(it.Request, 120), it.Item, it.Item)
+	}
 	// M2.7: inject again only when the note changes (another item, a new status), so an
 	// unchanged note costs nothing after the first turn of a conversation.
 	sum := sha256.Sum256([]byte(msg))

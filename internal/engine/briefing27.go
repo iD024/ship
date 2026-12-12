@@ -93,7 +93,7 @@ func touchesUI(paths []string, criteria []Criterion) bool {
 
 // skillsFor names the skills a mode needs at this point. Debug: systematic-debugging.
 // Build: brainstorming only while the design is open (no criteria and no recorded
-// approval); UI skills only when a likely file or criterion touches UI files. Design:
+// approval); UI skills (Build only) when a likely file or criterion touches UI files. Design:
 // brainstorming and writing-plans.
 func skillsFor(s *State, candidates []string) []string {
 	var names []string
@@ -107,7 +107,9 @@ func skillsFor(s *State, candidates []string) []string {
 	case "design":
 		names = append(names, "brainstorming", "writing-plans")
 	}
-	if (s.Mode == "build" || s.Mode == "debug") && touchesUI(candidates, s.Criteria) {
+	// M2.8: UI skills for Build only. A Debug restores behaviour; in the 0.2.7 runs the
+	// design skills cost ~150 lines of reading and changed nothing.
+	if s.Mode == "build" && touchesUI(candidates, s.Criteria) {
 		names = append(names, "taste-skill", "web-design-guidelines")
 	}
 	return names
@@ -172,13 +174,28 @@ func latestUserDecision(s *State) *Note {
 }
 
 // recentOpen lists other open items touched in the last 7 days (at most 3) and counts
-// the rest, so an old forgotten item doesn't pull a status call.
-func (e *Engine) recentOpen(pid, except string) string {
+// the rest. M2.8: items waiting on the owner are named with the command that closes
+// them (the Lead can't), and an open item whose request overlaps this one is pointed
+// out first, so a repeat of earlier work continues that item instead of opening another.
+func (e *Engine) recentOpen(pid, except, request string) string {
 	items, _ := e.ListItems(pid)
-	var shown []string
+	var shown, owner []string
 	older := 0
+	similar := ""
 	for _, it := range items {
 		if it.Item == except || Terminal(it.Status) {
+			continue
+		}
+		if similar == "" && request != "" && codemap.Overlap(request, it.Request) >= 2 {
+			similar = fmt.Sprintf("This request looks like open item %s [%s/%s] %q.", it.Item, it.Mode, it.Status, clip(it.Request, 80))
+			if it.Status == StReadyForReview {
+				similar += fmt.Sprintf(" It is waiting for the owner's review: if it's the same problem, ask the user whether to accept it (`ship decide %s review-accept`) or cancel it (`ship decide %s cancel --reason …`) before doing the work again.", it.Item, it.Item)
+			} else {
+				similar += fmt.Sprintf(" If it's the same work, continue that item instead (ship_start item=%s) and record nothing here.", it.Item)
+			}
+		}
+		if it.Status == StReadyForReview {
+			owner = append(owner, fmt.Sprintf("%s (%s, %s)", it.Item, clip(it.Request, 50), it.Updated.Local().Format("02 Jan")))
 			continue
 		}
 		if e.Now().Sub(it.Updated) > 7*24*time.Hour || len(shown) == 3 {
@@ -187,20 +204,20 @@ func (e *Engine) recentOpen(pid, except string) string {
 		}
 		shown = append(shown, fmt.Sprintf("%s [%s/%s] %s", it.Item, it.Mode, it.Status, clip(it.Request, 60)))
 	}
-	if len(shown) == 0 && older == 0 {
-		return ""
+	var parts []string
+	if similar != "" {
+		parts = append(parts, similar)
 	}
-	var b strings.Builder
 	if len(shown) > 0 {
-		b.WriteString("Other open items (last 7 days): " + strings.Join(shown, "; ") + ". If this request continues one, use ship_start with item=<id> instead.")
+		parts = append(parts, "Other open items (last 7 days): "+strings.Join(shown, "; ")+". If this request continues one, use ship_start with item=<id> instead.")
+	}
+	if len(owner) > 0 {
+		parts = append(parts, fmt.Sprintf("Waiting for the owner's review: %s. Mention them to the user once: `ship decide <item> review-accept` closes one, `ship decide <item> cancel --reason …` drops it.", strings.Join(owner, "; ")))
 	}
 	if older > 0 {
-		if b.Len() > 0 {
-			b.WriteString(" ")
-		}
-		fmt.Fprintf(&b, "%d older open item(s) not shown (`ship status --project` lists them); ignore them unless the user asks.", older)
+		parts = append(parts, fmt.Sprintf("%d older open item(s) not shown (`ship status --project` lists them); ignore them unless the user asks.", older))
 	}
-	return b.String()
+	return strings.Join(parts, " ")
 }
 
 // candidatePaths returns the paths of a map result.

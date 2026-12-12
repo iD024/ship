@@ -81,7 +81,10 @@ type FinishResult struct {
 	PolicyID    string   `json:"policy_id,omitempty"`
 	// ReviewPacket is the independent review this attempt relied on (M2).
 	ReviewPacket string `json:"review_packet,omitempty"`
-	Seq          int    `json:"-"`
+	// Caveats are the review's non-blocking (P2/P3) findings, repeated in the result so
+	// they aren't lost behind VERIFIED (M2.8). Never a gate.
+	Caveats []string `json:"caveats,omitempty"`
+	Seq     int      `json:"-"`
 }
 
 // State is the projection of an item's events. It is never stored; it is recomputed.

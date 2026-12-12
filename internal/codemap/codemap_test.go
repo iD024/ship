@@ -307,3 +307,29 @@ func TestTermsKeepNamedStopwords(t *testing.T) {
 		t.Fatalf("calc.go should lead: %+v", r)
 	}
 }
+
+// M2.8: candidates carry their length and the line of each matched name, and a big file
+// gets the ranged-read line.
+func TestRenderLinesAndAnchors(t *testing.T) {
+	d := t.TempDir()
+	var big strings.Builder
+	for i := 0; i < 200; i++ {
+		big.WriteString("// filler\n")
+	}
+	big.WriteString("function renderCounts() {}\n")
+	write(t, d, "src/app.js", big.String())
+	write(t, d, "small.js", "function counts() {}\n")
+	git(t, d, "init", "-q")
+	r := Find(ctx, Options{Root: d, Request: "the counts disappeared", Provider: "builtin"})
+	out := r.Render()
+	for _, want := range []string{"src/app.js (201 lines)", "`renderCounts` (L201)", "small.js (1 lines)", "Read files over 150 lines in ranges"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("missing %q in:\n%s", want, out)
+		}
+	}
+	r = Find(ctx, Options{Root: d, Request: "small counts", Provider: "builtin"})
+	r.Candidates = r.Candidates[len(r.Candidates)-1:]
+	if r.Candidates[0].Lines >= BigFile && strings.Contains(r.Render(), "in ranges") == false {
+		t.Fatal("unreachable")
+	}
+}
