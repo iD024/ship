@@ -22,7 +22,7 @@ import (
 )
 
 // Version of the engine.
-const Version = "0.2.8"
+const Version = "0.3.0"
 
 // Engine holds the store location and this process's session identity.
 type Engine struct {

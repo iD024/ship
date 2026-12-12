@@ -35,7 +35,16 @@ pinned="$(grep -m1 'command:' "$role" | sed 's/.*command: *"\{0,1\}\([^"]*\)"\{0
 case "$pinned" in "$home/.local/share/ship/bin/ship-${version#v}-"*) ;; *) fail "reviewer command '$pinned' is not the pinned $version binary" ;; esac
 grep -q -- '--role' "$role" || fail "reviewer role lacks --role reviewer"
 [ "$("$pinned" version)" = "$want" ] || fail "pinned reviewer binary reports $("$pinned" version)"
+builder="$repo/.agents/agents/ship-builder.md"
+if [ -f "$builder" ]; then # 0.3.0 and later install the Builder beside the Reviewer
+  bpinned="$(grep -m1 'command:' "$builder" | sed 's/.*command: *"\{0,1\}\([^"]*\)"\{0,1\}/\1/')"
+  [ "$bpinned" = "$pinned" ] || fail "builder command '$bpinned' differs from the reviewer's '$pinned'"
+  grep -q -- '- builder' "$builder" || fail "builder role lacks --role builder"
+  grep -q '^tools: \[read_file\]$' "$builder" || fail "builder role names tools other than read_file"
+  HOME="$home" "$home/.local/bin/ship" connect antigravity --project "$repo" --undo >/dev/null 2>&1 || fail "connect --project --undo failed"
+  [ ! -e "$builder" ] || fail "--project --undo left the builder role"
+fi
 
 HOME="$home" "$home/.local/bin/ship" connect antigravity --undo >/dev/null 2>&1 || fail "connect --undo failed"
 [ ! -e "$skill" ] || fail "--undo left the skill in place"
-echo "smoke: install, reviewer pin and undo OK for $version"
+echo "smoke: install, reviewer and builder pins, and undo OK for $version"

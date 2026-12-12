@@ -4,7 +4,7 @@ SHIP makes a coding agent prove its work. You give it a request with `/ship`. SH
 
 It is a small Go engine with an MCP server and a `/ship` skill for [Antigravity](https://antigravity.google). The engine is agent-neutral: a CLI fallback offers the same rules to agents without MCP.
 
-> Status: personal project, in daily use. Engine `0.2.8` (milestone M2.8). Linux and WSL2 only for now. Expect breaking changes before 1.0.
+> Status: personal project, in daily use. Engine `0.3.0` (milestone M3). Linux and WSL2 only for now. Expect breaking changes before 1.0.
 
 ## Why
 
@@ -24,6 +24,7 @@ Each item also has a **risk**: routine, standard or sensitive. The agent can rai
 
 - **Recorded proof.** SHIP runs the checks (`ship_run`) and records each result against a snapshot of the working tree. A later edit makes that result stale.
 - **RED before GREEN.** Debug and Build criteria need a failing run before the fix, unless the criterion says why it can't fail first.
+- **Parallel Builders.** A Build with independent parts can be split into tasks that separate Builder subagents build at the same time, each in its own git worktree with its own files and checks. SHIP merges them, reruns the checks on the merged code, and applies the result to your working tree only if nothing you changed collides.
 - **Independent review.** Standard and sensitive work goes to a separate Reviewer subagent. It sees only a frozen packet: the goal, criteria, proof, diff and callers. Findings must quote the exact lines they cite, and SHIP checks every quote.
 - **Resume anywhere.** `ship_start` resumes an open item with a short briefing: the goal, decisions, proof and next action.
 - **Guard (optional).** Workspace hooks stop an agent from editing around SHIP or running checks in its own terminal.
@@ -70,14 +71,14 @@ Run the install command again, then start a new Antigravity conversation. `ship 
 
 `ship connect antigravity --undo` restores your Antigravity config from its backup. Your item history stays in `~/.local/share/ship` until you delete it.
 
-### Turn on the Reviewer and guard for a repository
+### Turn on the Reviewer, Builders and guard for a repository
 
 ```sh
 ship connect antigravity --project path/to/repo --dry-run
 ship connect antigravity --project path/to/repo
 ```
 
-This writes `.agents/hooks.json` (the guard) and `.agents/agents/ship-reviewer.md` (the isolated Reviewer) into the repository. `--undo` removes them again. The first Build, Debug or Design item also creates `.ship/project.json` and `.ship/charter.json`, which hold the done checks, sensitive paths, scratch paths and budgets. Commit those files. Keep your own notes under `notes/` or `scratch/`, or name them `*.notes.md`: while untracked, they never void proof or a review.
+This writes `.agents/hooks.json` (the guard), `.agents/agents/ship-reviewer.md` (the isolated Reviewer) and `.agents/agents/ship-builder.md` (the Builder) into the repository. `--undo` removes them again. The first Build, Debug or Design item also creates `.ship/project.json` and `.ship/charter.json`, which hold the done checks, sensitive paths, scratch paths and budgets. Commit those files. Keep your own notes under `notes/` or `scratch/`, or name them `*.notes.md`: while untracked, they never void proof or a review.
 
 ## Use
 
@@ -102,6 +103,8 @@ ship stats --all            # one line per item
 ship stats ITEM             # one item
 ship log ITEM               # the raw event log
 ship decide ITEM review-accept --reason "read the diff"
+ship stats ITEM --compare OTHER   # a crew run beside a solo run
+ship clean ITEM             # remove an item's crew worktrees and branches
 ship doctor                 # environment checks
 ```
 
@@ -115,14 +118,16 @@ Item data lives outside your repositories, in `~/.local/share/ship`.
 Antigravity Lead ──MCP──▶ ship mcp ──▶ engine ──▶ event log + snapshots + run output
                                           ▲
 ship-reviewer subagent ──MCP (reviewer role: packet, search, report)
+ship-builder subagents ──MCP (builder role: packet, write, edit, run, report)
 ```
 
 - `cmd/ship`: the CLI and `ship mcp` server. It stays thin.
 - `internal/engine`: modes, gates, proof, reviews, handoffs and stats.
-- `internal/mcp`: tool schemas. The Lead gets six tools, the Reviewer three.
+- `internal/mcp`: tool schemas. The Lead gets seven tools, the Reviewer three, a Builder five.
 - `internal/snapshot`, `internal/record`: working-tree snapshots and append-only records.
 - `internal/connect`: the Antigravity installer and workspace hooks.
-- `assets/skill/SKILL.md`: the `/ship` skill. `assets/agents/ship-reviewer.md`: the Reviewer.
+- `internal/worktree`: the git worktrees, merges and apply-back behind a crew.
+- `assets/skill/SKILL.md`: the `/ship` skill. `assets/agents/`: the Reviewer and Builder roles.
 
 ## Development
 
@@ -136,14 +141,15 @@ A build does not change the installed release. Run `./bin/ship connect antigravi
 
 To publish a release, bump `Version` in `internal/engine/engine.go`, commit, and push a tag such as `v0.2.8`. The release workflow tests, builds `linux/amd64` and `linux/arm64` archives and publishes them with checksums. See [RELEASING.md](docs/RELEASING.md).
 
-More detail is in `docs/`: the [design](docs/ship-final-design.md), the [M2 guide](docs/m2-guide.md) and the [M2.5 status](docs/m25-status.md) the [M2.6 status](docs/m26-status.md) the [M2.7 status](docs/m27-status.md) and the [M2.8 status](docs/m28-status.md).
+More detail is in `docs/`: the [design](docs/ship-final-design.md), the [M2 guide](docs/m2-guide.md) and the [M2.5 status](docs/m25-status.md) the [M2.6 status](docs/m26-status.md) the [M2.7 status](docs/m27-status.md) the [M2.8 status](docs/m28-status.md) and the [M3 status](docs/m3-status.md).
 
 ## Roadmap
 
 - **M2.6 (0.2.6):** notes under `notes/` or `scratch/` stay out of reviews, `node --test` is parsed, UI work needs a real-page check, the Reviewer's connection is logged, and `ship stats` works without an item id.
 - **M2.7 (0.2.7):** new items start with a short list of likely files (builtin, graphify or codebase-memory), the Reviewer can read frozen line ranges and sets a confidence on each finding, packets list tests changed after RED and callers from the frozen tree, an optional meter shows where calls go, `ship doctor` checks skill folders, and the Lead can attach disclosures that never gate.
 - **M2.8 (0.2.8):** fixes from the 0.2.7 App runs: `ship_start` comes first, likely files show lengths and line numbers for ranged reads, a short status answer while the Reviewer works, clearer retry after NO PACKET, argument hints for one-path scripts, repeat and owner-waiting items named at start, and caveats listed in VERIFIED.
-- **M3:** team use and more agents.
+- **M3 (0.3.0):** parallel Builders: a task plan laid out in waves, isolated Builder subagents in engine-managed worktrees, one `ship_wave` tool for the Lead, merge and integration checks, apply-back that never overwrites your edits, crew stats, and owner decisions for retries and held work.
+- **Next:** decide from App measurements whether parallel stays on by default; team use.
 
 ## License
 

@@ -9,7 +9,10 @@ Builds throwaway repositories and a throwaway SHIP_HOME and HOME, then checks:
      and a delta round), and OLD's CLI reads every log NEW wrote (rollback);
   3. an OLD-style Reviewer call (pattern search) still works on NEW;
   4. NEW's skill passes its new arguments to an OLD server, which ignores them;
-  5. OLD opens a repository whose project.json carries NEW's settings.
+  5. OLD opens a repository whose project.json carries NEW's settings;
+  6. (NEW with crews, M3) OLD reads a crew log, can't finish a crew item VERIFIED without
+     the work in the checkout, an OLD Reviewer reads a crew packet and reports without
+     acceptance, and an OLD server ignores tasks.
 Needs git and Go on PATH (the fixture is a Go module). Never touches the real HOME.
 Exit 0 when every check passes.
 """
@@ -184,6 +187,71 @@ c, o = cli(OLD, r2, "start", "--project", r2, "--mode", "answer", "--risk", "rou
 ok(c == 0, f"{OV} starts with {NV} project.json settings" + ("" if c == 0 else ": " + o[:300]))
 c, o = cli(NEW, r2, "start", "--project", r2, "--mode", "answer", "--risk", "routine", "--reason", "q", "Where is Add called?")
 ok(c == 0 and "Likely files" in o, f"{NV} reads its settings (provider auto falls back to builtin)")
+
+# 6. Crews (M3): only when NEW has ship_wave.
+probe = MCP(NEW, r2)
+has_crew = "ship_wave" in probe.tools
+probe.close()
+if has_crew:
+    CHECK = "#!/bin/sh\nif grep -q \"$2\" \"$1\" 2>/dev/null; then printf 'ok 1 - x\\n# tests 1\\n# pass 1\\n# fail 0\\n# duration_ms 1\\n'; exit 0; fi\nprintf 'not ok 1 - x\\n# tests 1\\n# pass 0\\n# fail 1\\n# duration_ms 1\\n'; exit 1\n"
+    r6 = os.path.join(W, "crew")
+    os.makedirs(r6 + "/.agents/agents")
+    write(r6, "check.sh", CHECK)
+    os.chmod(os.path.join(r6, "check.sh"), 0o755)
+    for f in "abcd":
+        write(r6, f + ".txt", "old\n")
+    write(r6, ".agents/agents/ship-builder.md", "name: ship-builder\n")
+    for args in (["init", "-q"], ["add", "-A"], ["commit", "-qm", "init"]):
+        subprocess.run(["git", "-c", "user.email=t@t", "-c", "user.name=t", *args], cwd=r6, check=True, capture_output=True)
+    crit = [{"id": "AC1", "expect": "alpha", "check": "./check.sh a.txt alpha", "expect_red": True},
+            {"id": "AC2", "expect": "beta", "check": "./check.sh b.txt beta", "expect_red": True}]
+    tasks = [{"id": "t1", "title": "A", "criteria": ["AC1"], "writes": ["a.txt", "c.txt"]},
+             {"id": "t2", "title": "B", "criteria": ["AC2"], "writes": ["b.txt", "d.txt"]}]
+    lead = MCP(NEW, r6)
+    t, _ = lead.call("ship_start", project=r6, request="two parts", mode="build", risk="standard", reason="crew")
+    it6 = item_of(t)
+    t, _ = lead.call("ship_record", item=it6, kind="criteria", criteria=crit, tasks=tasks)
+    t, _ = lead.call("ship_wave", item=it6)
+    pks = dict(re.findall(r'- (\w+): "SHIP task packet (tk_[0-9A-Z]{20})', t))
+    b = MCP(NEW, r6, "--role", "builder")
+    for tid, f, c in (("t1", "a.txt", "alpha\n"), ("t2", "b.txt", "beta\n")):
+        b.call("ship_packet", packet=pks[tid])
+        b.call("ship_run", packet=pks[tid], criterion="all", purpose="red")
+        b.call("ship_write", packet=pks[tid], path=f, content=c)
+        b.call("ship_run", packet=pks[tid], criterion="all")
+        b.call("ship_report", packet=pks[tid], summary="done")
+    b.close()
+    # Mid-crew (reported, not integrated): OLD reads the log and can't finish VERIFIED.
+    for args in (["status", it6], ["handoff", it6], ["stats", it6], ["log", it6]):
+        c, o = cli(OLD, r6, *args)
+        ok(c == 0, f"{OV} `ship {args[0]}` reads a {NV} crew log" + ("" if c == 0 else ": " + o[:300]))
+    lead.close()
+    cli(OLD, r6, "continue", "--project", r6, "--takeover")
+    c, o = cli(OLD, r6, "finish", it6, "--summary", "x")
+    ok(not o.startswith("VERIFIED") and "panic" not in o, f"{OV} finish on an unapplied crew item is not VERIFIED" + ("" if not o.startswith("VERIFIED") else ": " + o[:300]))
+    # NEW resumes, integrates; an OLD Reviewer reads the crew packet and reports.
+    lead = MCP(NEW, r6)
+    lead.call("ship_start", project=r6, item=it6, takeover=True)
+    t, _ = lead.call("ship_wave", item=it6)
+    ok("Applied the crew's work" in t, f"{NV} resumes the crew and applies it" + ("" if "Applied" in t else ": " + t[:300]))
+    lead.call("ship_run", item=it6, criterion="all")
+    t, _ = lead.call("ship_review_request", item=it6)
+    pk6 = re.search(r"pk_[0-9A-Za-z_]+", t).group(0)
+    rv = MCP(OLD, r6, "--role", "reviewer")
+    p, e = rv.call("ship_packet", packet=pk6)
+    ok(not e and "a.txt" in p, f"{OV} Reviewer reads a {NV} crew packet")
+    _, e = rv.call("ship_report", packet=pk6, verdict="pass", summary="ok")
+    ok(not e, f"{OV} Reviewer's report without acceptance is accepted")
+    rv.close()
+    t, _ = lead.call("ship_finish", item=it6, summary="crew", disclosures="none")
+    ok(t.startswith("VERIFIED"), f"crew item VERIFIED with an {OV} Reviewer" + ("" if t.startswith("VERIFIED") else ": " + t[:300]))
+    lead.close()
+    # NEW's tasks argument on an OLD server.
+    old = MCP(OLD, r6)
+    t, _ = old.call("ship_start", project=r6, request="another", mode="build", risk="routine", reason="x")
+    t, e = old.call("ship_record", item=item_of(t), kind="criteria", criteria=crit[:1], tasks=tasks[:1])
+    ok(not e, f"{OV} server ignores the tasks argument" + ("" if not e else ": " + t[:300]))
+    old.close()
 
 print(f"{len(failed)} failed" if failed else "all checks passed")
 sys.exit(1 if failed else 0)
