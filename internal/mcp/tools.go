@@ -20,6 +20,13 @@ var criteriaSchema = obj{"type": "array", "description": "Acceptance criteria. E
 		"expect_red": boolean("true for behaviour changes and bugs: a failing run must be recorded before the fix"),
 	}}}
 
+// Gemini refuses an object schema without properties, so each task field is named.
+var strList = obj{"type": "array", "items": obj{"type": "string"}}
+
+var tasksSchema = obj{"type": "array", "description": "Optional (criteria or plan): independent parts, each with its criterion ids and the files or globs it may write. The engine orders them in waves.", "items": obj{
+	"type": "object", "required": []string{"id", "title", "writes"},
+	"properties": obj{"id": obj{"type": "string"}, "title": obj{"type": "string"}, "criteria": strList, "writes": strList, "depends_on": strList, "serial": boolean("Needs a fixed port or similar")}}}
+
 var planSchema = obj{"type": "array", "description": "Plan steps (optional)", "items": obj{"type": "object", "properties": obj{"id": str("S1"), "title": str("Step")}}}
 
 func tool(name, desc string, props obj, required ...string) obj {
@@ -55,6 +62,7 @@ func tools() []obj {
 				"source":     enum("For decisions: user_chat (the user's words) or lead (your own call)", "user_chat", "lead"),
 				"criteria":   criteriaSchema,
 				"steps":      planSchema,
+				"tasks":      tasksSchema,
 				"step_id":    str("For kind=step"),
 				"status":     enum("For kind=step", "todo", "doing", "done", "skipped"),
 				"mode":       enum("For kind=mode", "build", "debug", "design"),

@@ -105,6 +105,8 @@ type State struct {
 	CriterionSeq                 map[string]int
 	Criteria                     []Criterion
 	Plan                         []Step
+	// M3: the task plan, carried on the plan event beside steps derived from it.
+	Tasks []Task
 	// PlanTracked: a step event was recorded. M2.5 stopped asking for step progress, so
 	// an untracked plan is shown without statuses instead of as all "todo".
 	PlanTracked   bool `json:"-"`
@@ -318,9 +320,10 @@ func Project(evs []record.Event) *State {
 		case "plan":
 			var p struct {
 				Steps []Step `json:"steps"`
+				Tasks []Task `json:"tasks"`
 			}
 			_ = e.Decode(&p)
-			s.Plan = p.Steps
+			s.Plan, s.Tasks = p.Steps, p.Tasks
 		case "step":
 			var p Step
 			_ = e.Decode(&p)

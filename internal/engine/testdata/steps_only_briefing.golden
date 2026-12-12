@@ -1,0 +1,57 @@
+== record
+Recorded criteria.
+Next: Write a failing test for AC1 (Add(2,3) == 5) and run `go test -run TestAdd ./...` with ship_run(purpose=red, criterion=AC1).
+== status
+SHIP item <ITEM> — debug / routine — active
+Repo: <REPO>
+Guard: OFF (checked mode: the engine enforces its gates through ship_* tools; nothing stops terminal use). Run every build/test command with ship_run, never in the terminal.
+Adapters: gitleaks not installed (built-in secrets scan in use)
+Done checks (run fresh by ship_finish): `go test ./...`, `go vet ./...`
+Request: Fix Add: it subtracts
+Why this mode and risk: one function, existing package
+Snapshot now: <sn>
+Criteria:
+- AC1 [RED – | GREEN none] Add(2,3) == 5 — check `go test -run TestAdd ./...`
+Plan: S1 Write the failing test; S2 Fix Add
+Runs used: 0 of 80
+Next: Write a failing test for AC1 (Add(2,3) == 5) and run `go test -run TestAdd ./...` with ship_run(purpose=red, criterion=AC1).
+
+== handoff
+# Handoff: <ITEM>
+
+Updated <DATE>. Repo `<REPO>`. Status **active**. Resume in a new conversation with `/ship continue` (ship_start continue=true).
+
+## 1. Goal and what done looks like
+Fix Add: it subtracts
+- AC1: Add(2,3) == 5 (proved by `go test -run TestAdd ./...`)
+- Done check `go test ./...` must pass on the final snapshot
+- Done check `go vet ./...` must pass on the final snapshot
+
+## 2. Mode and checkpoints passed
+Mode debug, risk routine (one function, existing package).
+Checkpoints: none yet.
+
+## 3. Plan and the step reached
+Step progress isn't tracked; the criteria's proof shows how far the work got.
+- S1 Write the failing test
+- S2 Fix Add
+
+## 4. What changed, and what is not saved
+No file changes recorded since the item started.
+Base commit <HEX>. Only saved files are tracked: unsaved editor buffers are not included.
+
+## 5. What has been proven, and what has not
+- AC1 [RED – | GREEN none] Add(2,3) == 5 — check `go test -run TestAdd ./...`
+
+## 6. Open questions waiting on a human
+None.
+
+## 7. Lessons learned
+None recorded.
+
+## 8. Dead ends already tried
+None recorded.
+
+## 9. Recommended next step
+Write a failing test for AC1 (Add(2,3) == 5) and run `go test -run TestAdd ./...` with ship_run(purpose=red, criterion=AC1).
+

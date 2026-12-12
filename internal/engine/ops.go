@@ -252,10 +252,12 @@ type RecordInput struct {
 	Source   string      `json:"source,omitempty"`
 	Criteria []Criterion `json:"criteria,omitempty"`
 	Steps    []Step      `json:"steps,omitempty"`
-	StepID   string      `json:"step_id,omitempty"`
-	Status   string      `json:"status,omitempty"`
-	Mode     string      `json:"mode,omitempty"`
-	Risk     string      `json:"risk,omitempty"`
+	// M3: a task plan, with the criteria (kind=criteria) or alone (kind=plan).
+	Tasks  []Task `json:"tasks,omitempty"`
+	StepID string `json:"step_id,omitempty"`
+	Status string `json:"status,omitempty"`
+	Mode   string `json:"mode,omitempty"`
+	Risk   string `json:"risk,omitempty"`
 	// M2: for kind=finding, the finding id and the Lead's resolution.
 	Ref        string `json:"ref,omitempty"`
 	Resolution string `json:"resolution,omitempty"`
@@ -310,6 +312,7 @@ func (e *Engine) Record(ctx context.Context, in RecordInput) (string, error) {
 		return "", fmt.Errorf("item is %s; start a new item", h.st.Status)
 	}
 	text := strings.TrimSpace(in.Text)
+	planText := ""
 	switch in.Kind {
 	case "criteria":
 		if h.st.Mode == "review" {
@@ -318,14 +321,40 @@ func (e *Engine) Record(ctx context.Context, in RecordInput) (string, error) {
 		if len(in.Criteria) == 0 {
 			return "", errors.New("criteria: give a list of {id, expect, check, expect_red}")
 		}
+		if len(in.Tasks) > 0 && len(in.Steps) > 0 {
+			return "", errors.New("criteria: give tasks or steps, not both (each task becomes a plan step)")
+		}
+		var lay *planResult
+		if len(in.Tasks) > 0 {
+			// Validate the plan against the criteria as they will stand, before anything
+			// is recorded, so a refused plan records nothing.
+			if lay, err = h.layoutTasks(ctx, in.Tasks, mergeCriteria(h.st.Criteria, in.Criteria)); err != nil {
+				return "", err
+			}
+		}
 		if err = h.recordCriteria(in.Criteria); err == nil && len(in.Steps) > 0 {
 			err = h.recordPlan(in.Steps)
 		}
-	case "plan":
-		if len(in.Steps) == 0 {
-			return "", errors.New("plan: give steps [{id, title}]")
+		if err == nil && lay != nil {
+			err = h.recordTasks(lay)
+			planText = lay.text
 		}
-		err = h.recordPlan(in.Steps)
+	case "plan":
+		switch {
+		case len(in.Tasks) > 0 && len(in.Steps) > 0:
+			return "", errors.New("plan: give tasks or steps, not both (each task becomes a plan step)")
+		case len(in.Tasks) > 0:
+			var lay *planResult
+			if lay, err = h.layoutTasks(ctx, in.Tasks, h.st.Criteria); err != nil {
+				return "", err
+			}
+			err = h.recordTasks(lay)
+			planText = lay.text
+		case len(in.Steps) == 0:
+			return "", errors.New("plan: give steps [{id, title}] or tasks [{id, title, criteria, writes, depends_on}]")
+		default:
+			err = h.recordPlan(in.Steps)
+		}
 	case "step":
 		if in.StepID == "" || !map[string]bool{"todo": true, "doing": true, "done": true, "skipped": true}[in.Status] {
 			return "", errors.New("step: give step_id and status (todo|doing|done|skipped)")
@@ -404,7 +433,10 @@ func (e *Engine) Record(ctx context.Context, in RecordInput) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return "Recorded " + in.Kind + ".\nNext: " + NextAction(h.st, h.charter, "") + h.warning(), nil
+	if planText != "" {
+		planText += "\n"
+	}
+	return "Recorded " + in.Kind + ".\n" + planText + "Next: " + NextAction(h.st, h.charter, "") + h.warning(), nil
 }
 
 // ---------- run ----------
