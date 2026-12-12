@@ -63,13 +63,14 @@ type WaveState struct {
 
 // Integration is the outcome of merging a wave.
 type Integration struct {
-	Wave     int      `json:"wave"`
-	Commit   string   `json:"commit,omitempty"`
-	Merged   []string `json:"merged,omitempty"`
-	Conflict []string `json:"conflict,omitempty"` // paths, when the merge was aborted
-	Failed   []string `json:"failed,omitempty"`   // criteria whose checks failed on the merged code
-	Checks   []string `json:"checks,omitempty"`   // one line per criterion check run there
-	Seq      int      `json:"-"`
+	Wave     int       `json:"wave"`
+	Commit   string    `json:"commit,omitempty"`
+	Merged   []string  `json:"merged,omitempty"`
+	Conflict []string  `json:"conflict,omitempty"` // paths, when the merge was aborted
+	Failed   []string  `json:"failed,omitempty"`   // criteria whose checks failed on the merged code
+	Checks   []string  `json:"checks,omitempty"`   // one line per criterion check run there
+	Seq      int       `json:"-"`
+	TS       time.Time `json:"-"`
 }
 
 // ApplyResult records whether the crew's work reached the owner's checkout.
@@ -244,7 +245,7 @@ func (s *State) foldCrew(e record.Event) {
 	case "wave_integrated":
 		var in Integration
 		_ = decode(&in)
-		in.Seq = seq
+		in.Seq, in.TS = seq, ts
 		if w := c.Wave(in.Wave); w != nil {
 			w.Integrated = &in
 		}

@@ -284,6 +284,7 @@ func (e *Engine) Stats(item string) (string, error) {
 	if used, rounds, _ := st.roundsUsed("code"); rounds > 0 {
 		fmt.Fprintf(&b, "Review budget: %s used (a narrow delta round counts half).\n", roundFigure(used, st.reviewLimit()))
 	}
+	b.WriteString(crewStats(st, calls))
 	b.WriteString(e.meterStats(pid, st, total))
 	return b.String(), nil
 }

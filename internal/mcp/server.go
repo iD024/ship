@@ -168,7 +168,11 @@ func (s *Server) dispatch(req request) {
 			start := time.Now()
 			text, isErr := s.call(ctx, p.Name, p.Arguments)
 			s.reply(req.ID, toolResult(text, isErr))
-			s.E.RecordCall(s.callItem(p.Name, p.Arguments, text), p.Name, time.Since(start), isErr)
+			name := p.Name
+			if s.builder() { // a Builder's ship_run isn't the Lead's
+				name = "builder:" + name
+			}
+			s.E.RecordCall(s.callItem(p.Name, p.Arguments, text), name, time.Since(start), isErr)
 		}()
 	case "notifications/cancelled":
 		var p struct {

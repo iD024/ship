@@ -29,6 +29,7 @@ You use the CLI:
   ship log ITEM                              raw event log (one line per event)
   ship stats [ITEM | --all] [--project DIR]  calls, runs, review rounds, packet size and time: the newest
                                              item here, one item, or one line per item
+  ship stats ITEM --compare OTHER            ITEM's figures beside OTHER's (a crew run vs a solo run)
   ship decide ITEM ACTION [TARGET] --reason "…"
         actions: review-accept | approve-charter | approve-design | dismiss-finding ID
                  | waive secrets|review|red:AC1 | lower-risk routine|standard
@@ -294,8 +295,20 @@ func dispatch(ctx context.Context, e *engine.Engine, cmd string, args []string) 
 		return err
 	case "stats":
 		all := fs.Bool("all", false, "one line per item")
+		compare := fs.String("compare", "", "another item (e.g. a solo run) to compare ITEM with")
 		if err := fs.Parse(reorder(args)); err != nil {
 			return err
+		}
+		if *compare != "" {
+			if fs.NArg() != 1 {
+				return errors.New("usage: ship stats ITEM --compare OTHER")
+			}
+			out, err := e.CompareStats(fs.Arg(0), *compare)
+			if err != nil {
+				return err
+			}
+			fmt.Print(out)
+			return nil
 		}
 		if fs.NArg() > 1 || fs.NArg() == 1 && *all {
 			return errors.New("usage: ship stats [ITEM | --all] [--project DIR]")
