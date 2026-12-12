@@ -107,6 +107,9 @@ type State struct {
 	Plan                         []Step
 	// M3: the task plan, carried on the plan event beside steps derived from it.
 	Tasks []Task
+	// M3: git effects behind a crew, by id, in the order they were intended.
+	Effects     map[string]*Effect
+	EffectOrder []string
 	// PlanTracked: a step event was recorded. M2.5 stopped asking for step progress, so
 	// an untracked plan is shown without statuses instead of as all "todo".
 	PlanTracked   bool `json:"-"`
@@ -410,6 +413,10 @@ func Project(evs []record.Event) *State {
 			if s.Status == StReadyForReview && (s.LastFinish == nil || p.Snapshot != s.LastFinish.Snapshot || p.EnvChanged) {
 				s.Status = StActive
 			}
+		case "effect_intent", "effect_done":
+			var p Effect
+			_ = e.Decode(&p)
+			s.foldEffect(e.Kind, e.Seq, p)
 		case "disclosures":
 			var p struct{ Text string }
 			_ = e.Decode(&p)
