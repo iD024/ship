@@ -143,6 +143,7 @@ func (h *handle) heartbeat() time.Duration {
 // builderCtx is a Builder's view of its item: the packet, the log and the attempt.
 type builderCtx struct {
 	e       *Engine
+	pid     string
 	p       *TaskPacket
 	log     *record.Log
 	st      *State
@@ -157,7 +158,7 @@ func (e *Engine) openTask(packet string) (*builderCtx, error) {
 	if err != nil {
 		return nil, err
 	}
-	_, dir, err := e.findItem(p.Item)
+	pid, dir, err := e.findItem(p.Item)
 	if err != nil {
 		return nil, err
 	}
@@ -171,7 +172,7 @@ func (e *Engine) openTask(packet string) (*builderCtx, error) {
 		return nil, err
 	}
 	st := Project(evs)
-	b := &builderCtx{e: e, p: p, log: lg, st: st}
+	b := &builderCtx{e: e, pid: pid, p: p, log: lg, st: st}
 	if st.Crew == nil || st.Crew.attempt(p.ID) == nil {
 		return nil, fmt.Errorf("task packet %s has no recorded attempt", p.ID)
 	}
@@ -461,7 +462,7 @@ func (e *Engine) BuilderRun(ctx context.Context, in BuilderRunInput) (string, er
 // runCriterionIn runs criterion c's check in the tree at root (a worktree) under the
 // charter's budgets and returns its evidence record, unsigned by any event, and the
 // redacted output tail.
-func runCriterionIn(ctx context.Context, e *Engine, charter policy.Charter, root, item string, c Criterion, purpose string) (evidence.Record, string, error) {
+func runCriterionIn(ctx context.Context, e *Engine, charter policy.Charter, pid, root, item string, c Criterion, purpose string) (evidence.Record, string, error) {
 	if reInstaller.MatchString(c.Check) {
 		return evidence.Record{}, "", errors.New("dependency changes are lead-first tasks; report the need in risks")
 	}
@@ -489,17 +490,28 @@ func runCriterionIn(ctx context.Context, e *Engine, charter policy.Charter, root
 	text := secrets.Redact(string(data))
 	tests := evidence.ParseTests(c.Check, text, res.Exit)
 	verdict := evidence.Classify(string(res.Outcome), res.Exit, tests)
+	// The output is kept like a Lead run's: a Builder's RED is cited as the criterion's
+	// RED, and finish checks the cited output's digest.
+	sum := sha256.Sum256([]byte(text))
+	blob := hex.EncodeToString(sum[:])
+	blobDir := filepath.Join(e.projectDir(pid), "blobs")
+	if err := fsx.MkdirPrivate(blobDir); err != nil {
+		return evidence.Record{}, "", err
+	}
+	if err := fsx.WriteFileAtomic(filepath.Join(blobDir, blob), []byte(text), 0o600); err != nil {
+		verdict, blob = evidence.Error, ""
+	}
 	tail := tailOf(text, 4096)
 	env := snapshot.EnvFor(c.Check, dir, os.Environ(), charter.EnvKeys)
 	rec := evidence.Record{Schema: evidence.Schema, ID: ids.New("ev"), Item: item, Command: c.Check, CommandKey: evidence.CommandKey(c.Check, rel), Cwd: rel,
 		Snapshot: before.ID, Tree: before.Tree, Env: env.ID, Purpose: purpose, Criterion: c.ID, Exit: res.Exit, Verdict: verdict, Tests: tests,
-		Started: e.Now().UTC().Add(-res.Duration), DurationMs: res.Duration.Milliseconds(), OutputBytes: res.OutputBytes, Survivors: res.Survivors, Source: "engine"}
+		Started: e.Now().UTC().Add(-res.Duration), DurationMs: res.Duration.Milliseconds(), OutputBlob: blob, OutputBytes: res.OutputBytes, Survivors: res.Survivors, Source: "engine"}
 	rec.Signature = evidence.Signature(verdict, tests, tail)
 	return rec, tail, nil
 }
 
 func (b *builderCtx) runCheck(ctx context.Context, c Criterion, purpose string) (string, error) {
-	rec, tail, err := runCriterionIn(ctx, b.e, b.charter, b.a.Worktree, b.st.Item, c, purpose)
+	rec, tail, err := runCriterionIn(ctx, b.e, b.charter, b.pid, b.a.Worktree, b.st.Item, c, purpose)
 	if err != nil {
 		return "", err
 	}

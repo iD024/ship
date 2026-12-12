@@ -7,7 +7,7 @@
   "ship_finish": 941,
   "ship_packet": 272,
   "ship_record": 2879,
-  "ship_report": 1832,
+  "ship_report": 2240,
   "ship_review_request": 796,
   "ship_run": 1762,
   "ship_search": 1146,
@@ -16,5 +16,5 @@
   "ship_wave": 676,
   "total:builder": 2332,
   "total:lead": 9943,
-  "total:reviewer": 3250
+  "total:reviewer": 3658
 }

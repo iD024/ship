@@ -33,6 +33,7 @@ You use the CLI:
         actions: review-accept | approve-charter | approve-design | dismiss-finding ID
                  | waive secrets|review|red:AC1 | lower-risk routine|standard
                  | extend-budget | unblock | cancel | close-with-exception
+                 | retry-task TASK | go-solo | apply-integration   (a crew item)
         review-accept    accept the last successful finish attempt (same files, charter, evidence
                          and independent review)
         approve-design   approve the current design (sensitive designs; standard designs may be
@@ -43,12 +44,16 @@ You use the CLI:
         approve-charter  accept the current .ship/charter.json after it weakened the approved rules;
                          it also becomes the project's baseline for new items
         waive secrets    covers the current snapshot only; waive red:AC1 covers AC1 as now defined
+        retry-task       one more Builder attempt at TASK; go-solo stops the crew; apply-integration
+                         applies held crew work once your overlapping edits are put back
+  ship clean ITEM [--project DIR]            remove an item's crew worktrees, ship/ITEM/ branches
+                                             and base ref (refused while its work isn't applied)
   ship doctor                                environment checks
   ship connect antigravity [--dry-run|--undo] [--allow-mcp]
                                              install the pinned binary and wire Antigravity (backed up)
   ship connect antigravity --project DIR [--dry-run|--undo]
                                              opt a repository in: workspace hooks (guard) and the
-                                             ship-reviewer subagent in DIR/.agents (backed up)
+                                             ship-reviewer and ship-builder subagents in DIR/.agents
   ship hook EVENT                            answer an Antigravity hook event (stdin JSON); used by
                                              the workspace hooks, always exits 0
 
@@ -275,6 +280,18 @@ func dispatch(ctx context.Context, e *engine.Engine, cmd string, args []string) 
 		}
 		fmt.Println(out)
 		return nil
+	case "clean":
+		if err := fs.Parse(reorder(args)); err != nil {
+			return err
+		}
+		if fs.NArg() != 1 {
+			return errors.New("usage: ship clean ITEM [--project DIR]")
+		}
+		out, err := e.Clean(ctx, cwdRepo(*project), fs.Arg(0))
+		if out != "" {
+			fmt.Println(out)
+		}
+		return err
 	case "stats":
 		all := fs.Bool("all", false, "one line per item")
 		if err := fs.Parse(reorder(args)); err != nil {

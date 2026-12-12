@@ -132,10 +132,12 @@ type ReviewReport struct {
 	Summary    string    `json:"summary"`
 	Findings   []Finding `json:"findings"`
 	Correction bool      `json:"correction,omitempty"`
-	Session    string    `json:"session"`
-	Provenance string    `json:"provenance,omitempty"`
-	Seq        int       `json:"-"`
-	Actor      string    `json:"-"`
+	// M3: the Reviewer's optional per-criterion marks.
+	Acceptance []AcceptanceMark `json:"acceptance,omitempty"`
+	Session    string           `json:"session"`
+	Provenance string           `json:"provenance,omitempty"`
+	Seq        int              `json:"-"`
+	Actor      string           `json:"-"`
 }
 
 // reviewState is the review requirement as seen at one snapshot.
@@ -461,6 +463,8 @@ type Packet struct {
 	Disclosures  string   `json:"disclosures,omitempty"`
 	TestsChanged []string `json:"tests_changed_after_red,omitempty"`
 	TestsDiff    string   `json:"tests_changed_diff,omitempty"`
+	// M3
+	Tasks []PacketTask `json:"tasks,omitempty"`
 }
 
 // PacketCriterion is a criterion with its proof status at request time.
@@ -469,6 +473,28 @@ type PacketCriterion struct {
 	Expect string `json:"expect"`
 	Check  string `json:"check"`
 	Proof  string `json:"proof"`
+	Task   string `json:"task,omitempty"` // M3: the crew task that owns it
+}
+
+// PacketTask is one crew task as the Reviewer sees it (M3): who changed what, from
+// which branch, and the Builder's own account, which is a claim to check.
+type PacketTask struct {
+	ID      string   `json:"id"`
+	Title   string   `json:"title"`
+	Files   []string `json:"files,omitempty"`
+	Branch  string   `json:"branch"`
+	Summary string   `json:"summary,omitempty"`
+	Skipped string   `json:"skipped,omitempty"`
+	Risks   string   `json:"risks,omitempty"`
+}
+
+// AcceptanceMark is the Reviewer's judgement of one criterion (M3, optional). partial or
+// unmet with a cited finding works like that finding; without one it is a note for the
+// owner and never blocks.
+type AcceptanceMark struct {
+	Criterion string `json:"criterion"`
+	Status    string `json:"status"` // met | partial | unmet
+	Note      string `json:"note,omitempty"`
 }
 
 func (e *Engine) packetPath(pid, packet string) string {
@@ -666,8 +692,9 @@ func (h *handle) buildPacket(ctx context.Context, snap snapshot.Snapshot, target
 		if cr.ExpectRed && st.red != nil {
 			proof += "; failing test recorded before the fix (" + st.red.ID + ")"
 		}
-		p.Criteria = append(p.Criteria, PacketCriterion{ID: cr.ID, Expect: cr.Expect, Check: cr.Check, Proof: proof})
+		p.Criteria = append(p.Criteria, PacketCriterion{ID: cr.ID, Expect: cr.Expect, Check: cr.Check, Proof: proof, Task: h.owned()[cr.ID]})
 	}
+	p.Tasks = packetTasks(s)
 	var err error
 	if p.Changed, err = snapshot.ChangedFiles(ctx, s.Root, p.BaseTree, snap.Tree); err != nil {
 		return nil, fmt.Errorf("review packet: %w", err)
@@ -1119,9 +1146,33 @@ func RenderPacket(p *Packet) string {
 	if len(p.Criteria) > 0 {
 		b.WriteString("## Acceptance criteria and their recorded proof\n")
 		for _, c := range p.Criteria {
-			fmt.Fprintf(&b, "- %s: %s (check `%s`): %s\n", c.ID, c.Expect, c.Check, c.Proof)
+			owner := ""
+			if c.Task != "" {
+				owner = " [task " + c.Task + "]"
+			}
+			fmt.Fprintf(&b, "- %s%s: %s (check `%s`): %s\n", c.ID, owner, c.Expect, c.Check, c.Proof)
+		}
+		if len(p.Tasks) > 0 {
+			b.WriteString("Mark each criterion met, partial or unmet in acceptance=[{criterion, status, note}] when you report; partial or unmet needs a cited finding to block.\n")
 		}
 		b.WriteString("\n")
+	}
+	if len(p.Tasks) > 0 {
+		b.WriteString("## Tasks (built by separate Builders and merged; their accounts are claims to check)\n")
+		for _, t := range p.Tasks {
+			fmt.Fprintf(&b, "- %s %s: %s (branch %s)", t.ID, t.Title, listFiles(t.Files, 10), t.Branch)
+			if t.Summary != "" {
+				fmt.Fprintf(&b, ". Says: %s", t.Summary)
+			}
+			if t.Skipped != "" {
+				fmt.Fprintf(&b, " Skipped: %s", t.Skipped)
+			}
+			if t.Risks != "" {
+				fmt.Fprintf(&b, " Risks: %s", t.Risks)
+			}
+			b.WriteString("\n")
+		}
+		b.WriteString("Check that the merged parts fit: a caller in one task using what another task changed.\n\n")
 	}
 	if len(p.Plan) > 0 {
 		b.WriteString("## Plan\n")
@@ -1361,11 +1412,12 @@ func frozenLines(ctx context.Context, root, tree, path string, r LineRange) (str
 
 // ReportInput is a Reviewer's report.
 type ReportInput struct {
-	Packet     string    `json:"packet"`
-	Verdict    string    `json:"verdict"`
-	Summary    string    `json:"summary"`
-	Findings   []Finding `json:"findings"`
-	Correction bool      `json:"correction,omitempty"`
+	Packet     string           `json:"packet"`
+	Verdict    string           `json:"verdict"`
+	Summary    string           `json:"summary"`
+	Findings   []Finding        `json:"findings"`
+	Correction bool             `json:"correction,omitempty"`
+	Acceptance []AcceptanceMark `json:"acceptance,omitempty"` // M3, optional
 }
 
 // Report validates and records a Reviewer's report. A refused report is recorded as
@@ -1448,6 +1500,21 @@ func (e *Engine) Report(ctx context.Context, in ReportInput) (string, error) {
 	if len(in.Findings) > maxFindings {
 		return reject(fmt.Sprintf("at most %d findings; report the most important ones", maxFindings))
 	}
+	known := map[string]bool{}
+	for _, c := range p.Criteria {
+		known[c.ID] = true
+	}
+	for i := range in.Acceptance {
+		m := &in.Acceptance[i]
+		m.Criterion, m.Status = strings.TrimSpace(m.Criterion), strings.ToLower(strings.TrimSpace(m.Status))
+		if !known[m.Criterion] {
+			return reject(fmt.Sprintf("acceptance %d: %q isn't a criterion in the packet", i+1, m.Criterion))
+		}
+		if m.Status != "met" && m.Status != "partial" && m.Status != "unmet" {
+			return reject(fmt.Sprintf("acceptance %d: status must be met, partial or unmet", i+1))
+		}
+		m.Note = clip(strings.TrimSpace(m.Note), 400)
+	}
 	var notes []string
 	for i := range in.Findings {
 		f := &in.Findings[i]
@@ -1472,7 +1539,7 @@ func (e *Engine) Report(ctx context.Context, in ReportInput) (string, error) {
 			notes = append(notes, fmt.Sprintf("%s %s: citation %s (%s)", f.ID, f.Severity, f.Citation, f.CitationNote))
 		}
 	}
-	rep := ReviewReport{Packet: p.ID, Verdict: in.Verdict, Summary: strings.TrimSpace(in.Summary), Findings: in.Findings, Correction: in.Correction, Session: e.Session, Provenance: e.reportProvenance(h.pid, p.ID, strings.HasPrefix(h.guard, "Guard: ON"))}
+	rep := ReviewReport{Packet: p.ID, Verdict: in.Verdict, Summary: strings.TrimSpace(in.Summary), Findings: in.Findings, Correction: in.Correction, Acceptance: in.Acceptance, Session: e.Session, Provenance: e.reportProvenance(h.pid, p.ID, strings.HasPrefix(h.guard, "Guard: ON"))}
 	if e.Actor == ActorReviewer {
 		rep.Provenance = "the ship-reviewer's own SHIP server (role reviewer, session " + e.Session + ")"
 	}
@@ -1546,6 +1613,13 @@ func (h *handle) reviewGate(snap string, res *FinishResult) {
 		res.Status = StReadyForReview
 		res.Proof = append(res.Proof, capitalize(r.describe())+fmt.Sprintf(". The owner decides each one: dismiss it (`ship decide %s dismiss-finding <ID> --reason \"…\"`), accept the work (`ship decide %s review-accept`), or ask for a fix.", s.Item, s.Item))
 		return
+	}
+	if r.Report != nil {
+		for _, m := range r.Report.Acceptance {
+			if m.Status != "met" {
+				res.Proof = append(res.Proof, fmt.Sprintf("The Reviewer marked %s %s (a note for the owner; only a cited finding blocks): %s", m.Criterion, m.Status, orUnknown(m.Note)))
+			}
+		}
 	}
 	if r.Status == "pass" {
 		res.ReviewPacket = r.Request.Packet
@@ -1636,4 +1710,25 @@ func listFiles(files []string, n int) string {
 		return strings.Join(files, ", ")
 	}
 	return strings.Join(files[:n], ", ") + fmt.Sprintf(" and %d more", len(files)-n)
+}
+
+// packetTasks lists the crew's reported tasks for the review packet.
+func packetTasks(s *State) []PacketTask {
+	if s.Crew == nil || len(s.Crew.Waves) == 0 {
+		return nil
+	}
+	var out []PacketTask
+	for _, t := range s.Tasks {
+		var rep *TaskReport
+		for _, a := range s.Crew.Attempts {
+			if a.Task == t.ID && a.Report != nil {
+				rep = a.Report
+			}
+		}
+		if rep == nil {
+			continue
+		}
+		out = append(out, PacketTask{ID: t.ID, Title: t.Title, Files: rep.Files, Branch: taskBranch(s.Item, t.ID), Summary: clip(rep.Summary, 400), Skipped: clip(rep.Skipped, 300), Risks: clip(rep.Risks, 300)})
+	}
+	return out
 }

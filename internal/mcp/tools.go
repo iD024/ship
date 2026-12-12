@@ -116,6 +116,9 @@ func tools() []obj {
 						"confidence":   enum("How sure you are", "high", "medium", "low"),
 					}}},
 				"correction": boolean("Only for a second report on the same packet that corrects disputed citations"),
+				"acceptance": obj{"type": "array", "description": "Optional, for crew packets (a Tasks section): each criterion met, partial or unmet", "items": obj{
+					"type": "object", "required": []string{"criterion", "status"},
+					"properties": obj{"criterion": str("Criterion id"), "status": enum("Your judgement", "met", "partial", "unmet"), "note": str("Why, briefly")}}},
 			}, "packet", "verdict", "summary"),
 	}
 }

@@ -474,7 +474,7 @@ func (h *handle) integrate(ctx context.Context, w *WaveState) (string, error) {
 	failedBy := map[string][]string{} // task -> failure text
 	var unowned []string
 	for _, cr := range crits {
-		rec, tail, err := runCriterionIn(ctx, h.e, h.charter, mpath, h.st.Item, cr, integrationRun)
+		rec, tail, err := runCriterionIn(ctx, h.e, h.charter, h.pid, mpath, h.st.Item, cr, integrationRun)
 		if err != nil {
 			return "", fmt.Errorf("integration check %s: %w", cr.ID, err)
 		}

@@ -296,6 +296,12 @@ func (h *handle) verify(ctx context.Context, snap snapshot.Snapshot, run bool) F
 	if len(h.st.Criteria) == 0 {
 		res.Missing = append(res.Missing, "No acceptance criteria. Record them with ship_record(kind=criteria).")
 	}
+	if m := crewMissing(h.st); m != "" {
+		// The checks would only fail on the checkout without the crew's work, and count
+		// toward the repeated-failure stop: don't run them.
+		res.Missing = append(res.Missing, m)
+		return res
+	}
 	all := checks(h.st, h.charter)
 	reported := map[string]bool{}
 	if run {
@@ -415,4 +421,17 @@ func reviewBindingProblem(s *State, f *FinishResult, snap string) string {
 // so deadlines are evaluated at the finish attempt's position, not the wall clock.
 func (f *FinishResult) reviewTime(s *State) time.Time {
 	return s.Updated
+}
+
+// crewMissing says why a crew item can't finish yet: its work must be in the checkout
+// (applied), or the Lead must have stopped the crew and built the rest solo.
+func crewMissing(s *State) string {
+	c := s.Crew
+	if c == nil || len(c.Waves) == 0 || c.Solo != "" || c.Apply != nil && c.Apply.Applied {
+		return ""
+	}
+	if c.Apply != nil {
+		return fmt.Sprintf("The crew's work is held on branch %s (%s), not in your checkout. The user merges it, or puts the files back and runs `ship decide %s apply-integration`.", c.Apply.Branch, c.Apply.Reason, s.Item)
+	}
+	return fmt.Sprintf("The crew's work isn't in your checkout yet: call ship_wave(item=%s) until it applies, or ship_wave(item=%s, solo=true) to build the rest yourself.", s.Item, s.Item)
 }

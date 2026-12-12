@@ -1107,7 +1107,12 @@ func (e *Engine) Decide(ctx context.Context, item, action, target, reason string
 	if err != nil {
 		return "", err
 	}
-	out, err := h.decide(snap, action, target, reason)
+	var out string
+	if crewDecision(action) {
+		out, err = h.crewDecide(ctx, action, target, reason)
+	} else {
+		out, err = h.decide(snap, action, target, reason)
+	}
 	if err != nil {
 		return "", err
 	}
