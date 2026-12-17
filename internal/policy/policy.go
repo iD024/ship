@@ -49,7 +49,13 @@ type Charter struct {
 	// Absent means off. Sensitive work needs a review (or the owner's waiver) either way,
 	// and an explicit Review-mode item always runs one.
 	Review string `json:"review,omitempty"`
+	// Brief turns the builder brief on or off (0.3.2). Absent means off until the
+	// owner's A/B runs show it pays.
+	Brief string `json:"brief,omitempty"`
 }
+
+// BriefOn reports whether Builders (and a solo Lead's plan result) get the builder brief.
+func (c Charter) BriefOn() bool { return c.Brief == "on" }
 
 // ReviewOn reports whether standard-risk work needs an independent review to be VERIFIED.
 func (c Charter) ReviewOn() bool { return c.Review == "on" }
@@ -151,6 +157,9 @@ func Parse(b []byte) (Charter, error) {
 		}
 		if c.Review != "" && c.Review != "on" && c.Review != "off" {
 			return c, errors.New(`.ship/charter.json "review" must be "on" or "off"`)
+		}
+		if c.Brief != "" && c.Brief != "on" && c.Brief != "off" {
+			return c, errors.New(`.ship/charter.json "brief" must be "on" or "off"`)
 		}
 	}
 	if c.Sensitive == nil {

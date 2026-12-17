@@ -536,6 +536,11 @@ func (h *handle) integrate(ctx context.Context, w *WaveState) (string, error) {
 		fmt.Fprintf(&b, "Integration criteria %s still fail on the merged code: fix them in your checkout after the work is applied; finish reruns them.\n", strings.Join(unowned, ", "))
 	}
 	for _, id := range w.Tasks {
+		if a := c.Current(id); a != nil && a.Report != nil {
+			if deps := newDependencies(ctx, h.repo(), a.From, a.Report.Commit); len(deps) > 0 {
+				fmt.Fprintf(&b, "%s adds a dependency: %s. Check it is needed (a note, not a block).\n", id, strings.Join(deps, ", "))
+			}
+		}
 		if a := c.Current(id); a != nil && a.Report != nil && (a.Report.Skipped != "" || a.Report.Risks != "") {
 			fmt.Fprintf(&b, "%s says (a claim to check): %s\n", id, clip(strings.TrimSpace(a.Report.Skipped+" "+a.Report.Risks), 300))
 		}

@@ -20,3 +20,13 @@ var Reviewer []byte
 //
 //go:embed agents/ship-builder.md
 var Builder []byte
+
+// Brief is the builder brief: how to build small, tested changes. The engine puts it in a
+// Builder's task packet and, once, in the Lead's plan result for a solo Build or Debug
+// item (charter "brief": "on"). It is never part of the skill or the briefing, so only an
+// agent that is about to build pays for it. Credits (MIT): Ponytail (the options ladder,
+// the never-cut list, the shortcut comment), Matt Pocock's skills (the test
+// anti-patterns) and the Karpathy guidelines (surgical changes).
+//
+//go:embed brief/builder-brief.md
+var Brief []byte

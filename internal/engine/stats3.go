@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"fmt"
 	"path/filepath"
 	"sort"
@@ -8,6 +9,7 @@ import (
 	"time"
 
 	"github.com/iD024/ship/internal/record"
+	"github.com/iD024/ship/internal/worktree"
 )
 
 // M3: the Crew block of `ship stats ITEM`, and `ship stats ITEM --compare OTHER`.
@@ -64,6 +66,17 @@ func crewStats(st *State, calls map[string]int) string {
 			continue
 		}
 		line := fmt.Sprintf("- %s: %d attempt(s), %d write(s), %d run(s), %d refused report(s), %d file(s) changed", t.ID, att, writes, runs, rej, len(files))
+		if cur := c.Current(t.ID); cur != nil && cur.Report != nil && st.Root != "" {
+			cx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+			r := worktree.Repo{Root: st.Root}
+			if d, ok := diffSize(cx, r, cur.From, cur.Report.Commit); ok {
+				line += fmt.Sprintf(", +%d/-%d lines (tests +%d)", d.added, d.removed, d.testAdded)
+			}
+			if deps := newDependencies(cx, r, cur.From, cur.Report.Commit); len(deps) > 0 {
+				line += ", new dependency: " + strings.Join(deps, ", ")
+			}
+			cancel()
+		}
 		if dur > 0 {
 			line += fmt.Sprintf(", %s claim to report", dur.Round(time.Second))
 		}
@@ -157,6 +170,7 @@ type figures struct {
 	time                          time.Duration
 	calls, runs, rounds, finishes int
 	attempts                      int
+	added, removed, testAdded     int // -1 when the repository can't be read
 }
 
 func (e *Engine) itemFigures(item string) (figures, error) {
@@ -195,6 +209,14 @@ func (e *Engine) itemFigures(item string) (figures, error) {
 	if st.Crew != nil {
 		f.attempts = len(st.Crew.Attempts)
 	}
+	f.added, f.removed, f.testAdded = -1, -1, -1
+	if st.LastFinish != nil && st.LastFinish.Tree != "" && st.BaseTree != "" && st.Root != "" {
+		cx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		if d, ok := diffSize(cx, worktree.Repo{Root: st.Root}, st.BaseTree, st.LastFinish.Tree); ok {
+			f.added, f.removed, f.testAdded = d.added, d.removed, d.testAdded
+		}
+		cancel()
+	}
 	return f, nil
 }
 
@@ -220,6 +242,11 @@ func (e *Engine) CompareStats(item, other string) (string, error) {
 	row("review rounds", a.rounds, o.rounds)
 	row("finish attempts", a.finishes, o.finishes)
 	row("Builder attempts", a.attempts, o.attempts)
+	if a.added >= 0 && o.added >= 0 {
+		row("lines added", a.added, o.added)
+		row("lines removed", a.removed, o.removed)
+		row("test lines added", a.testAdded, o.testAdded)
+	}
 	return b.String(), nil
 }
 

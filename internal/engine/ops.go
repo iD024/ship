@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/iD024/ship/assets"
 	"github.com/iD024/ship/internal/evidence"
 	"github.com/iD024/ship/internal/fsx"
 	"github.com/iD024/ship/internal/ids"
@@ -338,12 +339,21 @@ func (e *Engine) Record(ctx context.Context, in RecordInput) (string, error) {
 				return "", err
 			}
 		}
+		first := len(h.st.Criteria) == 0
 		if err = h.recordCriteria(in.Criteria); err == nil && len(in.Steps) > 0 {
 			err = h.recordPlan(in.Steps)
 		}
 		if err == nil && lay != nil {
 			err = h.recordTasks(lay)
 			planText = lay.text
+		}
+		// 0.3.2: an item built by the Lead alone gets the builder brief once, here, and
+		// nowhere else. A crew's Builders get it in their packets instead.
+		if err == nil && first && h.charter.BriefOn() && (h.st.Mode == "build" || h.st.Mode == "debug") && (lay == nil || !lay.crew) {
+			if planText != "" {
+				planText += "\n"
+			}
+			planText += "Build it yourself with this brief:\n" + strings.TrimRight(string(assets.Brief), "\n")
 		}
 	case "plan":
 		switch {

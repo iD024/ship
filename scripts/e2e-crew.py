@@ -263,6 +263,38 @@ def review_off_and_commit():
     b.close()
 
 
+# 3c. 0.3.2: the builder brief goes to Builders and a solo Lead, only when the charter turns it on.
+BRIEF = "How to build (SHIP builder brief)"
+
+
+def brief():
+    for state in ("off", "on"):
+        r = repo("brief-" + state)
+        if state == "on":
+            write(r, ".ship/charter.json", '{"schema":"ship.charter/1","brief":"on"}')
+        lead, it, t = lead_item(r, "standard")
+        ok(BRIEF not in t, f"brief {state}: the Lead of a crew doesn't get it in the plan result", t)
+        t, _ = lead.call("ship_wave", item=it)
+        pk = packets(t)
+        b = MCP(r, "--role", "builder")
+        p, _ = b.call("ship_packet", packet=pk["t1"])
+        ok((BRIEF in p) == (state == "on"), f"brief {state}: the Builder packet {'carries' if state == 'on' else 'does not carry'} it", p[:300])
+        lead.close()
+        b.close()
+        solo = repo("solo-" + state, role=False)
+        if state == "on":
+            write(solo, ".ship/charter.json", '{"schema":"ship.charter/1","brief":"on"}')
+        lead = MCP(solo)
+        t, _ = lead.call("ship_start", project=solo, request="one part", mode="build", risk="standard", reason="e2e")
+        it = re.search(r"it_[0-9A-Z]{20}", t).group(0)
+        ok(BRIEF not in t, f"brief {state}: the briefing never carries it", t)
+        t, _ = lead.call("ship_record", item=it, kind="criteria", criteria=CRIT[:1])
+        ok((t.count(BRIEF) == 1) == (state == "on"), f"brief {state}: a solo Lead {'gets' if state == 'on' else 'does not get'} it once", t)
+        t, _ = lead.call("ship_record", item=it, kind="criteria", criteria=CRIT[1:])
+        ok(BRIEF not in t, f"brief {state}: it isn't repeated", t)
+        lead.close()
+
+
 # 4. Solo fallback, the retry cap and a write outside the task.
 def limits():
     r = repo("limits")
@@ -302,7 +334,7 @@ def connect():
     subprocess.run([BIN, "connect", "antigravity", "--undo"], capture_output=True, text=True, env=env)
 
 
-for name, fn in (("happy path", happy), ("conflict", conflict), ("integration failure", integration), ("review off and commit", review_off_and_commit), ("limits", limits), ("connect", connect)):
+for name, fn in (("happy path", happy), ("conflict", conflict), ("integration failure", integration), ("review off and commit", review_off_and_commit), ("builder brief", brief), ("limits", limits), ("connect", connect)):
     print(f"== {name}")
     timed(name, fn)
 

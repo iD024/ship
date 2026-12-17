@@ -255,6 +255,28 @@ if has_crew:
     ok(not e, f"{OV} server ignores the tasks argument" + ("" if not e else ": " + t[:300]))
     old.close()
 
+# 6b. 0.3.2: an OLD Builder server reads a NEW packet that carries the builder brief.
+old_has_builder = tuple(int(x) for x in OV.split(".")[:3]) >= (0, 3, 0)
+if has_crew and old_has_builder:
+    ob = MCP(OLD, r6, "--role", "builder")
+    if "ship_packet" in ob.tools:
+        write(r6, ".ship/charter.json", '{"schema":"ship.charter/1","brief":"on"}')
+        lead = MCP(NEW, r6)
+        t, _ = lead.call("ship_start", project=r6, request="two more parts", mode="build", risk="standard", reason="brief")
+        itb = item_of(t)
+        lead.call("ship_record", item=itb, kind="criteria", criteria=crit, tasks=tasks)
+        t, _ = lead.call("ship_wave", item=itb)
+        pkb = dict(re.findall(r'- (\w+): "SHIP task packet (tk_[0-9A-Z]{20})', t))
+        p, e = ob.call("ship_packet", packet=pkb.get("t1", ""))
+        ok(not e and "a.txt" in p, f"{OV} Builder server reads a {NV} packet with the brief" + ("" if not e else ": " + p[:300]))
+        nb = MCP(NEW, r6, "--role", "builder")
+        p, e = nb.call("ship_packet", packet=pkb.get("t2", ""))
+        ok(not e and "How to build (SHIP builder brief)" in p, f"{NV} packet carries the builder brief when it is on")
+        nb.close()
+        lead.close()
+        os.remove(os.path.join(r6, ".ship/charter.json"))
+    ob.close()
+
 # 7. 0.3.1: the Reviewer off (CHECKED, NOT REVIEWED) and `ship commit`, only when NEW has it.
 c, o = cli(NEW, W, "help")
 if "ship commit" in o:

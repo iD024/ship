@@ -351,6 +351,11 @@ func (h *handle) verify(ctx context.Context, snap snapshot.Snapshot, run bool) F
 		res.Proof = append(res.Proof, "Charter has no done_checks (only criteria were checked).")
 	}
 	h.scanSecrets(ctx, snap, &res)
+	if h.st.Mode == "build" || h.st.Mode == "debug" {
+		if deps := newDependencies(ctx, h.repo(), h.st.BaseTree, snap.Tree); len(deps) > 0 {
+			res.Proof = append(res.Proof, "New dependency: "+strings.Join(deps, ", ")+". Check it is needed (a note, not a block).")
+		}
+	}
 	for _, b := range h.st.OpenBlockers() {
 		res.Missing = append(res.Missing, "Open blocker: "+b.Text)
 	}

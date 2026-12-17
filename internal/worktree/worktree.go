@@ -17,6 +17,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -477,4 +478,39 @@ func (r Repo) ReverseApplies(ctx context.Context, patch []byte) bool {
 	}
 	_, err := r.run(ctx, r.Root, 0, nil, patch, "apply", "--check", "--reverse", "--binary", "--whitespace=nowarn", "-")
 	return err == nil
+}
+
+// FileStat is one file's line counts from `git diff --numstat`. Binary files count 0/0.
+type FileStat struct {
+	Path           string
+	Added, Removed int
+}
+
+// NumStat lists the lines added and removed per file from one tree or commit to another.
+func (r Repo) NumStat(ctx context.Context, from, to string) ([]FileStat, error) {
+	out, err := r.git(ctx, r.Root, 0, nil, "diff", "--numstat", "--no-renames", from, to)
+	if err != nil {
+		return nil, err
+	}
+	var fs []FileStat
+	for _, l := range strings.Split(out, "\n") {
+		f := strings.SplitN(l, "\t", 3)
+		if len(f) != 3 {
+			continue
+		}
+		a, _ := strconv.Atoi(f[0])
+		d, _ := strconv.Atoi(f[1])
+		fs = append(fs, FileStat{Path: f[2], Added: a, Removed: d})
+	}
+	return fs, nil
+}
+
+// Show returns a file's content at a commit or tree, or "" when it doesn't exist there.
+func (r Repo) Show(ctx context.Context, rev, path string) (string, error) {
+	out, err := r.run(ctx, r.Root, 0, nil, nil, "show", rev+":"+path)
+	var ee *ExitError
+	if errors.As(err, &ee) {
+		return "", nil
+	}
+	return string(out), err
 }

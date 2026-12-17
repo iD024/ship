@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/iD024/ship/assets"
 	"github.com/iD024/ship/internal/evidence"
 	"github.com/iD024/ship/internal/fsx"
 	"github.com/iD024/ship/internal/ids"
@@ -53,7 +54,8 @@ type TaskPacket struct {
 	Standards string      `json:"standards,omitempty"`
 	Deadline  time.Time   `json:"deadline"`
 	Heartbeat int         `json:"heartbeat_min"`
-	Fix       string      `json:"fix,omitempty"` // why this attempt exists and what failed, for retries
+	Fix       string      `json:"fix,omitempty"`   // why this attempt exists and what failed, for retries
+	Brief     bool        `json:"brief,omitempty"` // 0.3.2: the packet carries the builder brief
 }
 
 var reTaskPacket = regexp.MustCompile(`^tk_[0-9A-Z]{20}$`)
@@ -97,7 +99,7 @@ func (h *handle) createTaskPacket(t Task, wave, attempt int, from, reason, fix s
 	deadline := h.e.Now().UTC().Add(h.builderDeadline())
 	p := &TaskPacket{Schema: "ship.packet.task/1", ID: ids.New("tk"), Item: h.st.Item, Task: t.ID, Attempt: attempt, Wave: wave,
 		Goal: t.Title, Request: h.st.Request, Worktree: taskWorktree(h.st.Root, h.st.Item, t.ID), Writes: t.Writes,
-		Deadline: deadline, Heartbeat: int(h.heartbeat() / time.Minute), Fix: fix}
+		Deadline: deadline, Heartbeat: int(h.heartbeat() / time.Minute), Fix: fix, Brief: h.charter.BriefOn()}
 	for _, id := range t.Criteria {
 		for _, c := range h.st.Criteria {
 			if c.ID == id {
@@ -275,6 +277,9 @@ func RenderTaskPacket(p *TaskPacket) string {
 	}
 	if p.Standards != "" {
 		fmt.Fprintf(&s, "\n## Project standards\n%s\n", p.Standards)
+	}
+	if p.Brief {
+		s.WriteString("\n## " + strings.TrimRight(string(assets.Brief), "\n") + "\n")
 	}
 	if p.Fix != "" {
 		fmt.Fprintf(&s, "\n## Why this attempt\n%s\n", p.Fix)
