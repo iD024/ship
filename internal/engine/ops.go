@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -21,6 +22,7 @@ import (
 	"github.com/iD024/ship/internal/runner"
 	"github.com/iD024/ship/internal/secrets"
 	"github.com/iD024/ship/internal/snapshot"
+	"github.com/iD024/ship/internal/spec"
 )
 
 // Modes available (design and review since M2).
@@ -41,10 +43,23 @@ type StartInput struct {
 	Continue bool        `json:"continue,omitempty"`
 	Takeover bool        `json:"takeover,omitempty"`
 	Base     string      `json:"base,omitempty"` // review mode: the ref to compare with
+	// 0.3.4: build from a spec file. Spec is a path in the project; Part names one part of
+	// its plan; Replan opens a new intake for a spec that already has a plan.
+	Spec   string `json:"spec,omitempty"`
+	Part   string `json:"part,omitempty"`
+	Replan bool   `json:"replan,omitempty"`
+
+	meta *specMeta // set by the engine for spec items, never by a client
 }
 
 // Start creates or resumes a work item and returns its briefing.
 func (e *Engine) Start(ctx context.Context, in StartInput) (string, error) {
+	if in.Spec != "" && in.Item == "" && !in.Continue {
+		return e.startSpec(ctx, in)
+	}
+	if in.Part != "" || in.Replan {
+		return "", errors.New("part and replan go with spec=PATH")
+	}
 	mode := strings.ToLower(in.Mode)
 	writable := in.Item == "" && !in.Continue && Modes[mode] && !readOnly(mode)
 	root, pid, created, err := e.ensureProject(ctx, in.Project, writable)
@@ -58,15 +73,32 @@ func (e *Engine) Start(ctx context.Context, in StartInput) (string, error) {
 			for _, it := range items {
 				if !Terminal(it.Status) {
 					item = it.Item
+					if it.Status == StReadyForReview {
+						// A spec part waiting for the owner counts as done for its dependents:
+						// start the next ready part instead.
+						if out, ok, err := e.continueAfterReview(ctx, in, pid, item); ok || err != nil {
+							return out, err
+						}
+					}
 					break
 				}
 			}
 			if item == "" {
+				if out, ok, err := e.continueSpec(ctx, in, pid); ok || err != nil {
+					return out, err
+				}
 				return "", errors.New("no open item in this project to continue; start a new one with request, mode, risk and reason")
 			}
 		}
 		return e.resume(ctx, item, in.Takeover)
 	}
+	return e.create(ctx, in, root, pid, created)
+}
+
+// create makes a new item (the part of Start after the project is known) and returns
+// its briefing.
+func (e *Engine) create(ctx context.Context, in StartInput, root, pid string, created []string) (string, error) {
+	var err error
 	if strings.TrimSpace(in.Request) == "" {
 		return "", errors.New("request is required (the user's words)")
 	}
@@ -124,7 +156,10 @@ func (e *Engine) Start(ctx context.Context, in StartInput) (string, error) {
 	// M2.7: likely files for a fresh Answer, Build or Debug item (never on resume, where
 	// the handoff leads). A map failure is a note, never an error.
 	var mapText string
-	if in.Mode == "answer" || in.Mode == "build" || in.Mode == "debug" {
+	if m := in.meta; m != nil {
+		p.Spec, p.SpecRole, p.SpecPart, p.SpecIntake = m.path, m.role, m.part, m.intake
+	}
+	if (in.Mode == "answer" || in.Mode == "build" || in.Mode == "debug") && (in.meta == nil || in.meta.role != "intake") {
 		m := likelyFiles(ctx, root, in.Request, h.charter.Scratch)
 		p.MapSource, p.Map, mapText = m.Source, candidatePaths(m), m.Render()
 	}
@@ -135,6 +170,11 @@ func (e *Engine) Start(ctx context.Context, in StartInput) (string, error) {
 	h.guard = e.GuardStatus(root)
 	if err := h.reload(); err != nil {
 		return "", err
+	}
+	if in.meta != nil && in.meta.src != nil {
+		if err := h.append("spec_source", snap.ID, in.meta.src); err != nil {
+			return "", err
+		}
 	}
 	if in.Mode == "review" {
 		if err := h.riskFloor(ctx, snap); err != nil {
@@ -174,6 +214,10 @@ func (e *Engine) Start(ctx context.Context, in StartInput) (string, error) {
 	if line := crewLine(root, in.Mode, h.charter); line != "" {
 		extra = append(extra, line)
 	}
+	if in.meta != nil {
+		extra = append(extra, in.meta.extra...)
+	}
+	extra = append(extra, e.specExtras(h.st)...)
 	return RenderBriefing(h.st, h.charter, snap.ID, extra) + h.warning(), nil
 }
 
@@ -246,6 +290,7 @@ func (e *Engine) resume(ctx context.Context, item string, takeover bool) (string
 	if line := skillsLine(h.st.Root, skillsFor(h.st, h.st.Map)); line != "" {
 		extra = append(extra, line)
 	}
+	extra = append(extra, e.specExtras(h.st)...)
 	return RenderBriefing(h.st, h.charter, snap.ID, extra) + h.warning(), nil
 }
 
@@ -268,6 +313,11 @@ type RecordInput struct {
 	// M2: for kind=finding, the finding id and the Lead's resolution.
 	Ref        string `json:"ref,omitempty"`
 	Resolution string `json:"resolution,omitempty"`
+	// 0.3.4: kind=spec on an intake item. Parts and Questions are checked by the engine,
+	// which names the exact format when they are wrong.
+	Parts     json.RawMessage `json:"parts,omitempty"`
+	Context   []string        `json:"context,omitempty"`
+	Questions json.RawMessage `json:"questions,omitempty"`
 }
 
 var reCritID = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_-]{0,15}$`)
@@ -325,6 +375,12 @@ func (e *Engine) Record(ctx context.Context, in RecordInput) (string, error) {
 		if h.st.Mode == "review" {
 			return "", errors.New("review mode has no acceptance criteria; the Reviewer's findings are its result")
 		}
+		if h.st.SpecRole == "intake" {
+			return "", errors.New("a spec intake has no criteria; record the plan with ship_record(kind=spec), then ship_finish")
+		}
+		if msg := e.specGate(h.st); msg != "" {
+			return "", errors.New("criteria: " + msg)
+		}
 		if len(in.Criteria) == 0 {
 			return "", errors.New("criteria: give a list of {id, expect, check, expect_red}")
 		}
@@ -355,7 +411,12 @@ func (e *Engine) Record(ctx context.Context, in RecordInput) (string, error) {
 			}
 			planText += "Build it yourself with this brief:\n" + strings.TrimRight(string(assets.Brief), "\n")
 		}
+	case "spec":
+		planText, err = e.recordSpec(h, in)
 	case "plan":
+		if h.st.SpecRole == "intake" {
+			return "", errors.New("a spec intake has no task plan; record the plan with ship_record(kind=spec), then ship_finish")
+		}
 		switch {
 		case len(in.Tasks) > 0 && len(in.Steps) > 0:
 			return "", errors.New("plan: give tasks or steps, not both (each task becomes a plan step)")
@@ -384,7 +445,16 @@ func (e *Engine) Record(ctx context.Context, in RecordInput) (string, error) {
 		if text == "" {
 			return "", errors.New("decision: text is required")
 		}
-		err = h.append("decision", "", map[string]string{"text": text, "source": src})
+		payload := map[string]string{"text": text, "source": src}
+		if ref := strings.TrimSpace(in.Ref); ref != "" {
+			if err = e.checkQuestionRef(h.st, ref, src); err != nil {
+				return "", err
+			}
+			if up := strings.ToUpper(ref); spec.ValidQuestionID(up) {
+				payload["ref"] = up
+			}
+		}
+		err = h.append("decision", "", payload)
 	case "blocker", "lesson", "dead_end", "note":
 		if text == "" {
 			return "", fmt.Errorf("%s: text is required", in.Kind)
@@ -402,6 +472,9 @@ func (e *Engine) Record(ctx context.Context, in RecordInput) (string, error) {
 		m := strings.ToLower(in.Mode)
 		if !Modes[m] || text == "" {
 			return "", errors.New("mode: give mode (answer|build|debug|design) and text (why)")
+		}
+		if h.st.SpecRole == "intake" {
+			return "", errors.New("mode: a spec intake stays read-only; finish it, then start the parts")
 		}
 		if p := h.modeChangeProblem(m); p != "" {
 			return "", errors.New("mode: " + p)
@@ -444,7 +517,7 @@ func (e *Engine) Record(ctx context.Context, in RecordInput) (string, error) {
 		}
 		err = h.append("risk_raised", "", map[string]any{"risk": r, "reason": text})
 	default:
-		return "", fmt.Errorf("unknown kind %q (criteria, plan, step, decision, blocker, unblock, lesson, dead_end, note, mode, risk, design, design_approval, finding)", in.Kind)
+		return "", fmt.Errorf("unknown kind %q (criteria, plan, step, decision, blocker, unblock, lesson, dead_end, note, mode, risk, design, design_approval, finding, spec)", in.Kind)
 	}
 	if err != nil {
 		return "", err
@@ -923,7 +996,12 @@ func (e *Engine) Finish(ctx context.Context, in FinishInput) (*FinishResult, str
 		return nil, "", err
 	}
 	if Terminal(h.st.Status) {
-		return &FinishResult{Status: h.st.Status}, RenderHandoff(h.st, h.charter), nil
+		res := &FinishResult{Status: h.st.Status}
+		handoff := RenderHandoff(h.st, h.charter)
+		if t := e.specFinish(h.st, res); t != "" && h.st.SpecRole == "intake" {
+			handoff = ""
+		}
+		return res, handoff, nil
 	}
 	runChecks := in.RunChecks == nil || *in.RunChecks
 	if err := h.recordDisclosures(in.Disclosures); err != nil {
@@ -933,7 +1011,13 @@ func (e *Engine) Finish(ctx context.Context, in FinishInput) (*FinishResult, str
 	if err != nil {
 		return h.conclude(FinishResult{Missing: []string{"Snapshot failed: " + err.Error()}}, in.Summary)
 	}
-	return h.conclude(h.verify(ctx, snap, runChecks), in.Summary)
+	res, handoff, err := h.conclude(h.verify(ctx, snap, runChecks), in.Summary)
+	if err == nil && res != nil {
+		if t := e.specFinish(h.st, res); t != "" && h.st.SpecRole == "intake" {
+			handoff = ""
+		}
+	}
+	return res, handoff, err
 }
 
 func (h *handle) conclude(res FinishResult, summary string) (*FinishResult, string, error) {
@@ -1051,7 +1135,7 @@ func (e *Engine) Status(ctx context.Context, item, project string) (string, erro
 				return w, nil
 			}
 		}
-		return RenderBriefing(h.st, h.charter, snap.ID, nil), nil
+		return RenderBriefing(h.st, h.charter, snap.ID, e.specExtras(h.st)), nil
 	}
 	_, pid, _, err := e.ensureProject(ctx, project, false)
 	if err != nil {
@@ -1079,6 +1163,9 @@ func (e *Engine) Status(ctx context.Context, item, project string) (string, erro
 			holder += "  ← waiting for you: ship decide " + it.Item + " review-accept (or cancel)"
 		}
 		fmt.Fprintf(&b, "- %s  %s/%s/%s  %s  (%s)%s\n", it.Item, it.Mode, it.Risk, it.Status, it.Request, it.Updated.Local().Format("02 Jan 15:04"), holder)
+	}
+	for _, l := range e.specProgressLines(pid) {
+		b.WriteString(l + "\n")
 	}
 	return b.String(), nil
 }

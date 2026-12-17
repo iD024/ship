@@ -4,7 +4,7 @@ SHIP makes a coding agent prove its work. You give it a request with `/ship`. SH
 
 It is a small Go engine with an MCP server and a `/ship` skill for [Antigravity](https://antigravity.google). The engine is agent-neutral: a CLI fallback offers the same rules to agents without MCP.
 
-> Status: personal project, in daily use. Engine `0.3.3` (milestone M3.3). Linux and WSL2 only for now. Expect breaking changes before 1.0.
+> Status: personal project, in daily use. Engine `0.3.4` (milestone M3.4). Linux and WSL2 only for now. Expect breaking changes before 1.0.
 
 ## Why
 
@@ -148,6 +148,7 @@ More detail is in `docs/`: the [design](docs/ship-final-design.md), the [M2 guid
 - **M2.6 (0.2.6):** notes under `notes/` or `scratch/` stay out of reviews, `node --test` is parsed, UI work needs a real-page check, the Reviewer's connection is logged, and `ship stats` works without an item id.
 - **M2.7 (0.2.7):** new items start with a short list of likely files (builtin, graphify or codebase-memory), the Reviewer can read frozen line ranges and sets a confidence on each finding, packets list tests changed after RED and callers from the frozen tree, an optional meter shows where calls go, `ship doctor` checks skill folders, and the Lead can attach disclosures that never gate.
 - **M2.8 (0.2.8):** fixes from the 0.2.7 App runs: `ship_start` comes first, likely files show lengths and line numbers for ranged reads, a short status answer while the Reviewer works, clearer retry after NO PACKET, argument hints for one-path scripts, repeat and owner-waiting items named at start, and caveats listed in VERIFIED.
+- **M3.4 (0.3.4):** spec intake. `ship_start(spec=PATH)` turns a requirements `.md` into an outline, the Lead plans parts and questions, and each part runs as a normal Build item you resume with `/ship continue`; `ship spec PATH` shows progress.
 - **M3.3 (0.3.3):** shorter `ship_run` output for the Lead, and a release workflow whose publish step can be rerun after a half-made release.
 - **M3.2 (0.3.2):** a 1.5 KB builder brief (smallest complete change, surgical edits, test anti-patterns) for Builders and a solo Lead, off until you turn on `"brief": "on"`; a note when a change adds a dependency; change size in `ship stats`.
 - **M3.1 (0.3.1):** the Reviewer is off by default (a passing standard item ends "checked, not reviewed"; set `"review": "on"` to turn it on), and `ship commit ITEM` commits a finished item's files for you.

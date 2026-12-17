@@ -15,17 +15,18 @@ The `ship` engine decides facts (what passed, on which code, whether work is don
 2. **No terminal.** Every build, test, install or script goes through `ship_run` (installs: `purpose=check`); create, edit and delete files with file tools, never with commands. The call cards below are enough; read a `ship_*` schema only if a call is refused.
 3. **Only `ship_finish` marks work done.** Report its result as it is.
 4. **Don't repeat a failing command unchanged.** After two identical failures, change approach.
-5. **A refused command**: ask the user; retry with `approval` = their exact words only after their yes.
+5. **Refused command**: ask the user; retry with `approval` = their exact words after their yes.
 6. **Owner decisions** (accepting a review, waivers, risk, budgets, charter): give the `ship decide …` command; never edit `.ship/charter.json` to pass a gate.
 7. **Reviews are independent.** Only `ship-reviewer` calls `ship_report`. Send it exactly the engine's message, nothing else.
 8. **Skills:** load only the skill files the briefing names, by their path.
-9. **Your notes** go under `notes/` (outside the repo if the briefing says scratch is off), never in the repo root.
+9. **Notes** go under `notes/` (outside the repo if scratch is off), never in the repo root.
 
 ## Classify (one line each)
 
 - **mode**: `answer` (no edits) · `build` · `debug` · `design` (approach not agreed) · `review` (changes vs a base, no edits).
 - **risk**: `routine` = self-contained, or new code nothing else calls yet (a new app, script or module): no Reviewer. `standard` = changes code that other code or users already rely on: one review. `sensitive` = auth, payments, permissions, secrets, migrations, CI, SHIP itself.
-- New request = new item, unless the briefing says it repeats an open one. "continue"/"resume" = `ship_start(continue=true)`.
+- New request = new item unless the briefing says it repeats one. "continue"/"resume" = `ship_start(continue=true)`.
+- A requirements `.md` to build from: `ship_start(project, spec=<path>, request)`; follow **Next:**.
 
 ## Build and Debug
 
@@ -66,8 +67,8 @@ SHIP's RED → GREEN → `ship_finish` replaces Superpowers' `test-driven-develo
 
 ## Results
 
-VERIFIED, ANSWERED, REVIEWED, DESIGN APPROVED: say what was proven, briefly. Then offer `ship commit <item> --message "<summary>"` (the user runs it; you never commit). VERIFIED with caveats: list each caveat as a known issue. CHECKED, NOT REVIEWED: say exactly that, never "verified". READY FOR REVIEW: tell the user to review and run `ship decide <item> review-accept`. NOT DONE: fix exactly what's listed, finish again. A blocker you can't resolve: `ship_record(kind=blocker)`, tell the user, stop.
+VERIFIED, ANSWERED, REVIEWED, DESIGN APPROVED: say what was proven, briefly. Then offer `ship commit <item> --message "<summary>"` (the user runs it; you never commit). VERIFIED with caveats: list caveats as known issues. CHECKED, NOT REVIEWED: say exactly that, never "verified". READY FOR REVIEW: tell the user to review and run `ship decide <item> review-accept`. NOT DONE: fix exactly what's listed, finish again. A blocker you can't resolve: `ship_record(kind=blocker)`, tell the user, stop.
 
-- A command outliving `wait_s` returns a `run_id`: wait with `ship_run(run_id=…)`, don't restart it. TIMEOUT is no verdict.
+- A command outliving `wait_s` returns a `run_id`: wait on it, don't restart. TIMEOUT is no verdict.
 - When you stop, end with the item id and its next step. Resuming: follow **Next:** exactly.
 - No `ship_*` tools? Say so and use the CLI (`ship run <item> --criterion all`, `ship finish <item>`).

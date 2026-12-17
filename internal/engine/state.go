@@ -8,6 +8,7 @@ import (
 	"github.com/iD024/ship/internal/evidence"
 	"github.com/iD024/ship/internal/policy"
 	"github.com/iD024/ship/internal/record"
+	"github.com/iD024/ship/internal/spec"
 )
 
 // Item statuses.
@@ -86,6 +87,8 @@ type FinishResult struct {
 	// they aren't lost behind VERIFIED (M2.8). Never a gate.
 	Caveats []string `json:"caveats,omitempty"`
 	Seq     int      `json:"-"`
+	// Spec (0.3.4) is spec progress text shown with the result; never stored.
+	Spec string `json:"-"`
 }
 
 // State is the projection of an item's events. It is never stored; it is recomputed.
@@ -146,6 +149,11 @@ type State struct {
 	Map         []string
 	Skills      []string
 	Disclosures string // the newest disclosures given at review request or finish
+	// 0.3.4: spec intake. Spec is the spec file's project-relative path; SpecRole is
+	// "intake" (reads the spec and plans parts) or "part" (builds one part of the plan).
+	Spec, SpecRole, SpecPart, SpecIntake string
+	SpecSrc                              *specSource // the newest outline recorded by an intake
+	SpecPlan                             spec.Plan   // the intake's merged plan
 }
 
 // DesignApproval records that a design passed its gate.
@@ -191,6 +199,11 @@ type startedPayload struct {
 	MapSource string   `json:"map_source,omitempty"`
 	Map       []string `json:"map,omitempty"`
 	Skills    []string `json:"skills,omitempty"`
+	// 0.3.4: set on spec items only.
+	Spec       string `json:"spec,omitempty"`
+	SpecRole   string `json:"spec_role,omitempty"`
+	SpecPart   string `json:"part,omitempty"`
+	SpecIntake string `json:"spec_intake,omitempty"`
 }
 
 // Project folds events into State.
@@ -233,6 +246,17 @@ func Project(evs []record.Event) *State {
 			s.Approved = p.Charter
 			s.ReviewBase, s.ReviewBaseTree = p.ReviewBase, p.ReviewBaseTree
 			s.MapSource, s.Map, s.Skills = p.MapSource, p.Map, p.Skills
+			s.Spec, s.SpecRole, s.SpecPart, s.SpecIntake = p.Spec, p.SpecRole, p.SpecPart, p.SpecIntake
+		case "spec_source":
+			var p specSource
+			if e.Decode(&p) == nil {
+				s.SpecSrc = &p
+			}
+		case "spec":
+			var p spec.Plan
+			if e.Decode(&p) == nil {
+				s.SpecPlan = p
+			}
 		case "design":
 			var p struct {
 				Path string `json:"path"`

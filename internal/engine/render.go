@@ -74,6 +74,8 @@ func RenderFinish(r *FinishResult, handoff string) string {
 		b.WriteString("VERIFIED. The item is done; tell the user what was proven.\n")
 	case r.Status == StChecked:
 		b.WriteString("CHECKED, NOT REVIEWED. Every check passed on the current files, but the independent Reviewer is off for this repository, so this is not VERIFIED. Say \"checked, not reviewed\" to the user, not \"verified\".\n")
+	case r.Status == StAnswered && r.Spec != "" && strings.HasPrefix(r.Spec, "SPEC PLANNED"):
+		// 0.3.4: an intake that planned its parts (Spec carries the headline and table).
 	case r.Status == StAnswered:
 		b.WriteString("ANSWERED.\n")
 	case r.Status == StReviewed:
@@ -91,7 +93,15 @@ func RenderFinish(r *FinishResult, handoff string) string {
 			b.WriteString("- " + p + "\n")
 		}
 	}
-	b.WriteString("\n" + handoff)
+	if r.Spec != "" {
+		b.WriteString(r.Spec)
+		if !strings.HasSuffix(r.Spec, "\n") {
+			b.WriteString("\n")
+		}
+	}
+	if handoff != "" {
+		b.WriteString("\n" + handoff)
+	}
 	return b.String()
 }
 

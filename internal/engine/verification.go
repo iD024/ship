@@ -264,6 +264,12 @@ func (h *handle) verify(ctx context.Context, snap snapshot.Snapshot, run bool) F
 		res.Missing = append(res.Missing, "Unfinished command. Wait for it, or resume to reconcile an interrupted run.")
 		return res
 	}
+	if h.st.SpecRole == "intake" {
+		if probs := intakeProblems(h.st); len(probs) > 0 {
+			res.Missing = append(res.Missing, probs...)
+			return res
+		}
+	}
 	if err := h.riskFloor(ctx, snap); err != nil {
 		res.Missing = append(res.Missing, err.Error())
 		return res

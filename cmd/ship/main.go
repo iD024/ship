@@ -50,6 +50,7 @@ You use the CLI:
   ship clean ITEM [--project DIR]            remove an item's crew worktrees, ship/ITEM/ branches
                                              and base ref (refused while its work isn't applied)
   ship commit ITEM [--message TEXT] [--dry-run]   commit a finished item's files (yours to run; never pushes)
+  ship spec PATH [--project DIR]             a spec's parts, their status and open questions
   ship doctor                                environment checks
   ship connect antigravity [--dry-run|--undo] [--allow-mcp]
                                              install the pinned binary and wire Antigravity (backed up)
@@ -61,6 +62,7 @@ You use the CLI:
 
 CLI fallback for agents without MCP (same engine, same rules):
   ship start --project DIR --mode M --risk R --reason "…" [--base REF] "request"
+  ship start --project DIR --spec PATH [--part P3] [--replan] ["request"]   build from a spec file
   ship continue [--project DIR] [--takeover]
   ship record ITEM KIND [--text …] [--source user_chat|lead] [--criteria JSON] [--steps JSON]
   ship run ITEM [--purpose red|green|check|explore] [--criterion AC1] [--timeout S] -- COMMAND…
@@ -228,10 +230,13 @@ func dispatch(ctx context.Context, e *engine.Engine, cmd string, args []string) 
 		risk := fs.String("risk", "", "routine|standard|sensitive")
 		reason := fs.String("reason", "", "why this mode and risk")
 		base := fs.String("base", "", "review mode: the ref to compare with")
+		specPath := fs.String("spec", "", "a Markdown spec in the repository to build from")
+		part := fs.String("part", "", "with --spec: start this part (e.g. P3)")
+		replan := fs.Bool("replan", false, "with --spec: plan it again")
 		if err := fs.Parse(reorder(args)); err != nil {
 			return err
 		}
-		out, err := e.Start(ctx, engine.StartInput{Project: cwdRepo(*project), Request: strings.Join(fs.Args(), " "), Mode: *mode, Risk: *risk, Reason: *reason, Base: *base})
+		out, err := e.Start(ctx, engine.StartInput{Project: cwdRepo(*project), Request: strings.Join(fs.Args(), " "), Mode: *mode, Risk: *risk, Reason: *reason, Base: *base, Spec: *specPath, Part: *part, Replan: *replan})
 		if err != nil {
 			return err
 		}
@@ -259,6 +264,9 @@ func dispatch(ctx context.Context, e *engine.Engine, cmd string, args []string) 
 		risk := fs.String("risk", "", "risk (kind=risk)")
 		ref := fs.String("ref", "", "finding id (kind=finding)")
 		resolution := fs.String("resolution", "", "fix|contest|escalate|decline (kind=finding)")
+		parts := fs.String("parts", "", "JSON list of parts (kind=spec)")
+		questions := fs.String("questions", "", "JSON list of questions (kind=spec)")
+		context := fs.String("context", "", "JSON list of section ids (kind=spec)")
 		if err := fs.Parse(reorder(args)); err != nil {
 			return err
 		}
@@ -276,11 +284,35 @@ func dispatch(ctx context.Context, e *engine.Engine, cmd string, args []string) 
 				return fmt.Errorf("--steps: %w", err)
 			}
 		}
+		if *parts != "" {
+			in.Parts = json.RawMessage(*parts)
+		}
+		if *questions != "" {
+			in.Questions = json.RawMessage(*questions)
+		}
+		if *context != "" {
+			if err := json.Unmarshal([]byte(*context), &in.Context); err != nil {
+				return fmt.Errorf("--context: %w", err)
+			}
+		}
 		out, err := e.Record(ctx, in)
 		if err != nil {
 			return err
 		}
 		fmt.Println(out)
+		return nil
+	case "spec":
+		if err := fs.Parse(reorder(args)); err != nil {
+			return err
+		}
+		if fs.NArg() != 1 {
+			return errors.New("usage: ship spec PATH [--project DIR]")
+		}
+		out, err := e.SpecStatus(ctx, cwdRepo(*project), fs.Arg(0))
+		if err != nil {
+			return err
+		}
+		fmt.Print(out)
 		return nil
 	case "clean":
 		if err := fs.Parse(reorder(args)); err != nil {

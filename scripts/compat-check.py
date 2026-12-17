@@ -15,6 +15,9 @@ Builds throwaway repositories and a throwaway SHIP_HOME and HOME, then checks:
      acceptance, and an OLD server ignores tasks.
   7. (NEW 0.3.1, review off) OLD reads a CHECKED, NOT REVIEWED log and never calls it
      VERIFIED; NEW's `ship commit` commits it.
+  8. (NEW 0.3.4, spec intake) NEW plans a spec and builds a part to done; OLD reads every
+     log (the intake is ANSWERED, no crash) and finishes the next part as a plain build item,
+     NEW reads an OLD-made project unchanged, and an OLD server ignores spec/part/replan.
 Needs git and Go on PATH (the fixture is a Go module). Never touches the real HOME.
 Exit 0 when every check passes.
 """
@@ -29,10 +32,12 @@ os.makedirs(env["HOME"])
 failed = []
 
 
-def ok(cond, msg):
+def ok(cond, msg, detail=""):
     print(("PASS " if cond else "FAIL ") + msg)
     if not cond:
         failed.append(msg)
+        if detail:
+            print("     " + detail[:600].replace("\n", "\n     "))
 
 
 def version(b):
@@ -306,6 +311,82 @@ if "ship commit" in o:
     c, o = cli(OLD, r7, "continue", "--project", r7, "--takeover")
     c, o = cli(OLD, r7, "finish", it7, "--summary", "x")
     ok(not o.startswith("VERIFIED") and "panic" not in o, f"{OV} never reports a CHECKED item as VERIFIED" + ("" if not o.startswith("VERIFIED") else ": " + o[:300]))
+
+# 8. 0.3.4 spec intake, only when NEW has it.
+if tuple(int(x) for x in NV.split(".")[:3]) >= (0, 3, 4):
+    SC = "#!/bin/sh\nif grep -q \"$2\" \"$1\" 2>/dev/null; then printf 'ok 1 - x\\n# tests 1\\n# pass 1\\n# fail 0\\n# duration_ms 1\\n'; exit 0; fi\nprintf 'not ok 1 - x\\n# tests 1\\n# pass 0\\n# fail 1\\n# duration_ms 1\\n'; exit 1\n"
+    SPEC8 = "# Tiny\n\nIntro.\n\n## Alpha\n\na.txt says alpha.\n\n## Beta\n\nb.txt says beta.\n"
+    r8 = os.path.join(W, "spec")
+    os.makedirs(r8 + "/docs")
+    write(r8, "check.sh", SC)
+    os.chmod(os.path.join(r8, "check.sh"), 0o755)
+    write(r8, "docs/spec.md", SPEC8)
+    write(r8, "a.txt", "old\n")
+    write(r8, "b.txt", "old\n")
+    for args in (["init", "-q"], ["add", "-A"], ["commit", "-qm", "init"]):
+        subprocess.run(["git", "-c", "user.email=t@t", "-c", "user.name=t", *args], cwd=r8, check=True, capture_output=True)
+    # An OLD-made item first; NEW reads it unchanged.
+    c, o = cli(OLD, r8, "start", "--project", r8, "--mode", "answer", "--risk", "routine", "--reason", "q", "What is in the spec?")
+    old_it = item_of(o)
+    cli(OLD, r8, "finish", old_it, "--summary", "Special cases: none. It is a tiny spec.")
+    c, o = cli(NEW, r8, "status", "--project", r8)
+    ok(c == 0 and old_it in o and "spec " not in o, f"{NV} lists an {OV}-made project unchanged" + ("" if c == 0 else ": " + o[:300]))
+    c, o = cli(NEW, r8, "status", old_it)
+    ok(c == 0 and "Spec part" not in o and "panic" not in o, f"{NV} briefs an {OV} item without a spec section")
+    # NEW: intake, plan, P1 built.
+    lead = MCP(NEW, r8)
+    t, _ = lead.call("ship_start", project=r8, spec="docs/spec.md")
+    intake8 = item_of(t)
+    ok("S2  ## Alpha" in t and "S3  ## Beta" in t, f"{NV} intake lists the sections")
+    lead.call("ship_record", item=intake8, kind="spec", parts=[
+        {"id": "P1", "title": "Alpha", "goal": "a.txt says alpha", "sections": ["S2"]},
+        {"id": "P2", "title": "Beta", "goal": "b.txt says beta", "sections": ["S3"], "depends_on": ["P1"]}])
+    t, _ = lead.call("ship_finish", item=intake8, summary="planned")
+    ok(t.startswith("SPEC PLANNED"), f"{NV} plans the spec", t[:300])
+    t, _ = lead.call("ship_start", project=r8, spec="docs/spec.md")
+    p1 = item_of(t)
+    lead.call("ship_record", item=p1, kind="criteria", criteria=[{"id": "AC1", "expect": "alpha", "check": "./check.sh a.txt alpha", "expect_red": True}])
+    lead.call("ship_run", item=p1, criterion="all", purpose="red")
+    write(r8, "a.txt", "alpha\n")
+    lead.call("ship_run", item=p1, criterion="all")
+    t, _ = lead.call("ship_finish", item=p1, summary="a done", disclosures="none")
+    ok(t.startswith("VERIFIED") and "Next part: P2" in t, f"{NV} builds part P1 to VERIFIED", t[:300])
+    t, _ = lead.call("ship_start", project=r8, spec="docs/spec.md")
+    p2 = item_of(t)
+    ok(p2 and p2 not in (p1, intake8), f"{NV} starts P2")
+    lead.call("ship_record", item=p2, kind="criteria", criteria=[{"id": "AC1", "expect": "beta", "check": "./check.sh b.txt beta", "expect_red": True}])
+    lead.call("ship_run", item=p2, criterion="all", purpose="red")
+    lead.close()
+    # OLD reads every log.
+    for it_ in (intake8, p1, p2):
+        for args in (["status", it_], ["handoff", it_], ["stats", it_], ["log", it_]):
+            c, o = cli(OLD, r8, *args)
+            ok(c == 0 and "panic" not in o, f"{OV} `ship {args[0]}` reads {it_[-4:]} from the spec run" + ("" if c == 0 else ": " + o[:300]))
+    c, o = cli(OLD, r8, "status", intake8)
+    ok("answered" in o.lower() and "answer / routine" in o, f"{OV} shows the intake as answered")
+    c, o = cli(OLD, r8, "status", "--project", r8)
+    ok(c == 0 and intake8 in o and p1 in o and p2 in o and "panic" not in o, f"{OV} lists every item of the spec project", o[:300] if c else "")
+    # OLD resumes P2 as a plain build item and finishes it.
+    c, o = cli(OLD, r8, "continue", "--project", r8, "--takeover")
+    ok(c == 0 and p2 in o, f"{OV} resumes the open part item", o[:300])
+    write(r8, "b.txt", "beta\n")
+    cli(OLD, r8, "run", p2, "--criterion", "all")
+    c, o = cli(OLD, r8, "finish", p2, "--summary", "b done")
+    ok(o.startswith("VERIFIED"), f"{OV} finishes the part item as a plain build item", o[:300])
+    lead = MCP(NEW, r8)
+    t, _ = lead.call("ship_status", project=r8)
+    ok("spec docs/spec.md: 2/2 parts done" in t, f"{NV} counts the part {OV} finished", t[:400])
+    lead.close()
+    # An OLD server ignores spec, part and replan: a plain item, no outline, no error.
+    old = MCP(OLD, r8)
+    t, e = old.call("ship_start", project=r8, spec="docs/spec.md", part="P1", replan=True, request="Answer a question", mode="answer", risk="routine", reason="q")
+    ok(not e and "answer / routine" in t and "S2  ## Alpha" not in t and "Spec part" not in t and item_of(t) not in (intake8, p1, p2),
+       f"{OV} server ignores spec/part/replan and starts a plain item", t[:300])
+    t, e = old.call("ship_start", project=r8, spec="docs/spec.md")
+    ok(e and "request is required" in t, f"{OV} server with only spec asks for a request, never an intake", t[:300])
+    t, e = old.call("ship_record", item=item_of(t) or old_it, kind="spec", parts=[])
+    ok(e and "panic" not in t, f"{OV} server refuses ship_record kind=spec", t[:300])
+    old.close()
 
 print(f"{len(failed)} failed" if failed else "all checks passed")
 sys.exit(1 if failed else 0)
