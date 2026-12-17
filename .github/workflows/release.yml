@@ -43,5 +43,15 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" dist/* \
-            --title "SHIP $GITHUB_REF_NAME" --generate-notes --verify-tag
+          # Safe to rerun: a release a failed attempt left half-made (created, no or some
+          # assets) is completed in place instead of failing on "already exists".
+          for attempt in 1 2 3; do
+            if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+              gh release upload "$GITHUB_REF_NAME" dist/* --clobber && break
+            else
+              gh release create "$GITHUB_REF_NAME" dist/* \
+                --title "SHIP $GITHUB_REF_NAME" --generate-notes --verify-tag && break
+            fi
+            [ "$attempt" = 3 ] && { echo "publish failed after 3 attempts" >&2; exit 1; }
+            sleep $((attempt * 10))
+          done

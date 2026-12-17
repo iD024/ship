@@ -33,12 +33,28 @@ func RenderRun(o *RunOutput) string {
 	for _, n := range o.Notes {
 		b.WriteString("Note: " + n + "\n")
 	}
+	// 0.3.3: the output is re-read on every later turn, so show only what a reader needs.
+	// A passing run with parsed test counts needs a few lines; a failure keeps the most
+	// useful part of its tail. The whole output stays in the evidence blob.
+	tail := o.Tail
+	switch {
+	case r.Verdict == "pass" && r.Tests.Parsed:
+		tail = tailOf(tail, runTailPass)
+	case len(tail) > runTailFail:
+		tail = tailOf(tail, runTailFail)
+	}
 	b.WriteString("--- output (tail) ---\n")
-	b.WriteString(strings.TrimRight(o.Tail, "\n"))
+	b.WriteString(strings.TrimRight(tail, "\n"))
 	b.WriteString("\n--- end ---\n")
 	b.WriteString("Next: " + o.Next + "\n")
 	return b.String()
 }
+
+// Output shown to the Lead after a command (the evidence keeps the whole output).
+const (
+	runTailPass = 600
+	runTailFail = 2500
+)
 
 // RenderFinish formats a finish result.
 func RenderFinish(r *FinishResult, handoff string) string {
