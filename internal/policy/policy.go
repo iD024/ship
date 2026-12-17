@@ -45,7 +45,14 @@ type Charter struct {
 	Budgets      Budgets  `json:"budgets"`
 	// Team configures parallel Builders (M3). Absent means the defaults.
 	Team Team `json:"team,omitzero"`
+	// Review turns the independent Reviewer on or off for standard-risk work (0.3.1).
+	// Absent means off. Sensitive work needs a review (or the owner's waiver) either way,
+	// and an explicit Review-mode item always runs one.
+	Review string `json:"review,omitempty"`
 }
+
+// ReviewOn reports whether standard-risk work needs an independent review to be VERIFIED.
+func (c Charter) ReviewOn() bool { return c.Review == "on" }
 
 // Team configures parallel Builders. Zero values mean the defaults.
 type Team struct {
@@ -142,6 +149,9 @@ func Parse(b []byte) (Charter, error) {
 		if c.Schema != CharterSchema {
 			return c, errors.New("unsupported .ship/charter.json schema")
 		}
+		if c.Review != "" && c.Review != "on" && c.Review != "off" {
+			return c, errors.New(`.ship/charter.json "review" must be "on" or "off"`)
+		}
 	}
 	if c.Sensitive == nil {
 		c.Sensitive = DefaultSensitive
@@ -188,6 +198,10 @@ func (c Charter) RequiresApproval(base Charter) bool {
 	}
 	// More Builders at once, a longer Builder deadline or a slower stall check weakens
 	// the crew's limits. Turning parallel off never does.
+	// Turning the Reviewer off lowers the bar the owner approved.
+	if base.ReviewOn() && !c.ReviewOn() {
+		return true
+	}
 	nt, ot := c.Team, base.Team
 	if nt.Builders() > ot.Builders() || nt.DeadlineMin() > ot.DeadlineMin() || nt.HeartbeatMinutes() > ot.HeartbeatMinutes() {
 		return true

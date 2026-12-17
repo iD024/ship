@@ -13,6 +13,8 @@ Builds throwaway repositories and a throwaway SHIP_HOME and HOME, then checks:
   6. (NEW with crews, M3) OLD reads a crew log, can't finish a crew item VERIFIED without
      the work in the checkout, an OLD Reviewer reads a crew packet and reports without
      acceptance, and an OLD server ignores tasks.
+  7. (NEW 0.3.1, review off) OLD reads a CHECKED, NOT REVIEWED log and never calls it
+     VERIFIED; NEW's `ship commit` commits it.
 Needs git and Go on PATH (the fixture is a Go module). Never touches the real HOME.
 Exit 0 when every check passes.
 """
@@ -252,6 +254,36 @@ if has_crew:
     t, e = old.call("ship_record", item=item_of(t), kind="criteria", criteria=crit[:1], tasks=tasks[:1])
     ok(not e, f"{OV} server ignores the tasks argument" + ("" if not e else ": " + t[:300]))
     old.close()
+
+# 7. 0.3.1: the Reviewer off (CHECKED, NOT REVIEWED) and `ship commit`, only when NEW has it.
+c, o = cli(NEW, W, "help")
+if "ship commit" in o:
+    CHK = "#!/bin/sh\nif grep -q \"$2\" \"$1\" 2>/dev/null; then printf 'ok 1 - x\\n# tests 1\\n# pass 1\\n# fail 0\\n# duration_ms 1\\n'; exit 0; fi\nprintf 'not ok 1 - x\\n# tests 1\\n# pass 0\\n# fail 1\\n# duration_ms 1\\n'; exit 1\n"
+    r7 = os.path.join(W, "nocheck")
+    os.makedirs(r7)
+    write(r7, "check.sh", CHK)
+    os.chmod(os.path.join(r7, "check.sh"), 0o755)
+    write(r7, "a.txt", "old\n")
+    for args in (["init", "-q"], ["add", "-A"], ["commit", "-qm", "init"]):
+        subprocess.run(["git", "-c", "user.email=t@t", "-c", "user.name=t", *args], cwd=r7, check=True, capture_output=True)
+    lead = MCP(NEW, r7)
+    t, _ = lead.call("ship_start", project=r7, request="change a", mode="build", risk="standard", reason="x")
+    it7 = item_of(t)
+    lead.call("ship_record", item=it7, kind="criteria", criteria=[{"id": "AC1", "expect": "alpha", "check": "./check.sh a.txt alpha", "expect_red": True}])
+    lead.call("ship_run", item=it7, criterion="all", purpose="red")
+    write(r7, "a.txt", "alpha\n")
+    lead.call("ship_run", item=it7, criterion="all")
+    t, _ = lead.call("ship_finish", item=it7, summary="a changed", disclosures="none")
+    ok(t.startswith("CHECKED, NOT REVIEWED"), f"{NV} ends a standard item CHECKED, NOT REVIEWED with the Reviewer off" + ("" if t.startswith("CHECKED") else ": " + t[:300]))
+    lead.close()
+    for args in (["status", it7], ["handoff", it7], ["stats", it7], ["log", it7]):
+        c, o = cli(OLD, r7, *args)
+        ok(c == 0 and "panic" not in o, f"{OV} `ship {args[0]}` reads a CHECKED log" + ("" if c == 0 else ": " + o[:300]))
+    c, o = cli(NEW, r7, "commit", it7, "--dry-run")
+    ok(c == 0 and "a.txt" in o, f"{NV} ship commit --dry-run reads it" + ("" if c == 0 else ": " + o[:300]))
+    c, o = cli(OLD, r7, "continue", "--project", r7, "--takeover")
+    c, o = cli(OLD, r7, "finish", it7, "--summary", "x")
+    ok(not o.startswith("VERIFIED") and "panic" not in o, f"{OV} never reports a CHECKED item as VERIFIED" + ("" if not o.startswith("VERIFIED") else ": " + o[:300]))
 
 print(f"{len(failed)} failed" if failed else "all checks passed")
 sys.exit(1 if failed else 0)

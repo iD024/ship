@@ -20,11 +20,12 @@ const (
 	StException      = "closed_with_exception"
 	StCancelled      = "cancelled"
 	StReviewed       = "reviewed" // Review mode: findings and a verdict recorded for a snapshot
+	StChecked        = "checked"  // 0.3.1: every check passed on the current files; the Reviewer is off, so nobody independent looked
 )
 
 // Terminal reports whether no more work happens on an item with this status.
 func Terminal(s string) bool {
-	return s == StVerified || s == StAnswered || s == StException || s == StCancelled || s == StReviewed
+	return s == StVerified || s == StAnswered || s == StException || s == StCancelled || s == StReviewed || s == StChecked
 }
 
 // Criterion is one acceptance criterion with the check that proves it.

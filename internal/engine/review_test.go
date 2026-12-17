@@ -37,6 +37,7 @@ func shopRepo(t *testing.T) string {
 func provenStandard(t *testing.T, risk string) (*Engine, string, string) {
 	t.Helper()
 	repo, home := shopRepo(t), t.TempDir()
+	write(t, repo, ".ship/charter.json", `{"review":"on"}`)
 	e := newEngine(t, home)
 	b, err := e.Start(ctx, StartInput{Project: repo, Request: "Make Discount return a percentage", Mode: "build", Risk: risk, Reason: "callers depend on Discount"})
 	if err != nil {

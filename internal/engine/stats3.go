@@ -69,6 +69,21 @@ func crewStats(st *State, calls map[string]int) string {
 		}
 		b.WriteString(line + "\n")
 	}
+	// A Builder that replied NO TOOLS is invoked again, so its packet is claimed late.
+	// SHIP can't see the reply itself; a long start-to-claim gap is the trace it leaves.
+	var claimed, slow int
+	for _, a := range c.Attempts {
+		if a.Claimed.IsZero() || a.Created.IsZero() {
+			continue
+		}
+		claimed++
+		if a.Claimed.Sub(a.Created) > slowClaim {
+			slow++
+		}
+	}
+	if claimed > 0 {
+		fmt.Fprintf(&b, "Builder starts: %d of %d claimed their packet more than %s after it was issued (a re-invoke after NO TOOLS looks like this).\n", slow, claimed, slowClaim)
+	}
 	fmt.Fprintf(&b, "Builders working at the same time: %s in all.\n", overlap(c).Round(time.Second))
 	for _, w := range c.Waves {
 		if w.Integrated == nil {
@@ -93,6 +108,9 @@ func crewStats(st *State, calls map[string]int) string {
 	}
 	return b.String()
 }
+
+// slowClaim is the start-to-claim gap past which a Builder start is counted as slow.
+const slowClaim = 90 * time.Second
 
 // overlap is how long two or more Builders were working at once (claim to report, or
 // to their last call).

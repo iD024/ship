@@ -499,6 +499,15 @@ func (h *handle) recordTasks(p *planResult) error {
 	return h.append("plan", "", map[string]any{"steps": steps, "tasks": p.tasks, "crew": p.crew, "crew_why": p.why})
 }
 
+// reviewOffLine tells a Build or Debug Lead that the independent Reviewer is off, so it
+// neither requests a review nor reports the result as VERIFIED.
+func reviewOffLine(mode string, c policy.Charter) string {
+	if (mode != "build" && mode != "debug") || c.ReviewOn() {
+		return ""
+	}
+	return "Review: off for standard-risk work (charter \"review\": \"off\"). Don't call ship_review_request; ship_finish ends CHECKED, NOT REVIEWED. Sensitive work still needs a review."
+}
+
 // crewLine is the briefing's crew line for Build and Debug items: whether a plan with
 // independent tasks can run as a crew here, and what it costs.
 func crewLine(root, mode string, c policy.Charter) string {

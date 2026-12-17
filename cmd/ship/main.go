@@ -49,6 +49,7 @@ You use the CLI:
                          applies held crew work once your overlapping edits are put back
   ship clean ITEM [--project DIR]            remove an item's crew worktrees, ship/ITEM/ branches
                                              and base ref (refused while its work isn't applied)
+  ship commit ITEM [--message TEXT] [--dry-run]   commit a finished item's files (yours to run; never pushes)
   ship doctor                                environment checks
   ship connect antigravity [--dry-run|--undo] [--allow-mcp]
                                              install the pinned binary and wire Antigravity (backed up)
@@ -293,6 +294,21 @@ func dispatch(ctx context.Context, e *engine.Engine, cmd string, args []string) 
 			fmt.Println(out)
 		}
 		return err
+	case "commit":
+		msg := fs.String("message", "", "commit message (default: drafted from the item)")
+		dry := fs.Bool("dry-run", false, "show the files and message without committing")
+		if err := fs.Parse(reorder(args)); err != nil {
+			return err
+		}
+		if fs.NArg() != 1 {
+			return errors.New("usage: ship commit ITEM [--message TEXT] [--dry-run] [--project DIR]")
+		}
+		res, err := e.Commit(ctx, fs.Arg(0), *msg, *dry)
+		if err != nil {
+			return err
+		}
+		fmt.Print(res.Render())
+		return nil
 	case "stats":
 		all := fs.Bool("all", false, "one line per item")
 		compare := fs.String("compare", "", "another item (e.g. a solo run) to compare ITEM with")

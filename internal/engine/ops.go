@@ -164,6 +164,9 @@ func (e *Engine) Start(ctx context.Context, in StartInput) (string, error) {
 	if others := e.recentOpen(pid, item, in.Request); others != "" {
 		extra = append(extra, others)
 	}
+	if line := reviewOffLine(in.Mode, h.charter); line != "" {
+		extra = append(extra, line)
+	}
 	if pin := e.ReviewerPinNote(root); pin != "" && in.Risk != "routine" {
 		extra = append(extra, pin)
 	}

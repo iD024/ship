@@ -18,9 +18,16 @@ func task(t *testing.T, risk, command, charter string) (*Engine, string, string)
 	root := t.TempDir()
 	write(t, root, "base", "test")
 	sh(t, root, "git init -q && git add base")
-	if charter != "" {
-		write(t, root, ".ship/charter.json", charter)
+	// The Reviewer is off by default since 0.3.1; these fixtures exercise the review
+	// gate, so they turn it on.
+	switch {
+	case strings.Contains(charter, `"review"`):
+	case strings.TrimSpace(charter) == "", strings.TrimSpace(charter) == "{}":
+		charter = `{"review":"on"}`
+	default:
+		charter = strings.Replace(charter, "{", `{"review":"on",`, 1)
 	}
+	write(t, root, ".ship/charter.json", charter)
 	e := newEngine(t, t.TempDir())
 	item := start(t, e, root, "build", risk)
 	setCriterion(t, e, item, Criterion{ID: "AC1", Expect: "fixture", Check: command})

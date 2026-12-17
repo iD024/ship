@@ -233,6 +233,36 @@ def integration():
     b.close()
 
 
+# 3b. 0.3.1: the Reviewer is off by default (CHECKED, NOT REVIEWED), and `ship commit`.
+def review_off_and_commit():
+    r = repo("nocheck")
+    write(r, "other.txt", "the owner's own uncommitted edit\n")
+    lead, it, _ = lead_item(r, "standard")
+    pk = packets(lead.call("ship_wave", item=it)[0])
+    b = MCP(r, "--role", "builder")
+    builder(b, pk["t1"], {"a.txt": "alpha\n"})
+    builder(b, pk["t2"], {"b.txt": "beta\n", "d.txt": "delta\n"})
+    t, _ = lead.call("ship_wave", item=it)
+    ok("Applied the crew's work" in t, "crew work applies (review off)", t)
+    t, _ = lead.call("ship_finish", item=it, summary="two parts by a crew", disclosures="none")
+    ok(t.startswith("CHECKED, NOT REVIEWED") and not t.startswith("VERIFIED"), "review off ends CHECKED, NOT REVIEWED, never VERIFIED", t)
+    ok("ship commit " + it in t, "the result tells the owner how to commit", t)
+    head = git(r, "rev-parse", "HEAD")
+    who = dict(env, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t")
+    rc = subprocess.run([BIN, "commit", it, "--dry-run"], capture_output=True, text=True, env=env, cwd=r)
+    ok(rc.returncode == 0 and "a.txt" in rc.stdout and "other.txt" not in rc.stdout and git(r, "rev-parse", "HEAD") == head, "ship commit --dry-run lists the item's files and changes nothing", rc.stdout + rc.stderr)
+    rc = subprocess.run([BIN, "commit", it, "--message", "Two parts by a crew"], capture_output=True, text=True, env=who, cwd=r)
+    shown = git(r, "show", "--name-only", "--format=%s", "HEAD")
+    ok(rc.returncode == 0 and shown.startswith("Two parts by a crew") and "a.txt" in shown and "other.txt" not in shown, "ship commit commits only the item's files", rc.stdout + rc.stderr + shown)
+    ok(git(r, "diff", "--name-only").strip() == "" and "other.txt" in git(r, "status", "--porcelain"), "the owner's own edit is left alone")
+    rc = subprocess.run([BIN, "commit", it], capture_output=True, text=True, env=who, cwd=r)
+    ok(rc.returncode != 0 and "already committed" in rc.stderr, "a second ship commit is refused", rc.stdout + rc.stderr)
+    # The Lead's own server has no commit tool.
+    ok(not any("commit" in n for n in lead.tools), "the Lead has no commit tool")
+    lead.close()
+    b.close()
+
+
 # 4. Solo fallback, the retry cap and a write outside the task.
 def limits():
     r = repo("limits")
@@ -272,7 +302,7 @@ def connect():
     subprocess.run([BIN, "connect", "antigravity", "--undo"], capture_output=True, text=True, env=env)
 
 
-for name, fn in (("happy path", happy), ("conflict", conflict), ("integration failure", integration), ("limits", limits), ("connect", connect)):
+for name, fn in (("happy path", happy), ("conflict", conflict), ("integration failure", integration), ("review off and commit", review_off_and_commit), ("limits", limits), ("connect", connect)):
     print(f"== {name}")
     timed(name, fn)
 

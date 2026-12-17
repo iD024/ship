@@ -113,6 +113,13 @@ func (h *handle) inspectEffect(ctx context.Context, ef Effect) (done bool, resul
 			}
 		}
 		return false, nil, nil
+	case "owner_commit":
+		// HEAD moved past where the commit started: it happened.
+		c, err := r.RefCommit(ctx, "HEAD")
+		if err != nil {
+			return false, nil, err
+		}
+		return c != "" && c != a["from"], map[string]string{"commit": c}, nil
 	case "remove":
 		ok, err := r.WorktreeExists(ctx, a["path"])
 		return !ok, nil, err

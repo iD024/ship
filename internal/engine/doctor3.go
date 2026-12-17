@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/iD024/ship/internal/policy"
 	"github.com/iD024/ship/internal/worktree"
 )
 
@@ -62,6 +63,13 @@ func leftoverItems(wts, branches []string) []string {
 func (e *Engine) doctor3(b *strings.Builder, root string) {
 	if root == "" {
 		return
+	}
+	if c, _, err := policy.Load(root); err == nil {
+		if c.ReviewOn() {
+			fmt.Fprintf(b, "[ok  ] %s: independent review is on for standard-risk work\n", root)
+		} else {
+			fmt.Fprintf(b, "[ok  ] %s: independent review is off (items end \"checked, not reviewed\"). To turn it on, set \"review\": \"on\" in .ship/charter.json\n", root)
+		}
 	}
 	rv := pinnedVersion(filepath.Join(root, ".agents", "agents", "ship-reviewer.md"))
 	bv := pinnedVersion(builderRolePath(root))

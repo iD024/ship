@@ -4,7 +4,7 @@ SHIP makes a coding agent prove its work. You give it a request with `/ship`. SH
 
 It is a small Go engine with an MCP server and a `/ship` skill for [Antigravity](https://antigravity.google). The engine is agent-neutral: a CLI fallback offers the same rules to agents without MCP.
 
-> Status: personal project, in daily use. Engine `0.3.0` (milestone M3). Linux and WSL2 only for now. Expect breaking changes before 1.0.
+> Status: personal project, in daily use. Engine `0.3.1` (milestone M3.1). Linux and WSL2 only for now. Expect breaking changes before 1.0.
 
 ## Why
 
@@ -141,13 +141,14 @@ A build does not change the installed release. Run `./bin/ship connect antigravi
 
 To publish a release, bump `Version` in `internal/engine/engine.go`, commit, and push a tag such as `v0.2.8`. The release workflow tests, builds `linux/amd64` and `linux/arm64` archives and publishes them with checksums. See [RELEASING.md](docs/RELEASING.md).
 
-More detail is in `docs/`: the [design](docs/ship-final-design.md), the [M2 guide](docs/m2-guide.md) and the [M2.5 status](docs/m25-status.md) the [M2.6 status](docs/m26-status.md) the [M2.7 status](docs/m27-status.md) the [M2.8 status](docs/m28-status.md) and the [M3 status](docs/m3-status.md).
+More detail is in `docs/`: the [design](docs/ship-final-design.md), the [M2 guide](docs/m2-guide.md) and the [M2.5 status](docs/m25-status.md) the [M2.6 status](docs/m26-status.md) the [M2.7 status](docs/m27-status.md) the [M2.8 status](docs/m28-status.md) and the [M3 status](docs/m3-status.md) and the [M3.1 status](docs/m31-status.md).
 
 ## Roadmap
 
 - **M2.6 (0.2.6):** notes under `notes/` or `scratch/` stay out of reviews, `node --test` is parsed, UI work needs a real-page check, the Reviewer's connection is logged, and `ship stats` works without an item id.
 - **M2.7 (0.2.7):** new items start with a short list of likely files (builtin, graphify or codebase-memory), the Reviewer can read frozen line ranges and sets a confidence on each finding, packets list tests changed after RED and callers from the frozen tree, an optional meter shows where calls go, `ship doctor` checks skill folders, and the Lead can attach disclosures that never gate.
 - **M2.8 (0.2.8):** fixes from the 0.2.7 App runs: `ship_start` comes first, likely files show lengths and line numbers for ranged reads, a short status answer while the Reviewer works, clearer retry after NO PACKET, argument hints for one-path scripts, repeat and owner-waiting items named at start, and caveats listed in VERIFIED.
+- **M3.1 (0.3.1):** the Reviewer is off by default (a passing standard item ends "checked, not reviewed"; set `"review": "on"` to turn it on), and `ship commit ITEM` commits a finished item's files for you.
 - **M3 (0.3.0):** parallel Builders: a task plan laid out in waves, isolated Builder subagents in engine-managed worktrees, one `ship_wave` tool for the Lead, merge and integration checks, apply-back that never overwrites your edits, crew stats, and owner decisions for retries and held work.
 - **Next:** decide from App measurements whether parallel stays on by default; team use.
 

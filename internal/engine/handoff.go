@@ -49,7 +49,11 @@ func NextAction(s *State, c policy.Charter, snap string) string {
 func nextAction(s *State, c policy.Charter, snap string) string {
 	switch {
 	case Terminal(s.Status):
-		return "Nothing: the item is " + s.Status + ". Start a new item for new work."
+		next := "Nothing: the item is " + s.Status + ". Start a new item for new work."
+		if (s.Status == StVerified || s.Status == StChecked) && (s.Mode == "build" || s.Mode == "debug") {
+			next += fmt.Sprintf(" To commit its files, the user runs `ship commit %s` (`--dry-run` previews; `--message \"…\"` sets the message). You never commit.", s.Item)
+		}
+		return next
 	case s.PolicyPending && !readOnly(s.Mode):
 		return policyMessage(s.Item)
 	case len(s.Open) > 0:
@@ -115,16 +119,19 @@ func nextAction(s *State, c policy.Charter, snap string) string {
 			return fmt.Sprintf("Make %s pass (%s), then run `%s` with ship_run(purpose=green, criterion=%s).%s", cr.ID, cr.Expect, cr.Check, cr.ID, step)
 		}
 	}
-	return reviewNext(s, snap, "All criteria have current proof. ")
+	return reviewNext(s, c, snap, "All criteria have current proof. ")
 }
 
 // reviewNext completes the next action once every criterion is proven.
-func reviewNext(s *State, snap, prefix string) string {
+func reviewNext(s *State, c policy.Charter, snap, prefix string) string {
 	finish := "Call ship_finish with a summary (it also runs the charter's done checks and the secrets scan)."
 	if s.Risk == "routine" {
 		return prefix + finish
 	}
 	r := reviewAt(s, "code", snap, s.Now)
+	if s.Risk == "standard" && !c.ReviewOn() && r.Status == "none" {
+		return prefix + finish + " The Reviewer is off for this repository: don't call ship_review_request; the item ends CHECKED, NOT REVIEWED."
+	}
 	switch r.Status {
 	case "pass":
 		return prefix + capitalize(r.describe()) + ". " + finish + " Don't fix P2/P3 caveats in this item: any code edit voids the review. They are listed in the handoff for a later item."

@@ -180,7 +180,7 @@ func latestUserDecision(s *State) *Note {
 func (e *Engine) recentOpen(pid, except, request string) string {
 	items, _ := e.ListItems(pid)
 	var shown, owner []string
-	older := 0
+	older, staleOwner := 0, 0
 	similar := ""
 	for _, it := range items {
 		if it.Item == except || Terminal(it.Status) {
@@ -195,6 +195,12 @@ func (e *Engine) recentOpen(pid, except, request string) string {
 			}
 		}
 		if it.Status == StReadyForReview {
+			// 0.3.1: an item that has waited more than 3 days is counted, not named, so the
+			// same old item isn't raised at the start of every conversation.
+			if e.Now().Sub(it.Updated) > 3*24*time.Hour {
+				staleOwner++
+				continue
+			}
 			owner = append(owner, fmt.Sprintf("%s (%s, %s)", it.Item, clip(it.Request, 50), it.Updated.Local().Format("02 Jan")))
 			continue
 		}
@@ -213,6 +219,9 @@ func (e *Engine) recentOpen(pid, except, request string) string {
 	}
 	if len(owner) > 0 {
 		parts = append(parts, fmt.Sprintf("Waiting for the owner's review: %s. Mention them to the user once: `ship decide <item> review-accept` closes one, `ship decide <item> cancel --reason …` drops it.", strings.Join(owner, "; ")))
+	}
+	if staleOwner > 0 {
+		parts = append(parts, fmt.Sprintf("%d earlier item(s) still wait for the owner's review; don't raise them unless the user asks (`ship status --project` lists them; the owner closes one with `ship decide <item> review-accept` or `cancel --reason …`).", staleOwner))
 	}
 	if older > 0 {
 		parts = append(parts, fmt.Sprintf("%d older open item(s) not shown (`ship status --project` lists them); ignore them unless the user asks.", older))

@@ -1639,6 +1639,13 @@ func (h *handle) reviewGate(snap string, res *FinishResult) {
 			res.Status = StVerified
 			return
 		}
+		if !h.charter.ReviewOn() && r.Status == "none" {
+			// The owner turned the Reviewer off: everything else passed, but no
+			// independent review happened, so this must not read as VERIFIED.
+			res.Status = StChecked
+			res.Proof = append(res.Proof, "Independent review is off (charter \"review\": \"off\"): not reviewed.")
+			return
+		}
 		res.Status = StReadyForReview
 		res.Proof = append(res.Proof, "Risk is standard: "+r.describe()+". Request one (ship_review_request), or the owner reviews and accepts.")
 	case "sensitive":

@@ -56,6 +56,8 @@ func RenderFinish(r *FinishResult, handoff string) string {
 		}
 	case r.Status == StVerified:
 		b.WriteString("VERIFIED. The item is done; tell the user what was proven.\n")
+	case r.Status == StChecked:
+		b.WriteString("CHECKED, NOT REVIEWED. Every check passed on the current files, but the independent Reviewer is off for this repository, so this is not VERIFIED. Say \"checked, not reviewed\" to the user, not \"verified\".\n")
 	case r.Status == StAnswered:
 		b.WriteString("ANSWERED.\n")
 	case r.Status == StReviewed:
