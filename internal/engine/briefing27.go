@@ -6,11 +6,13 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/iD024/ship/internal/codemap"
+	"github.com/iD024/ship/internal/policy"
 	"github.com/iD024/ship/internal/snapshot"
 )
 
@@ -74,6 +76,27 @@ func workingChanges(ctx context.Context, root string) []string {
 }
 
 var uiExt = map[string]bool{".html": true, ".htm": true, ".css": true, ".scss": true, ".jsx": true, ".tsx": true, ".vue": true, ".svelte": true}
+
+var reDartUI = regexp.MustCompile(`screen|widget|page|view|ui`)
+
+// isUIPath reports whether p is a UI file: a UI extension, a .dart file under lib/ whose
+// path names a screen, widget, page, view or ui, or a match for a charter ui glob.
+func isUIPath(p string, globs []string) bool {
+	p = filepath.ToSlash(p)
+	ext := strings.ToLower(filepath.Ext(p))
+	if uiExt[ext] {
+		return true
+	}
+	if ext == ".dart" && (strings.HasPrefix(p, "lib/") || strings.Contains(p, "/lib/")) && reDartUI.MatchString(strings.ToLower(p)) {
+		return true
+	}
+	for _, g := range globs {
+		if policy.MatchGlob(g, p) {
+			return true
+		}
+	}
+	return false
+}
 
 func touchesUI(paths []string, criteria []Criterion) bool {
 	for _, p := range paths {

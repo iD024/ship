@@ -56,6 +56,13 @@ type TaskPacket struct {
 	Heartbeat int         `json:"heartbeat_min"`
 	Fix       string      `json:"fix,omitempty"`   // why this attempt exists and what failed, for retries
 	Brief     bool        `json:"brief,omitempty"` // 0.3.2: the packet carries the builder brief
+	// 0.3.5: what the Builder needs beyond the task. Empty parts are omitted.
+	Constraints  []string `json:"constraints,omitempty"`
+	DesignRanges []string `json:"design_ranges,omitempty"` // "docs/ship/x-design.md:12-30 (Data model)"
+	SpecLines    []string `json:"spec_lines,omitempty"`
+	Consumes     []string `json:"consumes,omitempty"`
+	Produces     []string `json:"produces,omitempty"`
+	UIBrief      bool     `json:"ui_brief,omitempty"` // the task writes UI files
 }
 
 var reTaskPacket = regexp.MustCompile(`^tk_[0-9A-Z]{20}$`)
@@ -99,7 +106,14 @@ func (h *handle) createTaskPacket(t Task, wave, attempt int, from, reason, fix s
 	deadline := h.e.Now().UTC().Add(h.builderDeadline())
 	p := &TaskPacket{Schema: "ship.packet.task/1", ID: ids.New("tk"), Item: h.st.Item, Task: t.ID, Attempt: attempt, Wave: wave,
 		Goal: t.Title, Request: h.st.Request, Worktree: taskWorktree(h.st.Root, h.st.Item, t.ID), Writes: t.Writes,
-		Deadline: deadline, Heartbeat: int(h.heartbeat() / time.Minute), Fix: fix, Brief: h.charter.BriefOn()}
+		Deadline: deadline, Heartbeat: int(h.heartbeat() / time.Minute), Fix: fix, Brief: h.charter.BriefOn(),
+		Consumes: t.Consumes, Produces: t.Produces}
+	p.Constraints, p.DesignRanges, p.SpecLines = h.packetSpecContext(t)
+	for _, w := range t.Writes {
+		if isUIPath(w, h.charter.UI) {
+			p.UIBrief = true
+		}
+	}
 	for _, id := range t.Criteria {
 		for _, c := range h.st.Criteria {
 			if c.ID == id {
@@ -275,11 +289,29 @@ func RenderTaskPacket(p *TaskPacket) string {
 	if len(p.Likely) > 0 {
 		fmt.Fprintf(&s, "\n## Start with\n%s\n", strings.Join(p.Likely, ", "))
 	}
-	if p.Standards != "" {
-		fmt.Fprintf(&s, "\n## Project standards\n%s\n", p.Standards)
+	if len(p.Consumes) > 0 {
+		fmt.Fprintf(&s, "\n## Consumes (from earlier tasks)\n- %s\n", strings.Join(p.Consumes, "\n- "))
+	}
+	if len(p.Produces) > 0 {
+		fmt.Fprintf(&s, "\n## Produces (for later tasks)\n- %s\n", strings.Join(p.Produces, "\n- "))
+	}
+	if len(p.Constraints) > 0 {
+		fmt.Fprintf(&s, "\n## Global constraints\n- %s\n", strings.Join(p.Constraints, "\n- "))
+	}
+	if len(p.DesignRanges) > 0 {
+		fmt.Fprintf(&s, "\n## Read only these design lines\n- %s\n", strings.Join(p.DesignRanges, "\n- "))
+	}
+	if len(p.SpecLines) > 0 {
+		fmt.Fprintf(&s, "\n## Spec lines your criteria cover\n- %s\n", strings.Join(p.SpecLines, "\n- "))
 	}
 	if p.Brief {
 		s.WriteString("\n## " + strings.TrimRight(string(assets.Brief), "\n") + "\n")
+	}
+	if p.UIBrief {
+		s.WriteString("\n## " + strings.TrimRight(string(assets.UIBrief), "\n") + "\n")
+	}
+	if p.Standards != "" {
+		fmt.Fprintf(&s, "\n## Project standards\n%s\n", p.Standards)
 	}
 	if p.Fix != "" {
 		fmt.Fprintf(&s, "\n## Why this attempt\n%s\n", p.Fix)

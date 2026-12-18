@@ -30,3 +30,9 @@ var Builder []byte
 //
 //go:embed brief/builder-brief.md
 var Brief []byte
+
+// UIBrief is the condensed UI rulebook, added to a Builder's packet only when the task
+// writes UI files (0.3.5).
+//
+//go:embed brief/ui-brief.md
+var UIBrief []byte
