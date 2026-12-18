@@ -80,7 +80,7 @@ const (
 )
 
 // Format is the exact shape the engine accepts, shown with a refusal.
-const Format = `parts=[{id:"P1", title:<=80 chars, goal:<=400, sections:["S2"], accept:[<=12 lines quoted from the spec], depends_on:["P0"], risk:routine|standard|sensitive, tasks:[{id:"T1", title:<=80, writes:["src/a.go"], consumes:[], produces:[], depends_on:["T0"], design:["Data model"], criteria:[{id:"AC1", expect, check:<command>, cwd, covers:[1]}]}]}] context=["S2"] questions=[{id:"Q1", text:<=300, line:<spec line of a marker>, assume:<=300 (your default; leave out to ask the user), blocks:["P2"]}] constraints=[<=20 lines of <=200 chars] done_checks=[{name, command, cwd}]`
+const Format = `Valid JSON objects with quoted keys, for example parts=[{"id":"P1","title":"Cart","goal":"Add items to a cart","sections":["S3"],"accept":["Items can be added"],"depends_on":[],"risk":"routine","tasks":[{"id":"T1","title":"Cart model","writes":["src/cart.ts"],"design":["Data model"],"criteria":[{"id":"AC1","expect":"items can be added","check":"npm test -- cart","covers":[1]}]}]}] context=["S2"] questions=[{"id":"Q1","text":"Max items?","line":8,"assume":"10","blocks":["P1"]}] done_checks=[{"name":"test","command":"npm test"}] constraints=["Stack: …"]. Limits: title<=80, goal<=400, accept<=12 lines quoted from the spec, text and assume<=300 (leave assume out to ask the user), constraints<=20 lines of <=200 chars.`
 
 var (
 	rePart    = regexp.MustCompile(`^P[0-9]{1,3}$`)

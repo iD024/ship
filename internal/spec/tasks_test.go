@@ -81,12 +81,12 @@ func TestMergeCarriesConstraintsAndDoneChecks(t *testing.T) {
 }
 
 func TestFormatShowsTaskShape(t *testing.T) {
-	for _, w := range []string{"tasks:[{id:", "covers:[", "constraints=[", "done_checks=[", "writes:["} {
+	for _, w := range []string{`"tasks":[{"id":`, `"covers":[`, "constraints=[", "done_checks=[", `"writes":[`} {
 		if !strings.Contains(Format, w) {
 			t.Fatalf("Format lacks %q:\n%s", w, Format)
 		}
 	}
-	if !strings.HasPrefix(Format, "parts=[{id:") {
+	if !strings.Contains(Format, `parts=[{"id":`) {
 		t.Fatal("prefix kept")
 	}
 }

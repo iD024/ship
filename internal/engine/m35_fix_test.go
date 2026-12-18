@@ -153,3 +153,116 @@ func TestM35CompleteSpecNoticesDeletedCode(t *testing.T) {
 		t.Fatalf("still reports it as built:\n%s", msg)
 	}
 }
+
+// 0.3.5 fix (second ship-bench run): Gemini copied the shorthand of the intake's
+// instruction (parts=[{id:"P1",title,goal,…}]) into its arguments, and 8 records were
+// refused before it wrote real JSON. The examples SHIP shows are valid JSON that the
+// engine accepts as they are.
+func TestM35IntakeExamplesAreValidJSON(t *testing.T) {
+	s := &State{SpecSrc: &specSource{Bytes: 1000}}
+	for name, text := range map[string]string{"next": intakeNext(s), "format": spec.Format} {
+		i := strings.Index(text, `parts=[`)
+		if i < 0 {
+			t.Fatalf("%s: no parts example:\n%s", name, text)
+		}
+		var parts []spec.Part
+		d := json.NewDecoder(strings.NewReader(text[i+len("parts="):]))
+		d.DisallowUnknownFields()
+		if err := d.Decode(&parts); err != nil || len(parts) != 1 || len(parts[0].Tasks) != 1 || len(parts[0].Tasks[0].Criteria) != 1 {
+			t.Fatalf("%s: example isn't valid JSON for spec.Part (%v):\n%s", name, err, text)
+		}
+	}
+}
+
+// A refusal for arguments that arrived as bare strings or true says the call's JSON was
+// malformed, instead of only quoting Go's decoder.
+func TestM35MalformedSpecArgsSayWhy(t *testing.T) {
+	repo := specRepo(t)
+	e := newEngine(t, t.TempDir())
+	item, _ := specIntake(t, e, repo)
+	for _, raw := range []string{`["{command:","name:","npm test","}"]`, `[true]`} {
+		_, err := e.Record(ctx, RecordInput{Item: item, Kind: "spec", DoneChecks: json.RawMessage(raw)})
+		if err == nil || !strings.Contains(err.Error(), "not JSON objects") {
+			t.Fatalf("%s: %v", raw, err)
+		}
+	}
+}
+
+// The intake records its design before it asks, so the one message the user sees shows
+// the proposed design and plan with the questions, and "just build it" can be the yes.
+func TestM35IntakeAsksWithTheProposedDesign(t *testing.T) {
+	repo := specRepo(t)
+	e := newEngine(t, t.TempDir())
+	item, _ := specIntake(t, e, repo)
+	recordSpec(t, e, item, shopParts, []string{"S2"}, shopQuestion)
+	if next := intakeNext(intakeState(t, e, item)); !strings.HasPrefix(next, "Record the design now") {
+		t.Fatalf("design comes before the questions:\n%s", next)
+	}
+	if _, err := e.Record(ctx, RecordInput{Item: item, Kind: "design", Text: testDesign}); err != nil {
+		t.Fatal(err)
+	}
+	next := intakeNext(intakeState(t, e, item))
+	for _, want := range []string{"proposed design and plan", "docs/ship/shop-design.md", "docs/ship/shop-plan.md", "Q1", "just build it", "no ref"} {
+		if !strings.Contains(next, want) {
+			t.Fatalf("missing %q in:\n%s", want, next)
+		}
+	}
+	// "just build it": the answer, then the same words as the yes, then finish.
+	if _, err := e.Record(ctx, RecordInput{Item: item, Kind: "decision", Source: "user_chat", Ref: "Q1", Text: "just build it"}); err != nil {
+		t.Fatal(err)
+	}
+	yes(t, e, item)
+	if r := finish(t, e, item); r.Status != StAnswered {
+		t.Fatalf("%+v", r)
+	}
+}
+
+// The ship-bench "fresh start" resumed an empty intake from an earlier conversation
+// (its finish had been refused and the Lead had moved on). An intake with nothing in it
+// whose session is gone is closed and a new one starts; one with a plan, or one held by
+// this session, is resumed.
+func TestM35StaleEmptyIntakeIsReplaced(t *testing.T) {
+	repo := specRepo(t)
+	home := t.TempDir()
+	old := newEngine(t, home)
+	stale, _ := specIntake(t, old, repo)
+	if _, err := old.Record(ctx, RecordInput{Item: stale, Kind: "blocker", Text: "tool schema bug"}); err != nil {
+		t.Fatal(err)
+	}
+	// The same session asking again resumes it.
+	if b, _ := old.Start(ctx, StartInput{Project: repo, Spec: "docs/shop.md"}); reItem.FindString(b) != stale {
+		t.Fatalf("same session:\n%s", b)
+	}
+	expire(t, old, stale)
+	e := newEngine(t, home)
+	b, err := e.Start(ctx, StartInput{Project: repo, Spec: "docs/shop.md"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fresh := reItem.FindString(b)
+	if fresh == stale || !strings.Contains(b, "Closed "+stale) {
+		t.Fatalf("not replaced:\n%s", b)
+	}
+	if st := intakeState(t, e, stale); st.Status != StCancelled {
+		t.Fatalf("old intake %s", st.Status)
+	}
+	// An intake with a plan is work: a new session resumes it.
+	recordSpec(t, e, fresh, shopParts, []string{"S2"}, shopQuestion)
+	expire(t, e, fresh)
+	e2 := newEngine(t, home)
+	if b, _ := e2.Start(ctx, StartInput{Project: repo, Spec: "docs/shop.md"}); reItem.FindString(b) != fresh {
+		t.Fatalf("planned intake not resumed:\n%s", b)
+	}
+}
+
+// expire ends e's lease on item, as a closed conversation's would after 30 minutes.
+func expire(t *testing.T, e *Engine, item string) {
+	t.Helper()
+	h, err := e.open(item, true, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := h.log.Release(h.w); err != nil {
+		t.Fatal(err)
+	}
+}

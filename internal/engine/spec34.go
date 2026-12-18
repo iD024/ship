@@ -350,12 +350,59 @@ func (e *Engine) startSpec(ctx context.Context, in StartInput) (string, error) {
 		if in.Part != "" {
 			return "", fmt.Errorf("part %s: the intake %s for %s is still open; finish it first (ship_finish)", in.Part, latest.Item, rel)
 		}
+		if e.staleEmptyIntake(latest) {
+			if err := e.closeStaleIntake(latest.Item); err != nil {
+				return "", err
+			}
+			out, err := e.startIntake(ctx, in, root, pid, created, rel, abs, v)
+			if err != nil {
+				return "", err
+			}
+			return out + fmt.Sprintf("\nClosed %s: an empty intake from an earlier conversation (nothing was planned, designed or answered in it).\n", latest.Item), nil
+		}
 		return e.resume(ctx, latest.Item, in.Takeover)
 	}
 	if v, err = e.syncPlanFile(ctx, pid, v); err != nil {
 		return "", err
 	}
 	return e.startPart(ctx, in, v)
+}
+
+// staleEmptyIntake reports whether an open intake can be closed and replaced instead of
+// resumed (0.3.5 fix): nothing was planned, designed or answered in it, and the session
+// that held it is gone. On ship-bench a "fresh start" resumed such an intake, with its old
+// blocker, because its finish had been refused and the Lead had moved on.
+func (e *Engine) staleEmptyIntake(st *State) bool {
+	if len(st.SpecPlan.Parts)+len(st.SpecPlan.Questions) > 0 || st.SpecDesign != nil {
+		return false
+	}
+	for _, n := range st.Notes {
+		if n.Source == "user_chat" || n.Source == "user_cli" {
+			return false
+		}
+	}
+	_, dir, err := e.findItem(st.Item)
+	if err != nil {
+		return false
+	}
+	lg, err := record.Open(dir, st.Item)
+	if err != nil {
+		return false
+	}
+	le, err := lg.CurrentLease()
+	if err != nil {
+		return false
+	}
+	return le == nil || le.Session != e.Session && !le.Live(e.Now())
+}
+
+func (e *Engine) closeStaleIntake(item string) error {
+	h, err := e.open(item, true, false)
+	if err != nil {
+		return err
+	}
+	defer h.log.Release(h.w)
+	return h.append("status", "", map[string]string{"status": StCancelled, "summary": "superseded: an empty intake from an earlier conversation; ship_start(spec) started a new one"})
 }
 
 func (e *Engine) startIntake(ctx context.Context, in StartInput, root, pid string, created []string, rel, abs string, v *specView) (string, error) {
@@ -583,16 +630,19 @@ func intakeNext(s *State) string {
 		} else {
 			read = fmt.Sprintf("Read the spec (%s) section by section from the outline, then the repo, recording parts as you go.", kb(s.SpecSrc.Bytes))
 		}
-		return read + ` Record parts with their tasks: ship_record(kind=spec, parts=[{id:"P1",title,goal,sections:["S2"],accept:[spec lines],depends_on:[],risk,tasks:[{id:"T1",title,writes:[files],criteria:[{id:"AC1",expect,check,covers:[accept line numbers]}]}]}], context=["S2"], questions=[{id:"Q1",text,line,assume,blocks:["P2"]}], constraints=[stack, layout, test and lint commands], done_checks=[{name,command}]), over as many calls as you like. Every accept line must be covered by a criterion. context = the few sections every part needs (<=25% of the spec). A section includes its subsections. Give every marker a question (line=N). Then ask the user the questions without assume, all at once with your pick for each, and end your turn; record each answer: ship_record(kind=decision, source=user_chat, ref=Q1, text=<their words>). If they say just build it, set assume instead.`
+		return read + ` Record parts with their tasks, one part per call, as valid JSON (quoted keys): ship_record(kind=spec, parts=[{"id":"P1","title":"…","goal":"…","sections":["S3"],"accept":["<spec line>"],"depends_on":[],"risk":"routine","tasks":[{"id":"T1","title":"…","writes":["src/a.ts"],"criteria":[{"id":"AC1","expect":"…","check":"<command>","covers":[1]}]}]}]); and once: context=["S2"], questions=[{"id":"Q1","text":"…","line":8,"assume":"…","blocks":["P2"]}], constraints=["stack, layout, test and lint commands"], done_checks=[{"name":"test","command":"…"}]. Every accept line must be covered by a criterion. context = the few sections every part needs (<=25% of the spec). A section includes its subsections. Give every marker a question (line=N). Then record the design, then ask.`
 	}
 	if probs := planProblems(context.Background(), s.Root, s.SpecPlan, s.SpecSrc.outline()); len(probs) > 0 {
 		return "The plan can't be finished yet: " + firstWords(probs, 3) + ". Fix with ship_record(kind=spec, …)."
 	}
-	if open := openQuestions(s); len(open) > 0 {
-		return "Ask the user " + strings.Join(open, ", ") + " (no assume) once, in chat, all together, each with your recommended answer, and end your turn; record each answer with ship_record(kind=decision, source=user_chat, ref=Qn, text=<their words>). If they say just build it, record that as the answer."
-	}
+	// 0.3.5 fix: the design comes before the questions, so the user sees the proposed
+	// design and plan with them, and "just build it" can be the one yes.
 	if s.SpecDesign == nil {
-		return "Record the design: ship_record(kind=design, text=<Markdown, up to 24 KiB: stack, architecture, data model, decisions with the user's answers, non-goals; its ## headings are the names tasks cite in design:[…]>)."
+		return "Record the design now, taking your recommended answer to any open question: ship_record(kind=design, text=<Markdown, up to 24 KiB: stack, architecture, data model, decisions, non-goals; its ## headings are the names tasks cite in design:[…]>)."
+	}
+	if open := openQuestions(s); len(open) > 0 {
+		design, plan := specFilePaths(s.Spec)
+		return fmt.Sprintf("Write the user one message and end your turn: a summary of about 10 lines of the proposed design and plan (stack, parts with task counts, done checks; written to %s and %s when the plan is agreed), then %s (no assume) all together, each with your recommended answer, and that \"just build it\" accepts them and starts the build. Record each answer: ship_record(kind=decision, source=user_chat, ref=Qn, text=<their words>); \"just build it\" answers every question. If they accepted all, record their words once more with no ref (the one yes) and ship_finish. If an answer changes the design or plan, record the change, then show the new summary for the one yes.", design, plan, strings.Join(open, ", "))
 	}
 	if specYes(s) == nil {
 		return "Show the user a summary of about 10 lines (parts with task counts, constraints, proposed done checks, the decisions) and ask for one yes; end your turn. Then record it: ship_record(kind=decision, source=user_chat, text=<their words>), with no ref. \"just build it\" counts. Any later plan or design change needs a new yes. Then ship_finish."
@@ -659,19 +709,19 @@ func (e *Engine) recordSpec(ctx context.Context, h *handle, in RecordInput) (str
 		return "", fmt.Errorf("spec: "+f+"\nFormat: "+spec.Format, a...)
 	}
 	var add spec.Plan
-	if len(bytes.TrimSpace(in.Parts)) > 0 {
-		if err := strictJSON(in.Parts, &add.Parts); err != nil {
-			return fail("parts: %v", err)
+	for _, f := range []struct {
+		name string
+		raw  json.RawMessage
+		dst  any
+	}{{"parts", in.Parts, &add.Parts}, {"questions", in.Questions, &add.Questions}, {"done_checks", in.DoneChecks, &add.DoneChecks}} {
+		if len(bytes.TrimSpace(f.raw)) == 0 {
+			continue
 		}
-	}
-	if len(bytes.TrimSpace(in.Questions)) > 0 {
-		if err := strictJSON(in.Questions, &add.Questions); err != nil {
-			return fail("questions: %v", err)
-		}
-	}
-	if len(bytes.TrimSpace(in.DoneChecks)) > 0 {
-		if err := strictJSON(in.DoneChecks, &add.DoneChecks); err != nil {
-			return fail("done_checks: %v", err)
+		if err := strictJSON(f.raw, f.dst); err != nil {
+			if notObjects(f.raw) {
+				return fail("%s: the elements arrived as %s, not JSON objects: the call's arguments weren't valid JSON (keys must be quoted, every key needs a value). Send real objects, one part per call", f.name, clip(string(f.raw), 80))
+			}
+			return fail("%s: %v", f.name, err)
 		}
 	}
 	add.Context = in.Context
@@ -716,6 +766,21 @@ func strictJSON(raw json.RawMessage, v any) error {
 		return decodeStrict(alt, v)
 	}
 	return err
+}
+
+// notObjects reports whether raw is an array none of whose elements is an object: what a
+// client sends when the model's arguments weren't valid JSON.
+func notObjects(raw []byte) bool {
+	var elems []json.RawMessage
+	if json.Unmarshal(raw, &elems) != nil || len(elems) == 0 {
+		return false
+	}
+	for _, e := range elems {
+		if t := bytes.TrimSpace(e); len(t) > 0 && t[0] == '{' {
+			return false
+		}
+	}
+	return true
 }
 
 func decodeStrict(raw []byte, v any) error {

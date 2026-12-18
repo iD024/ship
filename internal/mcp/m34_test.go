@@ -36,7 +36,7 @@ func TestSpecIntakeAndPartOverMCP(t *testing.T) {
 	}
 	// A malformed part is refused with the exact format; nothing is recorded.
 	bad := c.tool("ship_record", map[string]any{"item": item, "kind": "spec", "parts": []any{map[string]any{"id": "one", "title": "t", "goal": "g", "sections": []any{"S2"}}}})
-	if !strings.Contains(bad, "Error:") || !strings.Contains(bad, "Format: parts=[{id:") {
+	if !strings.Contains(bad, "Error:") || !strings.Contains(bad, "Format: Valid JSON") {
 		t.Fatalf("refusal: %s", bad)
 	}
 	out := c.tool("ship_record", map[string]any{"item": item, "kind": "spec",

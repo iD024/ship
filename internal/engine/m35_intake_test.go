@@ -463,7 +463,7 @@ func TestIntakeBriefingHasSkillsAndOverrideLine(t *testing.T) {
 			t.Fatalf("missing %q in:\n%s", want, b)
 		}
 	}
-	if !strings.Contains(b, "ship_record(kind=spec") || !strings.Contains(b, "tasks:[") {
+	if !strings.Contains(b, "ship_record(kind=spec") || !strings.Contains(b, `"tasks":[`) {
 		t.Fatalf("the first instruction names the task shape:\n%s", b)
 	}
 	if i := strings.LastIndex(b, "Next: "); len(b[i:]) > 1000 {
@@ -489,16 +489,17 @@ func TestIntakeNextWalksTheFlow(t *testing.T) {
 		t.Fatalf("no parts:\n%s", n)
 	}
 	recordSpec(t, e, item, shopParts, []string{"S2"}, shopQuestion)
-	if n := next(); !strings.Contains(n, "Q1") || !strings.Contains(n, "recommended") || !strings.Contains(n, "end your turn") {
-		t.Fatalf("questions come as one batch with picks:\n%s", n)
-	}
-	if _, err := e.Record(ctx, RecordInput{Item: item, Kind: "decision", Source: "user_chat", Ref: "Q1", Text: "ten"}); err != nil {
-		t.Fatal(err)
-	}
+	// 0.3.5 fix: the design is recorded before the questions, which come with it.
 	if n := next(); !strings.Contains(n, "kind=design") {
 		t.Fatalf("design next:\n%s", n)
 	}
 	if _, err := e.Record(ctx, RecordInput{Item: item, Kind: "design", Text: testDesign}); err != nil {
+		t.Fatal(err)
+	}
+	if n := next(); !strings.Contains(n, "Q1") || !strings.Contains(n, "recommended") || !strings.Contains(n, "end your turn") || !strings.Contains(n, "proposed design and plan") {
+		t.Fatalf("questions come as one batch with picks and the design:\n%s", n)
+	}
+	if _, err := e.Record(ctx, RecordInput{Item: item, Kind: "decision", Source: "user_chat", Ref: "Q1", Text: "ten"}); err != nil {
 		t.Fatal(err)
 	}
 	if n := next(); !strings.Contains(n, "one yes") || !strings.Contains(n, "end your turn") || !strings.Contains(n, "no ref") {

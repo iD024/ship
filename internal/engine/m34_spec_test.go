@@ -106,7 +106,7 @@ func TestSpecIntakeStartReturnsOutline(t *testing.T) {
 		"Open markers (1)",
 		"L8: Add items. TBD: max items.",
 		"ship_record(kind=spec",
-		"ref=Q1",
+		"Then record the design, then ask.",
 	} {
 		if !strings.Contains(b, want) {
 			t.Fatalf("missing %q in:\n%s", want, b)
@@ -210,7 +210,7 @@ func TestRecordSpecMergesAndRefusesBadFormat(t *testing.T) {
 		"bad question":  {Item: item, Kind: "spec", Questions: rawJSON(t, []obj{{"id": "Q1", "text": ""}})},
 	} {
 		_, err := e.Record(ctx, in)
-		if err == nil || !strings.Contains(err.Error(), "Format: parts=[{id:") {
+		if err == nil || !strings.Contains(err.Error(), "Format: Valid JSON") {
 			t.Errorf("%s: want a refusal that shows the format, got %v", name, err)
 		}
 	}

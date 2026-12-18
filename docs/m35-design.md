@@ -168,3 +168,17 @@ and the one commit command `ship commit --spec <path>`.
 - A Builder replying NO TOOLS is Antigravity starting the subagent before its MCP server is
   connected (the server answers `initialize` at once). Unchanged: the free re-invoke and the
   `ship stats` slow-start count already handle it.
+
+## Fixes from the second ship-bench run
+
+- The intake records its design before it asks. The one message the user sees has a short
+  proposed design and plan (and where the design and plan files will go) with the
+  questions, and "just build it" answers them and is the one yes. Before, the questions came
+  first with no word about the design, so the run looked like 0.3.4.
+- The examples in the intake instruction and the refusal format are valid JSON. Gemini had
+  copied the old shorthand (`{id:"P1",title,goal,…}`) into its arguments: 8 of 14
+  `ship_record` calls arrived as `["{command:", …]` or `[true]`. Such a refusal now says
+  the call's JSON was malformed, and the instruction asks for one part per call.
+- An open intake with nothing planned, designed or answered, whose session is gone, is
+  cancelled and replaced by a new one instead of resumed. One with a plan, or held by this
+  session, is resumed as before.
