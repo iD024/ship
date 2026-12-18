@@ -101,10 +101,16 @@ func skillsFor(s *State, candidates []string) []string {
 	case "debug":
 		names = append(names, "systematic-debugging")
 	case "build":
-		if len(s.Criteria) == 0 && latestUserDecision(s) == nil {
+		// 0.3.5: a spec part never brainstorms: the spec, the design and the user's
+		// answers are its design.
+		if len(s.Criteria) == 0 && latestUserDecision(s) == nil && s.SpecRole != "part" {
 			names = append(names, "brainstorming")
 		}
 	case "design":
+		names = append(names, "brainstorming", "writing-plans")
+	}
+	// 0.3.5: a spec intake brainstorms and plans, once: until its design is recorded.
+	if s.SpecRole == "intake" && s.SpecDesign == nil {
 		names = append(names, "brainstorming", "writing-plans")
 	}
 	// M2.8: UI skills for Build only. A Debug restores behaviour; in the 0.2.7 runs the

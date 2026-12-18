@@ -86,7 +86,7 @@ func nextAction(s *State, c policy.Charter, snap string) string {
 		// M2.7: one design ask, then criteria. The test runs showed the design question
 		// asked twice around a status lookup; the next action now matches the skill.
 		if s.SpecRole == "part" {
-			return record + " Take them from the part's acceptance lines (Spec part section above); the spec is the design, so ask the user only about a question marked OPEN."
+			return record + " Take them from the part's acceptance lines and tasks (Spec part section above). The spec, the design and the user's answers are the design: don't ask again; ask only about a question marked OPEN."
 		}
 		if d := latestUserDecision(s); d != nil {
 			return "The user's agreement is recorded (\"" + clip(d.Text, 120) + "\"). Don't ask again: " + record

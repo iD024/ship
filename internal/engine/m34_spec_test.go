@@ -50,7 +50,7 @@ func recordSpec(t *testing.T, e *Engine, item string, parts []obj, context []str
 	t.Helper()
 	in := RecordInput{Item: item, Kind: "spec", Context: context}
 	if parts != nil {
-		in.Parts = rawJSON(t, parts)
+		in.Parts = rawJSON(t, withTasks(parts))
 	}
 	if questions != nil {
 		in.Questions = rawJSON(t, questions)
@@ -74,6 +74,7 @@ func planned(t *testing.T, e *Engine, repo string, answered bool) (intake string
 			t.Fatal(err)
 		}
 	}
+	designAndYes(t, e, intake)
 	r, handoff, err := e.Finish(ctx, FinishInput{Item: intake, Summary: "planned"})
 	if err != nil || r.Status != StAnswered {
 		t.Fatalf("finish intake: %v %+v", err, r)
@@ -112,7 +113,7 @@ func TestSpecIntakeStartReturnsOutline(t *testing.T) {
 		}
 	}
 	next := b[strings.LastIndex(b, "Next: "):]
-	if len(next) > 900 {
+	if len(next) > 1000 {
 		t.Fatalf("the intake instruction is %d bytes; it is paid for in every briefing", len(next))
 	}
 	if strings.Contains(b, "Done checks") || strings.Contains(b, "Likely files") {
@@ -257,7 +258,7 @@ func TestIntakeFinishRefusedUntilPlanIsComplete(t *testing.T) {
 	recordSpec(t, e, item, []obj{{"id": "P2", "title": "Checkout", "goal": "g", "sections": []string{"S9"}}}, nil, nil)
 	requireMissing(t, finish(t, e, item), "section S9 is not in the spec outline")
 	recordSpec(t, e, item, shopParts[1:2], nil, nil)
-	if r = finish(t, e, item); r.Status != StAnswered {
+	if r = finishIntake(t, e, item); r.Status != StAnswered {
 		t.Fatalf("a complete plan finishes: %+v", r)
 	}
 	// Finished: more plan records are refused, and the item is ANSWERED to older binaries.
@@ -271,6 +272,7 @@ func TestSpecPlannedResultAndStartsFirstReadyPart(t *testing.T) {
 	e := newEngine(t, t.TempDir())
 	intake, _ := specIntake(t, e, repo)
 	recordSpec(t, e, intake, shopParts, []string{"S2"}, shopQuestion)
+	designAndYes(t, e, intake)
 	r, handoff, err := e.Finish(ctx, FinishInput{Item: intake, Summary: "planned"})
 	if err != nil || r.Status != StAnswered {
 		t.Fatal(err, r)
@@ -405,7 +407,7 @@ func TestAssumeDecidesAQuestion(t *testing.T) {
 	intake, _ := specIntake(t, e, repo)
 	q := []obj{{"id": "Q1", "text": "How many items?", "line": 8, "assume": "100", "blocks": []string{"P1"}}}
 	recordSpec(t, e, intake, shopParts, nil, q)
-	r := finish(t, e, intake)
+	r := finishIntake(t, e, intake)
 	if r.Status != StAnswered || strings.Contains(r.Spec, "Open questions") || !strings.Contains(r.Spec, "Next part: P1 Cart") {
 		t.Fatalf("an assumed question isn't open:\n%s", r.Spec)
 	}
@@ -511,7 +513,7 @@ func TestReadyForReviewDependencyStartsWithWarning(t *testing.T) {
 		{"id": "P2", "title": "Checkout", "goal": "g", "sections": []string{"S4"}, "depends_on": []string{"P1"}},
 	}
 	recordSpec(t, e, intake, parts, nil, []obj{{"id": "Q1", "text": "x", "line": 8, "assume": "y"}})
-	finish(t, e, intake)
+	finishIntake(t, e, intake)
 	b, _ := e.Start(ctx, StartInput{Project: repo, Spec: "docs/shop.md"})
 	p1 := reItem.FindString(b)
 	r := verifyPart(t, e, p1)
@@ -591,6 +593,7 @@ func TestReplanKeepsDonePartsAndShowsPreviousPlan(t *testing.T) {
 	// The new plan keeps P1 and P2, drops P3 and adds P4.
 	parts := []obj{shopParts[0], shopParts[1], {"id": "P4", "title": "Admin", "goal": "Admin screens", "sections": []string{"S6"}, "depends_on": []string{"P1"}}}
 	recordSpec(t, e, intake2, parts, nil, []obj{{"id": "Q1", "text": "x", "line": 8, "assume": "ten"}})
+	designAndYes(t, e, intake2)
 	res, handoff, err := e.Finish(ctx, FinishInput{Item: intake2})
 	if err != nil || res.Status != StAnswered {
 		t.Fatalf("%v %+v", err, res)
@@ -618,7 +621,7 @@ func TestSpecStatusLineAndCLITable(t *testing.T) {
 		t.Fatalf("intake line:\n%s", st)
 	}
 	recordSpec(t, e, intake, shopParts, nil, shopQuestion)
-	finish(t, e, intake)
+	finishIntake(t, e, intake)
 	st, _ = e.Status(ctx, "", repo)
 	if !strings.Contains(st, "spec docs/shop.md: 0/3 parts done; P1 waits on Q1") {
 		t.Fatalf("status line:\n%s", st)
@@ -656,7 +659,7 @@ func TestOlderProjectionIgnoresSpecEvents(t *testing.T) {
 	e := newEngine(t, t.TempDir())
 	intake, _ := specIntake(t, e, repo)
 	recordSpec(t, e, intake, shopParts, nil, shopQuestion)
-	r := finish(t, e, intake)
+	r := finishIntake(t, e, intake)
 	if r.Status != StAnswered {
 		t.Fatalf("%+v", r)
 	}

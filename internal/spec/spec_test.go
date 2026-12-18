@@ -128,7 +128,13 @@ func TestDrift(t *testing.T) {
 }
 
 func part(id string, deps ...string) Part {
-	return Part{ID: id, Title: "t " + id, Goal: "g", Sections: []string{"S1"}, DependsOn: deps}
+	return Part{ID: id, Title: "t " + id, Goal: "g", Sections: []string{"S1"}, DependsOn: deps, Tasks: []Task{task("T1")}}
+}
+
+// task is a minimal valid task with one criterion covering the given accept lines.
+func task(id string, covers ...int) Task {
+	return Task{ID: id, Title: "do " + id, Writes: []string{"src/" + id + ".go"},
+		Criteria: []TaskCriterion{{ID: "AC" + id, Expect: "works", Check: "true", Covers: covers}}}
 }
 
 func TestMergeUpsertsAndKeepsOrder(t *testing.T) {
