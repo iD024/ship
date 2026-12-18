@@ -158,6 +158,11 @@ func (h *handle) regressionGuard(ctx context.Context, res *FinishResult) {
 		if p.Item == st.Item || !p.Created.Before(st.Created) {
 			continue
 		}
+		// 0.3.5 fix: only parts of the current plan. A part a replan dropped (an older
+		// stack, deleted code) has no promise left to keep.
+		if v.planned == nil || v.planned.SpecPlan.Part(p.SpecPart) == nil {
+			continue
+		}
 		if p.Status == StVerified || p.Status == StChecked || p.Status == StReadyForReview {
 			earlier = append(earlier, p)
 		}

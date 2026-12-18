@@ -586,7 +586,7 @@ func crewNext(s *State, c policy.Charter, snap string) string {
 		if len(lead) > 0 {
 			return fmt.Sprintf("Do the lead-first task(s) %s in your checkout first (dependency changes), then start the crew: ship_wave(item=%s).", strings.Join(lead, ", "), s.Item)
 		}
-		return fmt.Sprintf("Start the crew: ship_wave(item=%s). Send each Builder its message, then wait for their replies.", s.Item)
+		return fmt.Sprintf("Setup a task needs that runs a command (flutter create, gradle wrapper, npm install, removing leftover files) is yours: do it with ship_run before ship_wave, since Builders only write their task's files. Then start the crew: ship_wave(item=%s). Send each Builder its message, then wait for their replies. solo=true hands you the whole item, not one task: only when Builders truly can't work.", s.Item)
 	}
 	return fmt.Sprintf("The crew is working: wait for the Builders' replies, then call ship_wave(item=%s).", s.Item)
 }

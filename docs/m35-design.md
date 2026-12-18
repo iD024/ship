@@ -198,3 +198,11 @@ and the one commit command `ship commit --spec <path>`.
 - A replan while the spec's built files are gone is a fresh plan: earlier part items don't
   count for it and ids start again at P1 (the earlier notice had asked for new ids, which
   gave P4–P6).
+- The regression guard reruns only parts of the current plan. A part a replan dropped (an
+  older stack, deleted code) is not guarded; on ship-bench P1–P3 of the deleted Flutter
+  app refused P7 for 9 missing test files.
+- Why the Lead skipped Builders in P4 and P7: both parts began with setup that needs a
+  command (`gradle wrapper`; `flutter create` and removing the old Android scaffold), which
+  Builders can't run, and `ship_wave(solo=true)` hands the Lead the whole item. The crew's
+  start line now says such setup is the Lead's, with `ship_run`, before `ship_wave`, and
+  that solo takes the whole item.

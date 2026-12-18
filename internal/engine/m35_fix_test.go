@@ -329,3 +329,55 @@ func TestM35WaveNeedsTheChecksScripts(t *testing.T) {
 		t.Fatalf("%s", out)
 	}
 }
+
+// 0.3.5 fix (ship-bench P7): the regression guard reran the checks of P1–P3, parts of an
+// older plan whose code had been deleted, and refused P7 for 9 missing test files. Only
+// parts of the current plan are guarded.
+func TestM35GuardOnlyCurrentPlanParts(t *testing.T) {
+	repo := specRepo(t)
+	e := newEngine(t, t.TempDir())
+	planned(t, e, repo, true)
+	b, _ := e.Start(ctx, StartInput{Project: repo, Spec: "docs/shop.md"})
+	p1 := reItem.FindString(b)
+	write(t, repo, "src/p1.txt", "p1\n")
+	setCriterion(t, e, p1, Criterion{ID: "AC1", Expect: "p1 exists", Check: "grep -q p1 src/p1.txt"})
+	run(t, e, p1, "grep -q p1 src/p1.txt", "green", "AC1")
+	if r := finish(t, e, p1); r.Status != StVerified && r.Status != StChecked {
+		t.Fatalf("p1 %+v", r)
+	}
+	// A new plan (another stack) without P1; P1's code changes beyond its check.
+	write(t, repo, "src/p1.txt", "rewritten\n")
+	r, err := e.Start(ctx, StartInput{Project: repo, Spec: "docs/shop.md", Replan: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	intake := reItem.FindString(r)
+	recordSpec(t, e, intake, []obj{{"id": "P4", "title": "Cart again", "goal": "Add items", "sections": []string{"S3"}, "accept": []string{"Items can be added"}}},
+		[]string{"S2"}, []obj{{"id": "Q1", "text": "Max items?", "line": 8, "assume": "ten"}})
+	designAndYes(t, e, intake)
+	if res, _, err := e.Finish(ctx, FinishInput{Item: intake}); err != nil || res.Status != StAnswered {
+		t.Fatalf("%v %+v", err, res)
+	}
+	c, _ := e.Start(ctx, StartInput{Project: repo, Spec: "docs/shop.md"})
+	p4 := reItem.FindString(c)
+	if res := verifyPart(t, e, p4); res.Status != StVerified && res.Status != StChecked {
+		t.Fatalf("P4 refused for a part of the old plan: %+v", res.Missing)
+	}
+}
+
+// 0.3.5 fix (ship-bench P4 and P7): both parts lost their crew because the first task
+// needed a command (gradle wrapper, flutter create, removing leftovers) that Builders
+// can't run, and the Lead's only way out was solo=true, which takes the whole part. The
+// crew's start line says that setup is the Lead's, before ship_wave.
+func TestM35CrewStartSaysSetupIsTheLeads(t *testing.T) {
+	f := newCrew(t, crewRepoWithRole(t), crewCriteria(), crewTasks())
+	for _, c := range crewCriteria() {
+		run(t, f.e, f.item, c.Check, "red", c.ID)
+	}
+	n := NextAction(f.state(t), policyOf(t, f.repo), "")
+	for _, want := range []string{"start the crew: ship_wave", "flutter create", "before ship_wave", "solo"} {
+		if !strings.Contains(n, want) {
+			t.Fatalf("missing %q in:\n%s", want, n)
+		}
+	}
+}
