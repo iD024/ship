@@ -2,6 +2,7 @@
 package policy
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"os"
@@ -58,8 +59,27 @@ type Charter struct {
 	Preset string `json:"preset,omitempty"`
 	// Spec holds spec-intake options (0.3.5).
 	Spec struct {
-		PauseBetweenParts bool `json:"pause_between_parts,omitempty"`
+		PauseBetweenParts bool   `json:"pause_between_parts,omitempty"`
+		Commit            string `json:"commit,omitempty"` // 0.3.6: "branch" (default) or "off"
+		Runner            string `json:"runner,omitempty"` // 0.3.6: "pump" (default) or "lead"
 	} `json:"spec,omitzero"`
+	Conduct struct {
+		FixAttempts *int `json:"fix_attempts,omitempty"` // automatic fix steps per failure point, 0-2, default 1
+	} `json:"conduct,omitzero"`
+}
+
+// SpecCommit is "branch" (default: parts are committed to a ship branch) or "off".
+func (c Charter) SpecCommit() string { return cmp.Or(c.Spec.Commit, "branch") }
+
+// SpecRunner is "pump" (default: a script calls ship_next) or "lead".
+func (c Charter) SpecRunner() string { return cmp.Or(c.Spec.Runner, "pump") }
+
+// FixAttempts is the automatic fix steps per failure point (default 1).
+func (c Charter) FixAttempts() int {
+	if c.Conduct.FixAttempts == nil {
+		return 1
+	}
+	return *c.Conduct.FixAttempts
 }
 
 // BriefOn reports whether Builders (and a solo Lead's plan result) get the builder brief.
@@ -180,6 +200,9 @@ func Parse(b []byte) (Charter, error) {
 		if c.Brief != "" && c.Brief != "on" && c.Brief != "off" {
 			return c, errors.New(`.ship/charter.json "brief" must be "on" or "off"`)
 		}
+		if v, r, f := c.Spec.Commit, c.Spec.Runner, c.Conduct.FixAttempts; (v != "" && v != "branch" && v != "off") || (r != "" && r != "pump" && r != "lead") || (f != nil && (*f < 0 || *f > 2)) {
+			return c, errors.New(`.ship/charter.json: spec.commit is "branch" or "off", spec.runner is "pump" or "lead", conduct.fix_attempts is 0 to 2`)
+		}
 	}
 	if c.Sensitive == nil {
 		c.Sensitive = DefaultSensitive
@@ -231,7 +254,7 @@ func (c Charter) RequiresApproval(base Charter) bool {
 		return true
 	}
 	nt, ot := c.Team, base.Team
-	if nt.Builders() > ot.Builders() || nt.DeadlineMin() > ot.DeadlineMin() || nt.HeartbeatMinutes() > ot.HeartbeatMinutes() {
+	if c.FixAttempts() > base.FixAttempts() || nt.Builders() > ot.Builders() || nt.DeadlineMin() > ot.DeadlineMin() || nt.HeartbeatMinutes() > ot.HeartbeatMinutes() {
 		return true
 	}
 	// A shared directory is linked from the checkout into every Builder worktree, so a

@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
+	"regexp"
 	"strings"
 )
 
@@ -242,6 +244,29 @@ func (e *Engine) commitItem(ctx context.Context, item, message string, dryRun bo
 // versions, through a temporary index, on top of from. The working tree is never
 // touched; afterwards the real index is reset to the new commit for those files.
 func commitFromTree(ctx context.Context, root, from, message string, files []string, finish map[string]string) (string, error) {
+	commit, err := buildCommit(ctx, root, from, message, files, finish)
+	if err != nil {
+		return "", err
+	}
+	subject, _, _ := strings.Cut(strings.TrimSpace(message), "\n")
+	if _, err := gitCmdEnv(ctx, root, nil, "update-ref", "-m", "commit: "+subject, "HEAD", commit, from); err != nil {
+		return "", err
+	}
+	// Make the real index agree with the new HEAD for these files. The commit already
+	// exists, so a failure here only leaves a stale index entry.
+	for len(files) > 0 {
+		n := min(len(files), 200)
+		if _, err := gitCmdEnv(ctx, root, nil, append([]string{"reset", "-q", commit, "--"}, files[:n]...)...); err != nil {
+			break
+		}
+		files = files[n:]
+	}
+	return commit, nil
+}
+
+// buildCommit writes the commit object (from's tree with the files at their finish-tree
+// versions) in a temporary index. No ref, index or file changes.
+func buildCommit(ctx context.Context, root, from, message string, files []string, finish map[string]string) (string, error) {
 	dir, err := os.MkdirTemp("", "ship-commit-")
 	if err != nil {
 		return "", err
@@ -279,22 +304,88 @@ func commitFromTree(ctx context.Context, root, from, message string, files []str
 		return "", err
 	}
 	commit, err := gitCmdEnv(ctx, root, nil, "commit-tree", "-p", from, "-m", message, strings.TrimSpace(tree))
-	if err != nil {
-		return "", err
+	return strings.TrimSpace(commit), err
+}
+
+var reNotSlug = regexp.MustCompile(`[^a-z0-9]+`)
+
+// runCommits lists, oldest first, the commits on branch with this run's (and part's) trailer.
+func (h *handle) runCommits(ctx context.Context, branch, run, part string) []string {
+	if h.gitOut(ctx, "rev-parse", "--verify", "-q", "refs/heads/"+branch) == "" {
+		return nil
 	}
-	commit = strings.TrimSpace(commit)
-	subject, _, _ := strings.Cut(strings.TrimSpace(message), "\n")
-	if _, err := gitCmdEnv(ctx, root, nil, "update-ref", "-m", "commit: "+subject, "HEAD", commit, from); err != nil {
-		return "", err
+	args := []string{"log", "--reverse", "--format=%H", "--all-match", "--grep=^Ship-Run: " + run + "$"}
+	if part != "" {
+		args = append(args, "--grep=^Ship-Part: "+part+"$")
 	}
-	// Make the real index agree with the new HEAD for these files. The commit already
-	// exists, so a failure here only leaves a stale index entry.
-	for len(files) > 0 {
-		n := min(len(files), 200)
-		if _, err := gitCmdEnv(ctx, root, nil, append([]string{"reset", "-q", commit, "--"}, files[:n]...)...); err != nil {
-			break
+	return strings.Fields(h.gitOut(ctx, append(args, "refs/heads/"+branch)...))
+}
+
+// shipBranch is ship/<spec file name>, with the run's last six characters added when that
+// branch holds another run's work.
+func (h *handle) shipBranch(ctx context.Context) string {
+	name := path.Base(h.st.Spec)
+	slug := strings.Trim(reNotSlug.ReplaceAllString(strings.ToLower(strings.TrimSuffix(name, path.Ext(name))), "-"), "-")
+	if slug == "" {
+		slug = "spec"
+	}
+	branch, run := "ship/"+slug, h.st.run()
+	if h.gitOut(ctx, "rev-parse", "--verify", "-q", "refs/heads/"+branch) != "" && len(h.runCommits(ctx, branch, run, "")) == 0 {
+		branch += "-" + run[max(0, len(run)-6):]
+	}
+	return branch
+}
+
+// commitToBranch commits the finished part's files on top of the branch tip (the checkout's
+// HEAD for the run's first part). It only moves refs/heads/<branch>; a rerun finds the
+// part's commit by its Ship-Run and Ship-Part trailers.
+func (h *handle) commitToBranch(ctx context.Context, branch, msg string) (string, error) {
+	s, run, part := h.st, h.st.run(), h.st.SpecPart
+	mine := h.runCommits(ctx, branch, run, "")
+	tip := h.gitOut(ctx, "rev-parse", "--verify", "-q", "refs/heads/"+branch)
+	if part == "" || tip != "" && len(mine) == 0 {
+		return "", fmt.Errorf("%s is not a spec part, or %s belongs to another run (use shipBranch)", s.Item, branch)
+	}
+	parent, base := tip, h.gitOut(ctx, "rev-parse", "HEAD")
+	if len(mine) > 0 {
+		base = h.gitOut(ctx, "rev-parse", mine[0]+"^")
+	} else {
+		parent = base
+	}
+	commit := ""
+	if done := h.runCommits(ctx, branch, run, part); len(done) > 0 {
+		commit = done[len(done)-1]
+	} else {
+		files, err := ownFiles(ctx, h, s)
+		if err == nil && len(files) == 0 {
+			err = fmt.Errorf("%s changed no files, so there is nothing to commit", s.Item)
 		}
-		files = files[n:]
+		if err != nil {
+			return "", err
+		}
+		finish, err := treeEntries(ctx, s.Root, s.LastFinish.Tree, files)
+		if err != nil {
+			return "", err
+		}
+		if strings.TrimSpace(msg) == "" {
+			msg = DraftCommitMessage(s)
+		}
+		msg = strings.TrimRight(msg, "\n") + "\n\nShip-Run: " + run + "\nShip-Part: " + part + "\n"
+		out, err := h.effect("branch_commit", map[string]string{"branch": branch, "from": parent, "files": strings.Join(files, "\n")}, func() (map[string]string, error) {
+			c, err := buildCommit(ctx, s.Root, parent, msg, files, finish)
+			if err != nil {
+				return nil, err
+			}
+			_, err = gitCmd(ctx, s.Root, "update-ref", "-m", "ship: part "+part, "refs/heads/"+branch, c, tip)
+			return map[string]string{"commit": c}, err
+		})
+		if err != nil {
+			return "", fmt.Errorf("the commit to %s did not complete: %w. Nothing on your checkout changed", branch, err)
+		}
+		commit = out["commit"]
+	}
+	if bc := h.st.BranchCommit; bc == nil || bc.Commit != commit {
+		return commit, h.append("branch_commit", "", BranchCommit{Branch: branch, Commit: commit, Base: base, Part: part, Run: run})
 	}
 	return commit, nil
 }

@@ -289,6 +289,12 @@ func (h *handle) issueAttempt(ctx context.Context, t Task, n int, from, reason, 
 	}); err != nil {
 		return nil, err
 	}
+	if len(t.Pre) > 0 {
+		var err error
+		if from, err = runTaskPre(ctx, h, t, path); err != nil {
+			return nil, err
+		}
+	}
 	all := 0
 	if h.st.Crew != nil {
 		all, _ = h.st.Crew.AttemptsOf(t.ID)

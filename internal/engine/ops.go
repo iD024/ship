@@ -1168,6 +1168,11 @@ func (e *Engine) Finish(ctx context.Context, in FinishInput) (*FinishResult, str
 	if err != nil {
 		return nil, "", err
 	}
+	return e.finishLocked(ctx, h, in)
+}
+
+// finishLocked is Finish for a caller that holds the item (e.begin) and has it open to write.
+func (e *Engine) finishLocked(ctx context.Context, h *handle, in FinishInput) (*FinishResult, string, error) {
 	if Terminal(h.st.Status) {
 		if err := e.ensureSpecFiles(h); err != nil {
 			return nil, "", fmt.Errorf("the spec files could not be written: %v (call ship_finish again to retry)", err)
@@ -1522,6 +1527,24 @@ func (h *handle) decide(snap snapshot.Snapshot, action, target, reason string) (
 		return "Closed with exception.", h.append("status", snap.ID, map[string]string{"status": StException, "summary": reason})
 	}
 	return "", fmt.Errorf("unknown action %q (review-accept, approve-charter, approve-design, dismiss-finding, waive, lower-risk, extend-budget, unblock, cancel, close-with-exception)", action)
+}
+
+// crewDisclosures: what the Builders' current attempts reported skipping or seeing as risks.
+func crewDisclosures(c *Crew) string {
+	var lines []string
+	if c != nil {
+		for _, a := range c.Attempts {
+			if r := a.Report; r != nil && c.Current(a.Task) == a {
+				if r.Skipped != "" {
+					lines = append(lines, a.Task+" skipped: "+r.Skipped)
+				}
+				if r.Risks != "" {
+					lines = append(lines, a.Task+" risks: "+r.Risks)
+				}
+			}
+		}
+	}
+	return strings.Join(lines, "\n")
 }
 
 // recordDisclosures records the Lead's disclosures when given and new.

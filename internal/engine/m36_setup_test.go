@@ -1,6 +1,8 @@
 package engine
 
 import (
+	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -133,5 +135,110 @@ func TestM36InterfaceOwnersRefuseThePlanAndShowInTheSummary(t *testing.T) {
 	}
 	if out := RenderFinish(r, handoff); !strings.Contains(out, "Interfaces (owner task): CartAPI (P1/T0)") {
 		t.Fatalf("summary:\n%s", out)
+	}
+}
+
+func TestM36PartSetupRunsOnceInTheCheckout(t *testing.T) {
+	repo := partsRepo(t, partsCharter, false)
+	e := newEngine(t, t.TempDir())
+	twoPartSpec(t, e, repo)
+	item, _ := startPartItem(t, e, repo)
+	part := spec.Part{ID: "P1", Setup: []spec.SetupCmd{{Command: "echo run >> setup.log"}, {Command: "mkdir -p gen && echo x > gen/f.txt"}}}
+	for range 2 {
+		withHandle(t, e, item, func(h *handle) {
+			if err := runPartSetup(ctx, h, part); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+	if got := read(t, repo, "setup.log"); got != "run\n" {
+		t.Fatalf("setup ran more than once: %q", got)
+	}
+	st := stateOf(t, e, item)
+	if len(st.SetupRuns) != 2 || !st.SetupRuns[1].OK || st.SetupRuns[1].Index != 1 || st.SetupRuns[0].Part != "P1" {
+		t.Fatalf("setup_run events: %+v", st.SetupRuns)
+	}
+	n := 0
+	for _, r := range st.Runs {
+		if strings.HasPrefix(r.CommandKey, "setup:") && r.Purpose == "check" && r.Verdict == "pass" {
+			n++
+		}
+	}
+	if n != 2 {
+		t.Fatalf("want 2 setup evidence records, got %d of %d", n, len(st.Runs))
+	}
+}
+
+func TestM36PartSetupFailureCarriesTheLast40Lines(t *testing.T) {
+	repo := partsRepo(t, partsCharter, false)
+	e := newEngine(t, t.TempDir())
+	twoPartSpec(t, e, repo)
+	item, _ := startPartItem(t, e, repo)
+	part := spec.Part{ID: "P1", Setup: []spec.SetupCmd{{Command: "seq 1 100; exit 3"}}}
+	for range 2 { // a failure is not marked done: it runs again
+		withHandle(t, e, item, func(h *handle) {
+			err := runPartSetup(ctx, h, part)
+			var f *SetupFailure
+			if !errors.As(err, &f) || f.Command != "seq 1 100; exit 3" {
+				t.Fatalf("want a SetupFailure, got %v", err)
+			}
+			lines := strings.Split(strings.TrimSpace(f.Tail), "\n")
+			if len(lines) != 40 || lines[0] != "61" || lines[39] != "100" {
+				t.Fatalf("tail: %d lines %q..%q", len(lines), lines[0], lines[len(lines)-1])
+			}
+		})
+	}
+	if st := stateOf(t, e, item); len(st.SetupRuns) != 2 || st.SetupRuns[0].OK {
+		t.Fatalf("setup_run events: %+v", st.SetupRuns)
+	}
+}
+
+// A task's pre command runs in its worktree before the Builder starts; its files are on
+// the task branch below the attempt's base, so the Builder's report doesn't list them.
+func TestM36TaskPreRunsInTheWorktreeAndIsTheAttemptBase(t *testing.T) {
+	tasks := crewTasks()
+	tasks[0].Pre = []spec.SetupCmd{{Command: "echo gen > pre.txt"}}
+	f := newCrew(t, crewRepoWithRole(t), crewCriteria(), tasks)
+	pk := invoked(t, f.wave(t, WaveInput{}))
+	st := f.state(t)
+	a, b := st.Crew.Current("t1"), st.Crew.Current("t2")
+	if got := read(t, a.Worktree, "pre.txt"); got != "gen\n" {
+		t.Fatalf("pre.txt in the worktree: %q", got)
+	}
+	if subj := gitOut(t, f.repo, "log", "-1", "--format=%s", a.From); subj != "SHIP pre for t1" {
+		t.Fatalf("the attempt's base is %q", subj)
+	}
+	if gitOut(t, f.repo, "show", a.From+":pre.txt") != "gen" || gitOut(t, f.repo, "rev-parse", a.Branch) != a.From {
+		t.Fatal("pre.txt is not on the task branch at the attempt's base")
+	}
+	if b.From != st.Crew.Waves[0].Base || a.From == b.From {
+		t.Fatalf("a task without pre starts from the wave base: %s %s", b.From, st.Crew.Waves[0].Base)
+	}
+	if n := len(st.SetupRuns); n != 1 || st.SetupRuns[0].Task != "t1" || !st.SetupRuns[0].OK {
+		t.Fatalf("setup_run events: %+v", st.SetupRuns)
+	}
+	// The Builder reports without listing pre.txt, and the wave integrates.
+	f.build(t, pk["t1"], true, map[string]string{"a.txt": "alpha\n"})
+	f.build(t, pk["t2"], true, map[string]string{"b.txt": "beta\n"})
+	if rep := f.state(t).Crew.Current("t1").Report; rep == nil || slices.Contains(rep.Files, "pre.txt") {
+		t.Fatalf("report: %+v", rep)
+	}
+	if out := f.wave(t, WaveInput{}); !strings.Contains(out, "Wave 1 integrated") {
+		t.Fatalf("wave:\n%s", out)
+	}
+	if got := read(t, f.repo, "pre.txt"); got != "gen\n" {
+		t.Fatalf("pre.txt reached the checkout as %q", got)
+	}
+}
+
+// A failing pre stops the attempt with the typed failure.
+func TestM36TaskPreFailure(t *testing.T) {
+	tasks := crewTasks()
+	tasks[0].Pre = []spec.SetupCmd{{Command: "echo boom; exit 2"}}
+	f := newCrew(t, crewRepoWithRole(t), crewCriteria(), tasks)
+	_, err := f.e.Wave(ctx, WaveInput{Item: f.item})
+	var sf *SetupFailure
+	if !errors.As(err, &sf) || sf.Task != "t1" || !strings.Contains(sf.Tail, "boom") {
+		t.Fatalf("want a SetupFailure for t1, got %v", err)
 	}
 }

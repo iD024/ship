@@ -1,18 +1,23 @@
 package engine
 
 import (
+	"cmp"
+	"context"
 	"fmt"
+	"os"
 	"path"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 
+	"github.com/iD024/ship/internal/evidence"
+	"github.com/iD024/ship/internal/ids"
 	"github.com/iD024/ship/internal/spec"
 )
 
 // 0.3.6 section 3.2. Setup (a part's) and pre (a task's) commands are shown in the plan
-// summary, so the owner's one yes approves them; this is what they may not do. Phase 4
-// runs them.
+// summary, so the owner's one yes approves them; this is what they may not do.
 
 // setupDeny is the one deny list: a command matching an entry is refused at plan time.
 var setupDeny = []struct {
@@ -89,4 +94,69 @@ func setupPlanProblems(root string, p spec.Plan) []string {
 		}
 	}
 	return out
+}
+
+// SetupFailure is a setup or pre command that did not pass (Task is empty for setup).
+type SetupFailure struct {
+	Part, Task, Command, Verdict, Tail string
+}
+
+func (f *SetupFailure) Error() string {
+	where := "setup"
+	if f.Task != "" {
+		where = "task " + f.Task + " pre"
+	}
+	return fmt.Sprintf("part %s %s command `%s` failed (%s). Last output:\n%s", f.Part, where, f.Command, f.Verdict, f.Tail)
+}
+
+// runSetupCmd runs one command in root inside an effect and records its evidence (check,
+// key "setup:...") and a setup_run event. A command that doesn't pass is a *SetupFailure.
+func runSetupCmd(ctx context.Context, h *handle, root, part, task string, i int, c spec.SetupCmd) error {
+	var fail *SetupFailure
+	_, err := h.effect("setup", map[string]string{"part": part, "task": task, "index": strconv.Itoa(i), "command": c.Command}, func() (map[string]string, error) {
+		rec, tail, err := runCommandIn(ctx, h.e, h.charter, h.pid, root, h.st.Item, c.Command, c.Cwd, "", "check", c.TimeoutS)
+		if err != nil {
+			return nil, err
+		}
+		rec.CommandKey = "setup:" + rec.CommandKey
+		ok := rec.Verdict == evidence.Pass
+		if !ok {
+			full, _ := os.ReadFile(filepath.Join(h.e.projectDir(h.pid), "blobs", rec.OutputBlob))
+			ls := strings.Split(strings.TrimSpace(cmp.Or(string(full), tail)), "\n")
+			fail = &SetupFailure{part, task, c.Command, rec.Verdict, strings.Join(ls[max(0, len(ls)-40):], "\n")}
+		}
+		if err := h.append("run_finished", rec.Snapshot, map[string]any{"run_id": ids.New("run"), "evidence": rec}); err != nil {
+			return nil, err
+		}
+		return nil, h.append("setup_run", "", SetupRun{Part: part, Task: task, Index: i, Command: c.Command, OK: ok})
+	})
+	if err == nil && fail != nil {
+		err = fail
+	}
+	return err
+}
+
+// runPartSetup runs the part's setup in the checkout, skipping what already ran green.
+func runPartSetup(ctx context.Context, h *handle, part spec.Part) error {
+	for i, c := range part.Setup {
+		if h.st.setupDone(part.ID, "", i) {
+			continue
+		}
+		if err := runSetupCmd(ctx, h, h.st.Root, part.ID, "", i, c); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// runTaskPre runs the task's pre commands in its fresh worktree and commits their changes on
+// the task branch. It returns the commit the Builder starts from.
+func runTaskPre(ctx context.Context, h *handle, t Task, worktree string) (string, error) {
+	for i, c := range t.Pre {
+		if err := runSetupCmd(ctx, h, worktree, h.st.SpecPart, t.ID, i, c); err != nil {
+			return "", err
+		}
+	}
+	commit, _, err := h.repo().Commit(ctx, worktree, "SHIP pre for "+t.ID, h.charter.Team.Shared())
+	return commit, err
 }

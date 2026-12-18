@@ -2,6 +2,7 @@ package engine
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"time"
 
@@ -157,11 +158,46 @@ type State struct {
 	// 0.3.5: the design recorded on an intake, the files the engine wrote when it
 	// finished, and the seq of the newest spec or spec_design event (the "one yes" must
 	// come after it).
-	SpecDesign  *SpecDesign
-	SpecFiles   *SpecFiles
-	SpecEditSeq int
-	SpecFresh   bool   // an intake whose plan doesn't carry earlier parts over
-	Run         string // 0.3.6: the run an intake or part belongs to (event spec_run)
+	SpecDesign   *SpecDesign
+	SpecFiles    *SpecFiles
+	SpecEditSeq  int
+	SpecFresh    bool            // an intake whose plan doesn't carry earlier parts over
+	Run          string          // 0.3.6: the run an intake or part belongs to (event spec_run)
+	Issued       map[string]bool // 0.3.6 conductor events: packet ids Next handed out
+	LastStep     *ConductStep
+	SetupRuns    []SetupRun
+	PartSummary  string
+	BranchCommit *BranchCommit
+}
+
+// ConductStep is the event conduct_step.
+type ConductStep struct {
+	Step    int      `json:"step"`
+	Action  string   `json:"action"`
+	Packets []string `json:"packets,omitempty"`
+	Task    string   `json:"task,omitempty"`
+}
+
+// SetupRun is the event setup_run (Task is empty for a part's setup).
+type SetupRun struct {
+	Part    string `json:"part"`
+	Task    string `json:"task,omitempty"`
+	Index   int    `json:"index"`
+	Command string `json:"command"`
+	OK      bool   `json:"ok"`
+}
+
+// BranchCommit is the event branch_commit.
+type BranchCommit struct {
+	Branch string `json:"branch"`
+	Commit string `json:"commit"`
+	Base   string `json:"base"`
+	Part   string `json:"part"`
+	Run    string `json:"run"`
+}
+
+func (s *State) setupDone(part, task string, index int) bool {
+	return slices.ContainsFunc(s.SetupRuns, func(r SetupRun) bool { return r.OK && r.Part == part && r.Task == task && r.Index == index })
 }
 
 // run is the run this spec item belongs to. A 0.3.5 item has no spec_run: an intake is
@@ -247,7 +283,7 @@ type startedPayload struct {
 
 // Project folds events into State.
 func Project(evs []record.Event) *State {
-	s := &State{CriterionSeq: map[string]int{}, Open: map[string]OpenRun{}, RunSeq: map[string]int{}, Status: StActive, Dismissed: map[string]*Note{}}
+	s := &State{CriterionSeq: map[string]int{}, Open: map[string]OpenRun{}, RunSeq: map[string]int{}, Status: StActive, Dismissed: map[string]*Note{}, Issued: map[string]bool{}}
 	for _, e := range evs {
 		s.Events++
 		s.LastSeq = e.Seq
@@ -294,6 +330,25 @@ func Project(evs []record.Event) *State {
 			if e.Decode(&p) == nil {
 				s.Run = p.Run
 			}
+		case "conduct_step":
+			var p ConductStep
+			_ = e.Decode(&p)
+			s.LastStep = &p
+			for _, id := range p.Packets {
+				s.Issued[id] = true
+			}
+		case "setup_run":
+			var p SetupRun
+			_ = e.Decode(&p)
+			s.SetupRuns = append(s.SetupRuns, p)
+		case "part_summary":
+			var p struct{ Text string }
+			_ = e.Decode(&p)
+			s.PartSummary = p.Text
+		case "branch_commit":
+			var p BranchCommit
+			_ = e.Decode(&p)
+			s.BranchCommit = &p
 		case "spec_source":
 			var p specSource
 			if e.Decode(&p) == nil {

@@ -63,6 +63,7 @@ type TaskPacket struct {
 	Consumes     []string `json:"consumes,omitempty"`
 	Produces     []string `json:"produces,omitempty"`
 	UIBrief      bool     `json:"ui_brief,omitempty"` // the task writes UI files
+	Earlier      string   `json:"earlier,omitempty"`  // 0.3.6
 }
 
 var reTaskPacket = regexp.MustCompile(`^tk_[0-9A-Z]{20}$`)
@@ -109,6 +110,7 @@ func (h *handle) createTaskPacket(t Task, wave, attempt int, from, reason, fix s
 		Deadline: deadline, Heartbeat: int(h.heartbeat() / time.Minute), Fix: fix, Brief: h.charter.BriefOn(),
 		Consumes: t.Consumes, Produces: t.Produces}
 	p.Constraints, p.DesignRanges, p.SpecLines = h.packetSpecContext(t)
+	p.Earlier = h.earlierParts()
 	for _, w := range t.Writes {
 		if isUIPath(w, h.charter.UI) {
 			p.UIBrief = true
@@ -303,6 +305,9 @@ func RenderTaskPacket(p *TaskPacket) string {
 	}
 	if len(p.SpecLines) > 0 {
 		fmt.Fprintf(&s, "\n## Spec lines your criteria cover\n- %s\n", strings.Join(p.SpecLines, "\n- "))
+	}
+	if p.Earlier != "" {
+		fmt.Fprintf(&s, "\n## Earlier parts\n%s\n", p.Earlier)
 	}
 	if p.Brief {
 		s.WriteString("\n## " + strings.TrimRight(string(assets.Brief), "\n") + "\n")
@@ -503,6 +508,12 @@ func runCriterionIn(ctx context.Context, e *Engine, charter policy.Charter, pid,
 	if reInstaller.MatchString(c.Check) {
 		return evidence.Record{}, "", errors.New("dependency changes are lead-first tasks; report the need in risks")
 	}
+	return runCommandIn(ctx, e, charter, pid, root, item, c.Check, c.Cwd, c.ID, purpose, 0)
+}
+
+// runCommandIn is runCriterionIn for any command; timeoutS > 0 replaces the default timeout.
+func runCommandIn(ctx context.Context, e *Engine, charter policy.Charter, pid, root, item, cmd, cwd, criterion, purpose string, timeoutS int) (evidence.Record, string, error) {
+	c := Criterion{ID: criterion, Check: cmd, Cwd: cwd}
 	dir, rel, err := within(root, c.Cwd)
 	if err != nil {
 		return evidence.Record{}, "", err
@@ -521,7 +532,11 @@ func runCriterionIn(ctx context.Context, e *Engine, charter policy.Charter, pid,
 	}
 	raw := filepath.Join(tmp, ids.New("run")+".log")
 	defer os.Remove(raw)
-	res := runner.Run(ctx, runner.Spec{Command: c.Check, Dir: dir, OutputPath: raw, Timeout: time.Duration(min(bud.DefaultTimeoutS, bud.MaxTimeoutS)) * time.Second,
+	timeout := min(bud.DefaultTimeoutS, bud.MaxTimeoutS)
+	if timeoutS > 0 {
+		timeout = min(timeoutS, bud.MaxTimeoutS)
+	}
+	res := runner.Run(ctx, runner.Spec{Command: c.Check, Dir: dir, OutputPath: raw, Timeout: time.Duration(timeout) * time.Second,
 		Idle: time.Duration(bud.IdleTimeoutS) * time.Second, MaxOutput: int64(max(bud.MaxOutputMB, 1)) << 20})
 	data, _ := os.ReadFile(raw)
 	text := secrets.Redact(string(data))
