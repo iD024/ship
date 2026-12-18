@@ -77,7 +77,8 @@ func workingChanges(ctx context.Context, root string) []string {
 
 var uiExt = map[string]bool{".html": true, ".htm": true, ".css": true, ".scss": true, ".jsx": true, ".tsx": true, ".vue": true, ".svelte": true}
 
-var reDartUI = regexp.MustCompile(`screen|widget|page|view|ui`)
+// Whole words of the path (split on / _ - .), so build_utils.dart is not UI.
+var reDartUI = regexp.MustCompile(`(^|[/_.-])(screens?|widgets?|pages?|views?|ui)([/_.-]|$)`)
 
 // isUIPath reports whether p is a UI file: a UI extension, a .dart file under lib/ whose
 // path names a screen, widget, page, view or ui, or a match for a charter ui glob.
