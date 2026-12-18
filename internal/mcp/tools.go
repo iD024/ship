@@ -29,6 +29,34 @@ var tasksSchema = obj{"type": "array", "description": "Optional (criteria or pla
 
 var planSchema = obj{"type": "array", "description": "Plan steps (optional)", "items": obj{"type": "object", "properties": obj{"id": str("S1"), "title": str("Step")}}}
 
+// 0.3.5: the spec plan's arrays name every field, like criteria and tasks. A client
+// that serialises arguments from the schema turns an untyped object item into `true`.
+var specCriterion = obj{"type": "object", "required": []string{"id", "expect", "check"}, "properties": obj{
+	"id": obj{"type": "string"}, "expect": obj{"type": "string"}, "check": str("Exact command"), "cwd": obj{"type": "string"},
+	"covers": obj{"type": "array", "description": "1-based lines of the part's accept list it proves", "items": obj{"type": "integer"}}}}
+
+var specTask = obj{"type": "object", "required": []string{"id", "title", "writes"}, "properties": obj{
+	"id": str("T1"), "title": obj{"type": "string"}, "writes": strList, "consumes": strList, "produces": strList,
+	"criteria": obj{"type": "array", "items": specCriterion}, "depends_on": strList, "design": str2List("Design sections it follows")}}
+
+var partsSchema = obj{"type": "array", "description": "kind=spec: the parts", "items": obj{
+	"type": "object", "required": []string{"id", "title", "goal", "sections"},
+	"properties": obj{"id": str("P1"), "title": obj{"type": "string"}, "goal": obj{"type": "string"}, "sections": str2List("Section ids, e.g. S2"),
+		"accept": str2List("Acceptance lines"), "depends_on": strList, "risk": obj{"type": "string", "enum": []string{"routine", "standard", "sensitive"}},
+		"tasks": obj{"type": "array", "items": specTask}}}}
+
+var questionsSchema = obj{"type": "array", "description": "kind=spec: what the spec leaves open", "items": obj{
+	"type": "object", "required": []string{"id", "text"},
+	"properties": obj{"id": str("Q1"), "text": obj{"type": "string"}, "line": integer("Spec line"), "assume": str("Your default; without one the user must answer"), "blocks": str2List("Part ids it blocks")}}}
+
+var doneChecksSchema = obj{"type": "array", "description": "kind=spec: proposed done checks", "items": obj{
+	"type": "object", "required": []string{"name", "command"},
+	"properties": obj{"name": obj{"type": "string"}, "command": obj{"type": "string"}, "cwd": obj{"type": "string"}}}}
+
+func str2List(desc string) obj {
+	return obj{"type": "array", "description": desc, "items": obj{"type": "string"}}
+}
+
 func tool(name, desc string, props obj, required ...string) obj {
 	if required == nil {
 		required = []string{}
@@ -71,11 +99,11 @@ func tools() []obj {
 				"mode":        enum("For kind=mode", "build", "debug", "design"),
 				"risk":        enum("For kind=risk (raise only)", "standard", "sensitive"),
 				"ref":         str("Finding id; or the spec question (Q1) a decision answers"),
-				"parts":       obj{"type": "array", "description": "kind=spec: [{id,title,goal,sections,accept,depends_on,risk,tasks:[{id,title,writes,criteria:[{id,expect,check,covers:[accept line no.]}],depends_on,consumes,produces,design}]}]", "items": obj{"type": "object"}},
+				"parts":       partsSchema,
 				"context":     obj{"type": "array", "description": "kind=spec: section ids all parts read", "items": obj{"type": "string"}},
-				"questions":   obj{"type": "array", "description": "kind=spec: [{id,text,line,assume,blocks}]", "items": obj{"type": "object"}},
+				"questions":   questionsSchema,
 				"constraints": obj{"type": "array", "description": "kind=spec: for every Builder", "items": obj{"type": "string"}},
-				"done_checks": obj{"type": "array", "description": "kind=spec: [{name,command}]", "items": obj{"type": "object"}},
+				"done_checks": doneChecksSchema,
 				"resolution":  enum("For kind=finding", "fix", "contest", "escalate", "decline"),
 			}, "item", "kind"),
 		tool("ship_run", "Run commands for an item and record the evidence, bound to the current files. Three forms: (1) command (+ purpose, criterion) runs one command; (2) criterion=\"all\" with no command runs every criterion check that needs it in one call (purpose=red: each check still waiting for its failing run; otherwise each check without current proof); (3) run_id waits for (or with cancel=true stops) a command that outlived wait_s. Use for every build, test and script; never the terminal.",

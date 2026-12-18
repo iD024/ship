@@ -283,6 +283,9 @@ func (v *specView) idle(plan spec.Plan, blocked map[string][]string) string {
 		if review > 0 {
 			return fmt.Sprintf("Every part is finished; %d await the owner's review (`ship decide ITEM review-accept`). Tell the user what was built.", review)
 		}
+		if gone := v.goneNotice(context.Background(), plan); gone != "" {
+			return fmt.Sprintf("The spec's %d parts were all done. %s", total, gone)
+		}
 		return fmt.Sprintf("The spec is complete: all %d parts are done. Tell the user what was built; each part item has its own result.", total)
 	}
 	var b strings.Builder
@@ -703,9 +706,45 @@ func firstWordsLines(ps []string, n int) string {
 }
 
 func strictJSON(raw json.RawMessage, v any) error {
+	err := decodeStrict(raw, v)
+	if err == nil {
+		return nil
+	}
+	// 0.3.5: some clients send each array element, or the whole array, as a JSON
+	// string. Unwrap one level and decode again, as strictly.
+	if alt, ok := unwrapEncoded(raw); ok {
+		return decodeStrict(alt, v)
+	}
+	return err
+}
+
+func decodeStrict(raw []byte, v any) error {
 	d := json.NewDecoder(bytes.NewReader(raw))
 	d.DisallowUnknownFields()
 	return d.Decode(v)
+}
+
+// unwrapEncoded turns "[…]" (an array in a string) or ["{…}", "{…}"] (objects in
+// strings) into the plain JSON array. ok is false for anything else.
+func unwrapEncoded(raw []byte) ([]byte, bool) {
+	var whole string
+	if json.Unmarshal(raw, &whole) == nil {
+		t := strings.TrimSpace(whole)
+		return []byte(t), strings.HasPrefix(t, "[")
+	}
+	var elems []string
+	if json.Unmarshal(raw, &elems) != nil || len(elems) == 0 {
+		return nil, false
+	}
+	parts := make([]string, len(elems))
+	for i, e := range elems {
+		t := strings.TrimSpace(e)
+		if !strings.HasPrefix(t, "{") || !json.Valid([]byte(t)) {
+			return nil, false
+		}
+		parts[i] = t
+	}
+	return []byte("[" + strings.Join(parts, ",") + "]"), true
 }
 
 var reQuestionLike = regexp.MustCompile(`^[Qq][0-9]+$`)

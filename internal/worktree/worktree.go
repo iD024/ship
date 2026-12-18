@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/iD024/ship/internal/fsx"
+	"github.com/iD024/ship/internal/policy"
 )
 
 // ExcludeLine keeps SHIP's worktrees out of the owner's git status and snapshots.
@@ -315,8 +316,21 @@ func (r Repo) Commit(ctx context.Context, path, msg string, share []string) (str
 	for _, d := range share {
 		args = append(args, ":(exclude)"+d)
 	}
+	// 0.3.5: untracked tool output stays out of the commit, as it stays out of snapshots.
+	others, err := r.git(ctx, path, 0, nil, "ls-files", "-z", "--others", "--exclude-standard")
+	if err != nil {
+		return "", false, err
+	}
+	skip := policy.ToolArtifacts(path, strings.Split(others, "\x00"))
 	if _, err := r.git(ctx, path, 0, nil, args...); err != nil {
 		return "", false, err
+	}
+	for len(skip) > 0 {
+		n := min(len(skip), 200)
+		if _, err := r.git(ctx, path, 0, nil, append([]string{"--literal-pathspecs", "rm", "-q", "--cached", "--ignore-unmatch", "--"}, skip[:n]...)...); err != nil {
+			return "", false, err
+		}
+		skip = skip[n:]
 	}
 	staged, err := r.git(ctx, path, 0, nil, "diff", "--cached", "--name-only")
 	if err != nil {

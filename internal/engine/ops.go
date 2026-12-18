@@ -811,6 +811,22 @@ func sameFailureStreak(s *State, key string) (int, string) {
 	return streak, sig
 }
 
+// withSession hands this session to a command, so `ship record` and the other CLI
+// fallbacks run through ship_run write as the session that holds the lease instead of
+// being refused by it (0.3.5). The session id is not part of a run's environment id.
+func withSession(env []string, session string) []string {
+	out := make([]string, 0, len(env)+1)
+	for _, kv := range env {
+		if !strings.HasPrefix(kv, "SHIP_SESSION=") {
+			out = append(out, kv)
+		}
+	}
+	if session == "" {
+		return out
+	}
+	return append(out, "SHIP_SESSION="+session)
+}
+
 func (h *handle) execute(ctx context.Context, cmd, dir, rel string, in RunInput, crit *Criterion, onStart func(string)) (*RunOutput, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -835,6 +851,7 @@ func (h *handle) execute(ctx context.Context, cmd, dir, rel string, in RunInput,
 	}
 	env := os.Environ()
 	envID := snapshot.EnvFor(cmd, dir, env, h.charter.EnvKeys)
+	env = withSession(env, h.e.Session)
 	runID := ids.New("run")
 	blobDir := filepath.Join(h.e.projectDir(h.pid), "blobs")
 	if err := fsx.MkdirPrivate(blobDir); err != nil {

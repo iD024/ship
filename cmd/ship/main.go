@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"syscall"
 
@@ -65,7 +66,8 @@ CLI fallback for agents without MCP (same engine, same rules):
   ship start --project DIR --mode M --risk R --reason "…" [--base REF] "request"
   ship start --project DIR --spec PATH [--part P3] [--replan] ["request"]   build from a spec file
   ship continue [--project DIR] [--takeover]
-  ship record ITEM KIND [--text …] [--source user_chat|lead] [--criteria JSON] [--steps JSON]
+  ship record ITEM KIND [--text …] [--source user_chat|lead] [--criteria JSON] [--steps JSON] [--tasks JSON]
+                       kind=spec: [--parts JSON] [--questions JSON] [--context JSON] [--constraints JSON] [--done_checks JSON]
   ship run ITEM [--purpose red|green|check|explore] [--criterion AC1] [--timeout S] -- COMMAND…
   ship run ITEM --criterion all [--purpose red]   every criterion check that needs it, in one go
   ship finish ITEM [--summary …] [--no-run]
@@ -96,6 +98,9 @@ func main() {
 		actor = "lead" // invoked from an agent's terminal or from inside ship_run
 	}
 	e := engine.New(home, actor)
+	if s := sessionFromEnv(os.Getenv); s != "" && cmd != "mcp" {
+		e.Session = s
+	}
 	if err := dispatch(ctx, e, cmd, args); err != nil {
 		var held *record.LeaseHeldError
 		if errors.As(err, &held) {
@@ -255,46 +260,9 @@ func dispatch(ctx context.Context, e *engine.Engine, cmd string, args []string) 
 		fmt.Print(out)
 		return nil
 	case "record":
-		text := fs.String("text", "", "text")
-		source := fs.String("source", "lead", "user_chat|lead (decisions)")
-		crit := fs.String("criteria", "", "JSON list of criteria")
-		steps := fs.String("steps", "", "JSON list of steps")
-		stepID := fs.String("step", "", "step id (kind=step)")
-		status := fs.String("status", "", "step status")
-		mode := fs.String("mode", "", "mode (kind=mode)")
-		risk := fs.String("risk", "", "risk (kind=risk)")
-		ref := fs.String("ref", "", "finding id (kind=finding)")
-		resolution := fs.String("resolution", "", "fix|contest|escalate|decline (kind=finding)")
-		parts := fs.String("parts", "", "JSON list of parts (kind=spec)")
-		questions := fs.String("questions", "", "JSON list of questions (kind=spec)")
-		context := fs.String("context", "", "JSON list of section ids (kind=spec)")
-		if err := fs.Parse(reorder(args)); err != nil {
+		in, err := recordInput(args)
+		if err != nil {
 			return err
-		}
-		if fs.NArg() < 2 {
-			return errors.New("usage: ship record ITEM KIND [flags]")
-		}
-		in := engine.RecordInput{Item: fs.Arg(0), Kind: fs.Arg(1), Text: *text, Source: *source, StepID: *stepID, Status: *status, Mode: *mode, Risk: *risk, Ref: *ref, Resolution: *resolution}
-		if *crit != "" {
-			if err := json.Unmarshal([]byte(*crit), &in.Criteria); err != nil {
-				return fmt.Errorf("--criteria: %w", err)
-			}
-		}
-		if *steps != "" {
-			if err := json.Unmarshal([]byte(*steps), &in.Steps); err != nil {
-				return fmt.Errorf("--steps: %w", err)
-			}
-		}
-		if *parts != "" {
-			in.Parts = json.RawMessage(*parts)
-		}
-		if *questions != "" {
-			in.Questions = json.RawMessage(*questions)
-		}
-		if *context != "" {
-			if err := json.Unmarshal([]byte(*context), &in.Context); err != nil {
-				return fmt.Errorf("--context: %w", err)
-			}
 		}
 		out, err := e.Record(ctx, in)
 		if err != nil {
@@ -450,6 +418,70 @@ func dispatch(ctx context.Context, e *engine.Engine, cmd string, args []string) 
 }
 
 // reorder moves flags before positional args so `ship decide ITEM review-accept --reason x` works.
+// recordInput parses `ship record ITEM KIND [flags]`. JSON flags take the same values
+// as the MCP tool's fields.
+func recordInput(args []string) (engine.RecordInput, error) {
+	fs := flag.NewFlagSet("record", flag.ContinueOnError)
+	text := fs.String("text", "", "text")
+	source := fs.String("source", "lead", "user_chat|lead (decisions)")
+	crit := fs.String("criteria", "", "JSON list of criteria")
+	steps := fs.String("steps", "", "JSON list of steps")
+	tasks := fs.String("tasks", "", "JSON list of tasks (kind=criteria or plan)")
+	stepID := fs.String("step", "", "step id (kind=step)")
+	status := fs.String("status", "", "step status")
+	mode := fs.String("mode", "", "mode (kind=mode)")
+	risk := fs.String("risk", "", "risk (kind=risk)")
+	ref := fs.String("ref", "", "finding id (kind=finding) or question id (decision)")
+	resolution := fs.String("resolution", "", "fix|contest|escalate|decline (kind=finding)")
+	parts := fs.String("parts", "", "JSON list of parts (kind=spec)")
+	questions := fs.String("questions", "", "JSON list of questions (kind=spec)")
+	context := fs.String("context", "", "JSON list of section ids (kind=spec)")
+	constraints := fs.String("constraints", "", "JSON list of constraints (kind=spec)")
+	doneChecks := fs.String("done_checks", "", "JSON list of {name,command} (kind=spec)")
+	if err := fs.Parse(reorder(args)); err != nil {
+		return engine.RecordInput{}, err
+	}
+	if fs.NArg() < 2 {
+		return engine.RecordInput{}, errors.New("usage: ship record ITEM KIND [flags]")
+	}
+	in := engine.RecordInput{Item: fs.Arg(0), Kind: fs.Arg(1), Text: *text, Source: *source, StepID: *stepID, Status: *status, Mode: *mode, Risk: *risk, Ref: *ref, Resolution: *resolution}
+	for _, j := range []struct {
+		name, val string
+		dst       any
+	}{{"criteria", *crit, &in.Criteria}, {"steps", *steps, &in.Steps}, {"tasks", *tasks, &in.Tasks}, {"context", *context, &in.Context}, {"constraints", *constraints, &in.Constraints}} {
+		if j.val == "" {
+			continue
+		}
+		if err := json.Unmarshal([]byte(j.val), j.dst); err != nil {
+			return engine.RecordInput{}, fmt.Errorf("--%s: %w", j.name, err)
+		}
+	}
+	if *parts != "" {
+		in.Parts = json.RawMessage(*parts)
+	}
+	if *questions != "" {
+		in.Questions = json.RawMessage(*questions)
+	}
+	if *doneChecks != "" {
+		in.DoneChecks = json.RawMessage(*doneChecks)
+	}
+	return in, nil
+}
+
+var reSession = regexp.MustCompile(`^ses_[0-9A-Za-z]{1,40}$`)
+
+// sessionFromEnv is the session of the ship_run that started this CLI, if any (0.3.5).
+// Taking it lets `ship record` inside ship_run write as the lease holder.
+func sessionFromEnv(getenv func(string) string) string {
+	if getenv("SHIP_RUN") != "1" {
+		return ""
+	}
+	if s := getenv("SHIP_SESSION"); reSession.MatchString(s) {
+		return s
+	}
+	return ""
+}
+
 func reorder(args []string) []string {
 	var flags, pos []string
 	for i := 0; i < len(args); i++ {

@@ -621,6 +621,16 @@ func (e *Engine) BuilderReport(ctx context.Context, in BuilderReportInput) (stri
 	return fmt.Sprintf("Report accepted for %s. Committed %s (%s). You're done: reply to the Lead with one line saying %s is reported, and stop.", b.p.Task, shortID(commit), listFiles(files, 8), b.p.Task), nil
 }
 
+// mayWrite reports whether p is one of the task's files or matches one of its globs.
+func (t Task) mayWrite(p string) bool {
+	for _, w := range t.Writes {
+		if w == p || isGlob(w) && policy.MatchGlob(w, p) {
+			return true
+		}
+	}
+	return false
+}
+
 // checkReport runs the report checks in order and returns the changed files and every
 // problem found.
 func (b *builderCtx) checkReport(ctx context.Context) (files, problems []string, err error) {
@@ -650,11 +660,11 @@ func (b *builderCtx) checkReport(ctx context.Context) (files, problems []string,
 			}
 		}
 		files = append(files, p)
-		ok := false
-		for _, w := range b.task.Writes {
-			if w == p || isGlob(w) && policy.MatchGlob(w, p) {
-				ok = true
-			}
+		ok := b.task.mayWrite(p)
+		// 0.3.5: the tool regenerates a lockfile from its manifest, so the task that
+		// may write the manifest may write the lockfile.
+		if m := policy.LockfileManifest(p); !ok && m != "" && b.task.mayWrite(m) {
+			ok = true
 		}
 		if !ok {
 			outside = append(outside, p)

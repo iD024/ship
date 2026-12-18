@@ -379,3 +379,32 @@ func TestInspect(t *testing.T) {
 		t.Fatal("branch kept")
 	}
 }
+
+// 0.3.5 fix: a Builder's commit leaves untracked tool output out.
+func TestM35CommitLeavesToolOutputOut(t *testing.T) {
+	r, d := newRepo(t)
+	if err := r.EnsureExclude(ctx); err != nil {
+		t.Fatal(err)
+	}
+	b := base(t, r)
+	wt := filepath.Join(d, ".ship", "wt", "t9")
+	if err := r.Add(ctx, wt, "ship/it/t9", b, nil); err != nil {
+		t.Fatal(err)
+	}
+	for f, s := range map[string]string{"pubspec.yaml": "name: app\n", "pubspec.lock": "lock\n", "lib/main.dart": "void main() {}\n",
+		".dart_tool/package_config.json": "{}", "build/unit_test_assets/x": "gen", "node_modules/a/i.js": "x"} {
+		os.MkdirAll(filepath.Dir(filepath.Join(wt, f)), 0o755)
+		os.WriteFile(filepath.Join(wt, f), []byte(s), 0o644)
+	}
+	c, _, err := r.Commit(ctx, wt, "t9", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := r.git(ctx, r.Root, 0, nil, "diff", "--name-only", b, c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(strings.Fields(out), ","); got != "lib/main.dart,pubspec.lock,pubspec.yaml" {
+		t.Fatalf("committed %s", got)
+	}
+}

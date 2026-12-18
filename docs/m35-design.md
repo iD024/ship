@@ -144,3 +144,27 @@ and the one commit command `ship commit --spec <path>`.
   served two conversations, the second would see "(Unchanged since earlier in this
   session: …)" instead of the full lines; session state files older than 7 days are removed.
 - Not measured yet: token use against the 0.3.4 run (the owner's re-test on ship-bench).
+
+## Fixes from the first ship-bench re-test (Gym Widget spec)
+
+- `ship_record`'s `parts`, `questions` and `done_checks` name every field, down to a part's
+  tasks and their criteria. Antigravity's `call_mcp_tool` had turned each untyped object
+  element into `true`, so `kind=spec` could not be recorded at all. A test walks every tool
+  schema (no object without properties, no array without typed items), and another keeps
+  the spec schemas equal to the engine's types. The engine also accepts elements, or the
+  whole array, sent as JSON strings. `ship_record` grew from 3.6 KB to 5.2 KB per turn.
+- A command run by `ship_run` gets `SHIP_SESSION`, and a `ship` CLI started inside
+  `ship_run` takes that session, so `ship record` there writes as the lease holder instead
+  of being refused. Nothing else can name a session. The CLI record takes `--tasks`,
+  `--constraints` and `--done_checks` too.
+- Untracked tool output stays out of snapshots and Builder commits: `.dart_tool/`,
+  `node_modules/`, `__pycache__/` and similar always; `build/` only next to `pubspec.yaml`
+  or a Gradle file, `target/` next to `Cargo.toml` or `pom.xml`. A tracked file is work
+  wherever it lives. A task that may write a manifest may also write its lockfile
+  (`pubspec.lock` with `pubspec.yaml`, `package-lock.json` with `package.json`, …).
+- A complete spec is checked against the checkout: when files its parts wrote are gone, it
+  says how many, names the commit that deleted the first, and tells the Lead not to report
+  the spec as built (restore it, or replan with new part ids).
+- A Builder replying NO TOOLS is Antigravity starting the subagent before its MCP server is
+  connected (the server answers `initialize` at once). Unchanged: the free re-invoke and the
+  `ship stats` slow-start count already handle it.

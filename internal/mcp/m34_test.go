@@ -84,7 +84,7 @@ func TestSpecIntakeAndPartOverMCP(t *testing.T) {
 			schemas += toJSON(m["inputSchema"])
 		}
 	}
-	for _, f := range []string{`"spec"`, `"part"`, `"replan"`, `"parts"`, `"questions"`, `"context"`, `"constraints"`, `"done_checks"`, `tasks:[`} {
+	for _, f := range []string{`"spec"`, `"part"`, `"replan"`, `"parts"`, `"questions"`, `"context"`, `"constraints"`, `"done_checks"`, `"covers"`, `"consumes"`} {
 		if !strings.Contains(schemas, f) {
 			t.Fatalf("schema lacks %s", f)
 		}
