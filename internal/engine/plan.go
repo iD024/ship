@@ -13,6 +13,7 @@ import (
 
 	"github.com/iD024/ship/internal/policy"
 	"github.com/iD024/ship/internal/snapshot"
+	"github.com/iD024/ship/internal/spec"
 )
 
 // M3: a task plan. The Lead sends tasks with the criteria (ship_record kind=criteria) or
@@ -48,6 +49,8 @@ type Task struct {
 	// LeadFirst is set by the engine: the task changes a dependency manifest, which
 	// Builders can't install, so the Lead does it solo before wave 1.
 	LeadFirst bool `json:"lead_first,omitempty"`
+	// Pre are commands the engine runs in the task's worktree before its Builder starts (0.3.6).
+	Pre []spec.SetupCmd `json:"pre,omitempty"`
 }
 
 // PlanLayout is how a valid plan runs.

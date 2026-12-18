@@ -36,3 +36,9 @@ var Brief []byte
 //
 //go:embed brief/ui-brief.md
 var UIBrief []byte
+
+// Presets are the stack presets of the spec health check (0.3.6): detection, proposed
+// done checks and the floor of criteria every spec for that stack gets.
+//
+//go:embed presets/presets.json
+var Presets []byte

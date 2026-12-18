@@ -16,7 +16,7 @@ func specRepo(t *testing.T) string {
 	t.Helper()
 	repo := fixture(t)
 	write(t, repo, "docs/shop.md", shopSpec)
-	write(t, repo, ".ship/charter.json", `{"schema":"ship.charter/1","done_checks":[]}`)
+	write(t, repo, ".ship/charter.json", `{"schema":"ship.charter/1","preset":"none","done_checks":[]}`)
 	return repo
 }
 
@@ -506,7 +506,7 @@ func TestReadyForReviewDependencyStartsWithWarning(t *testing.T) {
 	repo := specRepo(t)
 	e := newEngine(t, t.TempDir())
 	// With the Reviewer on, a standard part ends READY FOR REVIEW until the owner accepts.
-	write(t, repo, ".ship/charter.json", `{"schema":"ship.charter/1","done_checks":[],"review":"on"}`)
+	write(t, repo, ".ship/charter.json", `{"schema":"ship.charter/1","preset":"none","done_checks":[],"review":"on"}`)
 	intake, _ := specIntake(t, e, repo)
 	parts := []obj{
 		{"id": "P1", "title": "Cart", "goal": "g", "sections": []string{"S3"}, "risk": "standard"},

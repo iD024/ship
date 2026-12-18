@@ -53,6 +53,9 @@ type Charter struct {
 	Brief string `json:"brief,omitempty"`
 	// UI lists globs of UI files; a task writing one gets the UI brief (0.3.5).
 	UI []string `json:"ui,omitempty"`
+	// Preset picks the spec health preset (0.3.6): "auto" or absent detects the stack, a
+	// preset name forces it, "none" turns the floor off.
+	Preset string `json:"preset,omitempty"`
 	// Spec holds spec-intake options (0.3.5).
 	Spec struct {
 		PauseBetweenParts bool `json:"pause_between_parts,omitempty"`

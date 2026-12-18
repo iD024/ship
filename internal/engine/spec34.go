@@ -626,6 +626,10 @@ func intakeText(st *State) string {
 		}
 		fmt.Fprintf(&b, "Plan so far: parts %s; questions %s; context %s\n", orDash(ids), orDash(qs), orDash(p.Context))
 	}
+	if t := presetText(presetByName(st.SpecPlan.Preset)); t != "" {
+		b.WriteString(t + "\n")
+	}
+	b.WriteString(gapChecklist(st.SpecPlan) + "\n")
 	return strings.TrimRight(b.String(), "\n")
 }
 
@@ -652,7 +656,7 @@ func intakeNext(s *State) string {
 		}
 		return read + ` Record parts with their tasks, one part per call, as valid JSON (quoted keys): ship_record(kind=spec, parts=[{"id":"P1","title":"…","goal":"…","sections":["S3"],"accept":["<spec line>"],"depends_on":[],"risk":"routine","tasks":[{"id":"T1","title":"…","writes":["src/a.ts"],"criteria":[{"id":"AC1","expect":"…","check":"<command>","covers":[1]}]}]}]); and once: context=["S2"], questions=[{"id":"Q1","text":"…","line":8,"assume":"…","blocks":["P2"]}], constraints=["stack, layout, test and lint commands"], done_checks=[{"name":"test","command":"…"}]. Every accept line must be covered by a criterion. context = the few sections every part needs (<=25% of the spec). A section includes its subsections. Give every marker a question (line=N). Then record the design, then ask.`
 	}
-	if probs := planProblems(context.Background(), s.Root, s.SpecPlan, s.SpecSrc.outline()); len(probs) > 0 {
+	if probs := planProblems(context.Background(), s.Root, s.SpecPlan, s.SpecSrc.outline(), s.Notes); len(probs) > 0 {
 		return "The plan can't be finished yet: " + firstWords(probs, 3) + ". Fix with ship_record(kind=spec, …)."
 	}
 	// 0.3.5 fix: the design comes before the questions, so the user sees the proposed
@@ -674,7 +678,7 @@ func intakeNext(s *State) string {
 func openQuestions(s *State) []string {
 	var out []string
 	for _, q := range s.SpecPlan.Questions {
-		if strings.TrimSpace(q.Assume) != "" {
+		if strings.TrimSpace(q.Assume) != "" && !isGapQuestion(s.SpecPlan, q.ID) {
 			continue
 		}
 		answered := false
@@ -695,7 +699,7 @@ func intakeProblems(ctx context.Context, s *State) []string {
 	if s.SpecSrc == nil {
 		return []string{"This intake has no spec outline. Start a new one with ship_start(spec=PATH)."}
 	}
-	probs := planProblems(ctx, s.Root, s.SpecPlan, s.SpecSrc.outline())
+	probs := planProblems(ctx, s.Root, s.SpecPlan, s.SpecSrc.outline(), s.Notes)
 	var out []string
 	for i, p := range probs {
 		if i == 10 {
@@ -746,8 +750,9 @@ func (e *Engine) recordSpec(ctx context.Context, h *handle, in RecordInput) (str
 	}
 	add.Context = in.Context
 	add.Constraints = in.Constraints
-	if len(add.Parts)+len(add.Questions)+len(add.Context)+len(add.Constraints)+len(add.DoneChecks) == 0 {
-		return fail("give parts, context, questions, constraints or done_checks")
+	add.Manual = in.Manual
+	if len(add.Parts)+len(add.Questions)+len(add.Context)+len(add.Constraints)+len(add.DoneChecks)+len(add.Manual) == 0 {
+		return fail("give parts, context, questions, constraints, done_checks or manual")
 	}
 	add.Normalize()
 	o := st.SpecSrc.outline()
@@ -758,11 +763,14 @@ func (e *Engine) recordSpec(ctx context.Context, h *handle, in RecordInput) (str
 	if probs := spec.Validate(merged, o, false); len(probs) > 0 {
 		return fail("nothing recorded:\n- %s", strings.Join(probs, "\n- "))
 	}
+	if err := applyPreset(st.Root, h.charter.Preset, &merged); err != nil {
+		return fail("%v", err)
+	}
 	if err := h.append("spec", "", merged); err != nil {
 		return "", err
 	}
 	out := fmt.Sprintf("Plan now: %d parts, %d questions, %d context sections.", len(merged.Parts), len(merged.Questions), len(merged.Context))
-	if probs := planProblems(ctx, st.Root, merged, o); len(probs) > 0 {
+	if probs := planProblems(ctx, st.Root, merged, o, st.Notes); len(probs) > 0 {
 		out += "\nStill needed before ship_finish:\n- " + firstWordsLines(probs, 8)
 	}
 	return out, nil
@@ -954,6 +962,9 @@ func (e *Engine) partSection(st *State) string {
 		}
 	}
 
+	for _, a := range assumptionLines(plan) {
+		fmt.Fprintf(&b, "Assumed by SHIP %s\n", a)
+	}
 	if f := v.filesFor(st); f != nil {
 		fmt.Fprintf(&b, "Design: %s; plan: %s (read the sections your tasks name).\n", f.Design.Path, f.Plan.Path)
 	}
@@ -1049,6 +1060,26 @@ func (e *Engine) plannedText(st *State) string {
 			ds = append(ds, fmt.Sprintf("%s `%s`", d.Name, clip(d.Command, 60)))
 		}
 		b.WriteString("Done checks proposed (the owner adds them to .ship/charter.json done_checks; SHIP never edits the charter): " + strings.Join(ds, "; ") + ".\n")
+	}
+	for _, x := range plan.Parts {
+		for _, c := range x.Setup {
+			fmt.Fprintf(&b, "Setup %s (runs in the checkout before its first wave; your yes approves it): `%s`\n", x.ID, clip(c.Command, 100))
+		}
+		for _, t := range x.Tasks {
+			for _, c := range t.Pre {
+				fmt.Fprintf(&b, "Pre %s/%s (runs in the task's worktree before its Builder; your yes approves it): `%s`\n", x.ID, t.ID, clip(c.Command, 100))
+			}
+		}
+	}
+	if ifs := interfaceOwners(plan); len(ifs) > 0 {
+		b.WriteString("Interfaces (owner task): " + strings.Join(ifs, "; ") + ".\n")
+	}
+	b.WriteString(healthLine(plan) + "\n")
+	if f := floorSummary(plan); f != "" {
+		b.WriteString("Floor (preset " + plan.Preset + "): " + f + ".\n")
+	}
+	for _, r := range rewriteLines(plan) {
+		b.WriteString(r + "\n")
 	}
 	if f := st.SpecFiles; f != nil {
 		fmt.Fprintf(&b, "Files: %s, %s (to change a part that has no item yet, edit the json block at the end of the plan file).\n", f.Design.Path, f.Plan.Path)

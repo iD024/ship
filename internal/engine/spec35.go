@@ -42,7 +42,7 @@ func partTasks(p spec.Part) ([]Task, []Criterion) {
 	var tasks []Task
 	var crit []Criterion
 	for _, t := range p.Tasks {
-		et := Task{ID: t.ID, Title: t.Title, Writes: t.Writes, DependsOn: t.DependsOn, Consumes: t.Consumes, Produces: t.Produces, Design: t.Design}
+		et := Task{ID: t.ID, Title: t.Title, Writes: t.Writes, DependsOn: t.DependsOn, Consumes: t.Consumes, Produces: t.Produces, Design: t.Design, Pre: t.Pre}
 		for _, c := range t.Criteria {
 			crit = append(crit, Criterion{ID: c.ID, Expect: c.Expect, Check: c.Check, Cwd: c.Cwd, ExpectRed: true})
 			et.Criteria = append(et.Criteria, c.ID)
@@ -54,12 +54,14 @@ func partTasks(p spec.Part) ([]Task, []Criterion) {
 
 // planProblems is spec.Validate(final) plus, for every part whose tasks are well formed,
 // the error the engine's own layout (the one the part will run) reports.
-func planProblems(ctx context.Context, root string, p spec.Plan, o spec.Outline) []string {
+func planProblems(ctx context.Context, root string, p spec.Plan, o spec.Outline, notes []Note) []string {
 	probs := spec.Validate(p, o, true)
+	probs = append(probs, setupPlanProblems(root, p)...)
+	probs = append(probs, floorProblems(p, notes)...)
 	var files []string
 	loaded := false
 	for _, x := range p.Parts {
-		if len(x.Tasks) == 0 || len(spec.ValidateTasks(x, true)) > 0 {
+		if len(x.Tasks) == 0 || len(p.PartProblems(x)) > 0 {
 			continue
 		}
 		if !loaded {
@@ -126,7 +128,11 @@ func specFilePaths(specPath string) (design, plan string) {
 }
 
 func renderDesignFile(st *State) []byte {
-	return []byte(fmt.Sprintf("<!-- Written by SHIP from the ledger of intake %s for %s. -->\n\n%s\n", st.Item, st.Spec, strings.TrimSpace(st.SpecDesign.Text)))
+	out := fmt.Sprintf("<!-- Written by SHIP from the ledger of intake %s for %s. -->\n\n%s\n", st.Item, st.Spec, strings.TrimSpace(st.SpecDesign.Text))
+	if as := assumptionLines(st.SpecPlan); len(as) > 0 {
+		out += "\n## Assumed by SHIP\n- " + strings.Join(as, "\n- ") + "\n"
+	}
+	return []byte(out)
 }
 
 type planFileJSON struct {
@@ -315,9 +321,9 @@ func (e *Engine) syncPlanFile(ctx context.Context, pid string, v *specView) (*sp
 		return refuse(err.Error())
 	}
 	old := in.SpecPlan
-	np := spec.Plan{Parts: edited.Parts, Context: old.Context, Questions: old.Questions, Constraints: edited.Constraints, DoneChecks: edited.DoneChecks}
+	np := spec.Plan{Parts: edited.Parts, Context: old.Context, Questions: old.Questions, Constraints: edited.Constraints, DoneChecks: edited.DoneChecks, Gaps: old.Gaps, Manual: old.Manual, Preset: old.Preset}
 	np.Normalize()
-	if probs := planProblems(ctx, in.Root, np, in.SpecSrc.outline()); len(probs) > 0 {
+	if probs := planProblems(ctx, in.Root, np, in.SpecSrc.outline(), in.Notes); len(probs) > 0 {
 		if len(probs) > 8 {
 			probs = append(probs[:8], fmt.Sprintf("…and %d more", len(probs)-8))
 		}

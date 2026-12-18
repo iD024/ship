@@ -96,6 +96,9 @@ func TestM35SpecSchemasMatchEngineTypes(t *testing.T) {
 		{"parts.tasks.criteria", crit, reflect.TypeOf(spec.TaskCriterion{})},
 		{"questions", items(rec["questions"].(obj)), reflect.TypeOf(spec.Question{})},
 		{"done_checks", items(rec["done_checks"].(obj)), reflect.TypeOf(spec.DoneCheck{})},
+		{"gaps", items(rec["gaps"].(obj)), reflect.TypeOf(spec.Gap{})},
+		{"parts.setup", items(part["properties"].(obj)["setup"].(obj)), reflect.TypeOf(spec.SetupCmd{})},
+		{"parts.tasks.pre", items(task["properties"].(obj)["pre"].(obj)), reflect.TypeOf(spec.SetupCmd{})},
 	}
 	for _, c := range cases {
 		if got, want := propNames(c.schema), jsonFields(c.typ); !reflect.DeepEqual(got, want) {

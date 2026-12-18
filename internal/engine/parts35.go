@@ -81,7 +81,7 @@ func (h *handle) packetSpecContext(t Task) (constraints, ranges, specLines []str
 	if !ok {
 		return nil, nil, nil
 	}
-	constraints = plan.Constraints
+	constraints = append(slices.Clone(plan.Constraints), prefixAll("Assumed by SHIP: ", assumptionLines(plan))...)
 	if f := v.filesFor(st); f != nil && len(t.Design) > 0 {
 		if data, err := os.ReadFile(filepath.Join(st.Root, filepath.FromSlash(f.Design.Path))); err == nil {
 			ranges = designRanges(f.Design.Path, string(data), t.Design)

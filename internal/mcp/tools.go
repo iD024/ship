@@ -7,23 +7,27 @@ func boolean(d string) obj { return obj{"type": "boolean", "description": d} }
 func integer(d string) obj { return obj{"type": "integer", "description": d} }
 
 func enum(desc string, vals ...string) obj {
-	return obj{"type": "string", "description": desc, "enum": vals}
+	o := obj{"type": "string", "enum": vals}
+	if desc != "" {
+		o["description"] = desc
+	}
+	return o
 }
 
-var criteriaSchema = obj{"type": "array", "description": "Acceptance criteria", "items": obj{
+var criteriaSchema = obj{"type": "array", "items": obj{
 	"type": "object", "required": []string{"id", "expect", "check"},
 	"properties": obj{
 		"id":         obj{"type": "string"},
 		"expect":     obj{"type": "string"},
-		"check":      str("Command that proves it"),
+		"check":      obj{"type": "string"},
 		"cwd":        obj{"type": "string"},
-		"expect_red": boolean("Failing run required before the fix"),
+		"expect_red": obj{"type": "boolean"},
 	}}}
 
 // Gemini refuses an object schema without properties, so each task field is named.
 var strList = obj{"type": "array", "items": obj{"type": "string"}}
 
-var tasksSchema = obj{"type": "array", "description": "kind=criteria or plan", "items": obj{
+var tasksSchema = obj{"type": "array", "items": obj{
 	"type": "object", "required": []string{"id", "title", "writes"},
 	"properties": obj{"id": obj{"type": "string"}, "title": obj{"type": "string"}, "criteria": strList, "writes": strList, "depends_on": strList, "serial": obj{"type": "boolean"}}}}
 
@@ -31,25 +35,32 @@ var planSchema = obj{"type": "array", "items": obj{"type": "object", "properties
 
 // 0.3.5: the spec plan's arrays name every field, like criteria and tasks. A client
 // that serialises arguments from the schema turns an untyped object item into `true`.
+var setupSchema = obj{"type": "array", "items": obj{"type": "object",
+	"properties": obj{"command": obj{"type": "string"}, "cwd": obj{"type": "string"}, "timeout_s": obj{"type": "integer"}}}}
+
+var gapsSchema = obj{"type": "array", "items": obj{"type": "object",
+	"properties": obj{"id": obj{"type": "string"}, "line": obj{"type": "integer"}, "kind": obj{"type": "string"}, "text": obj{"type": "string"},
+		"recommended": obj{"type": "string"}, "changes_build": obj{"type": "boolean"}}}}
+
 var specCriterion = obj{"type": "object", "required": []string{"id", "expect", "check"}, "properties": obj{
 	"id": obj{"type": "string"}, "expect": obj{"type": "string"}, "check": obj{"type": "string"}, "cwd": obj{"type": "string"},
-	"covers": obj{"type": "array", "items": obj{"type": "integer"}}}}
+	"covers": obj{"type": "array", "items": obj{"type": "integer"}}, "floor": strList}}
 
 var specTask = obj{"type": "object", "required": []string{"id", "title", "writes"}, "properties": obj{
 	"id": obj{"type": "string"}, "title": obj{"type": "string"}, "writes": strList, "consumes": strList, "produces": strList,
-	"criteria": obj{"type": "array", "items": specCriterion}, "depends_on": strList, "design": strList}}
+	"criteria": obj{"type": "array", "items": specCriterion}, "depends_on": strList, "design": strList, "pre": setupSchema}}
 
-var partsSchema = obj{"type": "array", "description": "kind=spec", "items": obj{
+var partsSchema = obj{"type": "array", "items": obj{
 	"type": "object", "required": []string{"id", "title", "goal", "sections"},
 	"properties": obj{"id": obj{"type": "string"}, "title": obj{"type": "string"}, "goal": obj{"type": "string"}, "sections": strList,
 		"accept": strList, "depends_on": strList, "risk": obj{"type": "string", "enum": []string{"routine", "standard", "sensitive"}},
-		"tasks": obj{"type": "array", "items": specTask}}}}
+		"tasks": obj{"type": "array", "items": specTask}, "setup": setupSchema}}}
 
-var questionsSchema = obj{"type": "array", "description": "kind=spec", "items": obj{
+var questionsSchema = obj{"type": "array", "items": obj{
 	"type": "object", "required": []string{"id", "text"},
 	"properties": obj{"id": obj{"type": "string"}, "text": obj{"type": "string"}, "line": obj{"type": "integer"}, "assume": obj{"type": "string"}, "blocks": strList}}}
 
-var doneChecksSchema = obj{"type": "array", "description": "kind=spec", "items": obj{
+var doneChecksSchema = obj{"type": "array", "items": obj{
 	"type": "object", "required": []string{"name", "command"},
 	"properties": obj{"name": obj{"type": "string"}, "command": obj{"type": "string"}, "cwd": obj{"type": "string"}}}}
 
@@ -85,27 +96,29 @@ func tools() []obj {
 			}, "project"),
 		tool("ship_status", "An item's briefing and next step (item=...), its full handoff note (item=..., full=true), or the list of items in a project (project=...).",
 			obj{"item": str("Item id"), "project": str("Absolute repo path (to list items)"), "full": boolean("Return the full handoff note: goal, plan, changes, proof, caveats, lessons, next step")}),
-		tool("ship_record", "Record facts about an item: criteria, plan, decision, blocker, lesson, note, mode, risk, design (text=path; on a spec intake the design itself), design_approval (source=user_chat, their exact words), finding resolution, or a spec intake's plan (kind=spec). For spec, design, plan and criteria the payload may come from file= (JSON in the repo; inline fields win).",
+		tool("ship_record", "Record facts about an item: criteria, plan, decision, note, mode, risk, design (text=path; on a spec intake the design itself), design_approval, finding resolution, or a spec intake's spec and gaps. spec, design, plan, criteria and gap payloads may come from file= (repo JSON; inline wins).",
 			obj{
 				"item":        str("Item id"),
-				"kind":        enum("Kind", "criteria", "plan", "step", "decision", "blocker", "unblock", "lesson", "dead_end", "note", "mode", "risk", "design", "design_approval", "finding", "spec"),
-				"text":        str("Text; for source=user_chat the user's exact words"),
+				"kind":        enum("", "criteria", "plan", "step", "decision", "blocker", "unblock", "lesson", "dead_end", "note", "mode", "risk", "design", "design_approval", "finding", "spec", "gap"),
+				"text":        str("For source=user_chat the user's exact words"),
 				"source":      enum("Decisions", "user_chat", "lead"),
 				"criteria":    criteriaSchema,
 				"steps":       planSchema,
 				"tasks":       tasksSchema,
-				"step_id":     str("kind=step"),
+				"step_id":     obj{"type": "string"},
 				"file":        str("Repo-relative JSON file holding the payload"),
-				"status":      enum("kind=step", "todo", "doing", "done", "skipped"),
-				"mode":        enum("kind=mode", "build", "debug", "design"),
-				"risk":        enum("kind=risk", "standard", "sensitive"),
-				"ref":         str("Finding id, or the spec question a decision answers"),
+				"status":      enum("", "todo", "doing", "done", "skipped"),
+				"mode":        enum("", "build", "debug", "design"),
+				"risk":        enum("", "standard", "sensitive"),
+				"ref":         str("Finding id or question id"),
 				"parts":       partsSchema,
 				"context":     strList,
 				"questions":   questionsSchema,
 				"constraints": strList,
 				"done_checks": doneChecksSchema,
-				"resolution":  enum("kind=finding", "fix", "contest", "escalate", "decline"),
+				"gaps":        gapsSchema,
+				"manual":      obj{"type": "array", "items": obj{"type": "integer"}},
+				"resolution":  enum("", "fix", "contest", "escalate", "decline"),
 			}, "item", "kind"),
 		tool("ship_run", "Run commands for an item and record the evidence, bound to the current files. Three forms: (1) command (+ purpose, criterion) runs one command; (2) criterion=\"all\" with no command runs every criterion check that needs it in one call (purpose=red: each check still waiting for its failing run; otherwise each check without current proof); (3) run_id waits for (or with cancel=true stops) a command that outlived wait_s. Use for every build, test and script; never the terminal.",
 			obj{

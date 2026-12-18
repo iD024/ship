@@ -3,6 +3,7 @@ package spec
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode/utf8"
 )
@@ -16,6 +17,8 @@ type Part struct {
 	Accept    []string `json:"accept,omitempty"`
 	DependsOn []string `json:"depends_on,omitempty"`
 	Risk      string   `json:"risk,omitempty"`
+	// 0.3.6: commands the engine runs in the checkout before the part's first wave.
+	Setup []SetupCmd `json:"setup,omitempty"`
 	// 0.3.5: the part's task plan, written at intake and loaded into the part item.
 	Tasks []Task `json:"tasks,omitempty"`
 }
@@ -28,6 +31,27 @@ type TaskCriterion struct {
 	Check  string `json:"check"`
 	Cwd    string `json:"cwd,omitempty"`
 	Covers []int  `json:"covers,omitempty"`
+	// Floor lists the preset floor ids (e.g. "F-tap") this criterion proves.
+	Floor []string `json:"floor,omitempty"`
+}
+
+// SetupCmd is a command the engine runs: a part's setup in the checkout, a task's pre in
+// its worktree.
+type SetupCmd struct {
+	Command  string `json:"command"`
+	Cwd      string `json:"cwd,omitempty"`
+	TimeoutS int    `json:"timeout_s,omitempty"`
+}
+
+// Gap is something the spec leaves out that the Lead found. A gap that ChangesBuild
+// becomes a question (asked in the one batch); the others are assumptions.
+type Gap struct {
+	ID           string `json:"id"`
+	Line         int    `json:"line,omitempty"`
+	Kind         string `json:"kind"`
+	Text         string `json:"text"`
+	Recommended  string `json:"recommended,omitempty"`
+	ChangesBuild bool   `json:"changes_build,omitempty"`
 }
 
 // Task is one unit of work a Builder can do: files it writes, what it consumes and
@@ -41,6 +65,8 @@ type Task struct {
 	Criteria  []TaskCriterion `json:"criteria,omitempty"`
 	DependsOn []string        `json:"depends_on,omitempty"`
 	Design    []string        `json:"design,omitempty"`
+	// Pre runs in the task's worktree before its Builder starts.
+	Pre []SetupCmd `json:"pre,omitempty"`
 }
 
 // DoneCheck is a check proposed for the charter's done_checks.
@@ -68,6 +94,11 @@ type Plan struct {
 	// 0.3.5: global constraints for every Builder, and proposed done checks.
 	Constraints []string    `json:"constraints,omitempty"`
 	DoneChecks  []DoneCheck `json:"done_checks,omitempty"`
+	// 0.3.6: gaps found at intake (at most MaxGaps), the acceptance lines only a person
+	// can judge (numbered 1.. across the parts in plan order), and the stack preset.
+	Gaps   []Gap  `json:"gaps,omitempty"`
+	Manual []int  `json:"manual,omitempty"`
+	Preset string `json:"preset,omitempty"`
 }
 
 // Limits and formats, named so refusals can quote them.
@@ -75,12 +106,13 @@ const (
 	MaxParts       = 40
 	MaxConstraints = 20
 	MaxDoneChecks  = 8
+	MaxGaps        = 30
 	MaxContextPct  = 25
 	contextMinSize = 80 // lines; a short spec may be mostly context
 )
 
 // Format is the exact shape the engine accepts, shown with a refusal.
-const Format = `Valid JSON objects with quoted keys, for example parts=[{"id":"P1","title":"Cart","goal":"Add items to a cart","sections":["S3"],"accept":["Items can be added"],"depends_on":[],"risk":"routine","tasks":[{"id":"T1","title":"Cart model","writes":["src/cart.ts"],"design":["Data model"],"criteria":[{"id":"AC1","expect":"items can be added","check":"npm test -- cart","covers":[1]}]}]}] context=["S2"] questions=[{"id":"Q1","text":"Max items?","line":8,"assume":"10","blocks":["P1"]}] done_checks=[{"name":"test","command":"npm test"}] constraints=["Stack: …"]. Limits: title<=80, goal<=400, accept<=12 lines quoted from the spec, text and assume<=300 (leave assume out to ask the user), constraints<=20 lines of <=200 chars.`
+const Format = `Valid JSON objects with quoted keys, for example parts=[{"id":"P1","title":"Cart","goal":"Add items to a cart","sections":["S3"],"accept":["Items can be added"],"depends_on":[],"risk":"routine","setup":[{"command":"npm ci"}],"tasks":[{"id":"T1","title":"Cart model","writes":["src/cart.ts"],"design":["Data model"],"pre":[{"command":"npm i zod"}],"criteria":[{"id":"AC1","expect":"items can be added","check":"npm test -- cart","covers":[1],"floor":["F-tap"]}]}]}] context=["S2"] questions=[{"id":"Q1","text":"Max items?","line":8,"assume":"10","blocks":["P1"]}] done_checks=[{"name":"test","command":"npm test"}] gaps=[{"id":"G1","line":3,"kind":"state","text":"…","recommended":"…","changes_build":false}] constraints=["Stack: …"]. Limits: title<=80, goal<=400, accept<=12 lines quoted from the spec, text and assume<=300 (leave assume out to ask the user), constraints<=20 lines of <=200 chars.`
 
 var (
 	rePart    = regexp.MustCompile(`^P[0-9]{1,3}$`)
@@ -126,7 +158,7 @@ func (p Plan) Question(id string) *Question {
 // Merge upserts parts and questions by id (the first sighting fixes the order) and takes
 // the new context when it has any.
 func Merge(old, add Plan) Plan {
-	out := Plan{Context: old.Context, Constraints: old.Constraints, DoneChecks: old.DoneChecks}
+	out := Plan{Context: old.Context, Constraints: old.Constraints, DoneChecks: old.DoneChecks, Gaps: slices.Clone(old.Gaps), Manual: old.Manual, Preset: old.Preset}
 	for _, p := range old.Parts {
 		out.Parts = append(out.Parts, p)
 	}
@@ -155,6 +187,19 @@ func Merge(old, add Plan) Plan {
 	}
 	if len(add.DoneChecks) > 0 {
 		out.DoneChecks = add.DoneChecks
+	}
+	for _, g := range add.Gaps {
+		if i := slices.IndexFunc(out.Gaps, func(o Gap) bool { return o.ID == g.ID }); i >= 0 {
+			out.Gaps[i] = g
+		} else {
+			out.Gaps = append(out.Gaps, g)
+		}
+	}
+	if len(add.Manual) > 0 {
+		out.Manual = add.Manual
+	}
+	if add.Preset != "" {
+		out.Preset = add.Preset
 	}
 	out.Normalize()
 	return out
@@ -189,7 +234,8 @@ func Validate(p Plan, o Outline, final bool) []string {
 	var out []string
 	add := func(f string, a ...any) { out = append(out, fmt.Sprintf(f, a...)) }
 	seenP, seenQ := map[string]bool{}, map[string]bool{}
-	for _, x := range p.Parts {
+	off := 0
+	for i, x := range p.Parts {
 		id := x.ID
 		switch {
 		case !rePart.MatchString(id):
@@ -232,7 +278,9 @@ func Validate(p Plan, o Outline, final bool) []string {
 		default:
 			add("part %s: risk must be routine, standard or sensitive; got %q", id, x.Risk)
 		}
-		out = append(out, validateTasks(id, x, final)...)
+		out = append(out, setupProblems(fmt.Sprintf("part %s: setup", id), x.Setup)...)
+		out = append(out, validateTasks(id, x, final, p.manualIn(i, off))...)
+		off += len(x.Accept)
 	}
 	for _, q := range p.Questions {
 		id := q.ID
@@ -281,8 +329,19 @@ func Validate(p Plan, o Outline, final bool) []string {
 			add("done check %q: name must be 1-60 and command 1-300 characters", clipRunes(d.Name, 30))
 		}
 	}
+	out = append(out, gapProblems(p.Gaps)...)
 	if !final {
 		return out
+	}
+	out = append(out, interfaceProblems(p)...)
+	total := 0
+	for _, x := range p.Parts {
+		total += len(x.Accept)
+	}
+	for _, n := range p.Manual {
+		if n < 1 || n > total {
+			add("manual: line %d, but the plan has %d accept lines (numbered from 1 across the parts)", n, total)
+		}
 	}
 
 	if len(p.Parts) == 0 {
@@ -498,7 +557,7 @@ func SortedKeys(p Plan, m map[string][]string) []string {
 
 // validateTasks checks one part's tasks: the shape always, the whole-part rules (at
 // least one task, depends_on, cycles, accept coverage) only when final.
-func validateTasks(pid string, x Part, final bool) []string {
+func validateTasks(pid string, x Part, final bool, manual map[int]bool) []string {
 	var out []string
 	add := func(f string, a ...any) { out = append(out, fmt.Sprintf("part %s: ", pid)+fmt.Sprintf(f, a...)) }
 	seenT, seenC := map[string]bool{}, map[string]bool{}
@@ -519,6 +578,7 @@ func validateTasks(pid string, x Part, final bool) []string {
 		if len(t.Writes) == 0 {
 			add("task %s: writes needs at least one file or glob", id)
 		}
+		out = append(out, setupProblems(fmt.Sprintf("part %s: task %s: pre", pid, id), t.Pre)...)
 		if len(t.Criteria) == 0 {
 			add("task %s: needs at least one criterion {id, expect, check, covers}", id)
 		}
@@ -570,7 +630,7 @@ func validateTasks(pid string, x Part, final bool) []string {
 		add("task cycle: %s", strings.Join(cyc, " -> "))
 	}
 	for i, a := range x.Accept {
-		if !covered[i+1] {
+		if !covered[i+1] && !manual[i+1] {
 			add("accept line %d is covered by no criterion (covers:[%d]): %q", i+1, i+1, clipRunes(a, 60))
 		}
 	}
@@ -618,4 +678,149 @@ func findTaskCycle(ts []Task) []string {
 }
 
 // ValidateTasks checks one part's tasks. Final adds the whole-part rules.
-func ValidateTasks(x Part, final bool) []string { return validateTasks(x.ID, x, final) }
+func ValidateTasks(x Part, final bool) []string { return validateTasks(x.ID, x, final, nil) }
+
+// PartProblems is ValidateTasks(x, true) for a part of p, which knows the plan's manual lines.
+func (p Plan) PartProblems(x Part) []string {
+	off := 0
+	for i := range p.Parts {
+		if p.Parts[i].ID == x.ID {
+			return validateTasks(x.ID, x, true, p.manualIn(i, off))
+		}
+		off += len(p.Parts[i].Accept)
+	}
+	return validateTasks(x.ID, x, true, nil)
+}
+
+// manualIn maps the plan's manual lines (numbered across the parts) to the 1-based accept
+// lines of part i, whose first line is number off+1.
+func (p Plan) manualIn(i, off int) map[int]bool {
+	m := map[int]bool{}
+	for _, n := range p.Manual {
+		if n > off && n <= off+len(p.Parts[i].Accept) {
+			m[n-off] = true
+		}
+	}
+	return m
+}
+
+// GapKinds are the kinds a gap may have.
+var GapKinds = []string{"error_path", "state", "data", "platform", "contradiction", "floor", "other"}
+
+var reGap = regexp.MustCompile(`^G[0-9]{1,2}$`)
+
+func gapProblems(gs []Gap) []string {
+	var out []string
+	if len(gs) > MaxGaps {
+		out = append(out, fmt.Sprintf("gaps has %d entries (at most %d)", len(gs), MaxGaps))
+	}
+	seen := map[string]bool{}
+	for _, g := range gs {
+		switch {
+		case !reGap.MatchString(g.ID):
+			out = append(out, fmt.Sprintf("gap id %q: use G1, G2, … (up to 2 digits)", g.ID))
+		case seen[g.ID]:
+			out = append(out, fmt.Sprintf("gap %s appears twice", g.ID))
+		}
+		seen[g.ID] = true
+		if !slices.Contains(GapKinds, g.Kind) {
+			out = append(out, fmt.Sprintf("gap %s: kind must be one of %s; got %q", g.ID, strings.Join(GapKinds, "|"), g.Kind))
+		}
+		if !between(g.Text, 1, 300) || utf8.RuneCountInString(g.Recommended) > 300 || g.Line < 0 {
+			out = append(out, fmt.Sprintf("gap %s: text must be 1-300 characters, recommended at most 300, line 0 or an accept line", g.ID))
+		}
+		if g.ChangesBuild && strings.TrimSpace(g.Recommended) == "" {
+			out = append(out, fmt.Sprintf("gap %s: changes_build needs a recommended answer (it becomes the question's assume)", g.ID))
+		}
+	}
+	return out
+}
+
+// setupProblems checks the shape of setup or pre commands; the engine's deny list checks
+// what they may do.
+func setupProblems(where string, cs []SetupCmd) []string {
+	var out []string
+	if len(cs) > 8 {
+		out = append(out, fmt.Sprintf("%s: %d commands (at most 8)", where, len(cs)))
+	}
+	for _, c := range cs {
+		if !between(c.Command, 1, 300) || c.TimeoutS < 0 {
+			out = append(out, fmt.Sprintf("%s: each command must be 1-300 characters, timeout_s >= 0", where))
+			break
+		}
+	}
+	return out
+}
+
+// interfaceProblems enforces the interface owners: every name a task consumes is produced
+// by exactly one task, which runs earlier (a dependency of the task, or of its part), and
+// no name has two producers.
+func interfaceProblems(p Plan) []string {
+	type at struct{ part, task string }
+	prod := map[string][]at{}
+	var names []string
+	for _, x := range p.Parts {
+		for _, t := range x.Tasks {
+			for _, n := range t.Produces {
+				if len(prod[n]) == 0 {
+					names = append(names, n)
+				}
+				prod[n] = append(prod[n], at{x.ID, t.ID})
+			}
+		}
+	}
+	var out []string
+	for _, n := range names {
+		if len(prod[n]) > 1 {
+			a, b := prod[n][0], prod[n][1]
+			out = append(out, fmt.Sprintf("interface %q is produced by two tasks, %s/%s and %s/%s: one task owns it", n, a.part, a.task, b.part, b.task))
+		}
+	}
+	partDeps := func(id string) map[string]bool {
+		return closure(id, func(i string) []string {
+			if x := p.Part(i); x != nil {
+				return x.DependsOn
+			}
+			return nil
+		})
+	}
+	for _, x := range p.Parts {
+		pd := partDeps(x.ID)
+		for _, t := range x.Tasks {
+			td := closure(t.ID, func(i string) []string {
+				for _, o := range x.Tasks {
+					if o.ID == i {
+						return o.DependsOn
+					}
+				}
+				return nil
+			})
+			for _, n := range t.Consumes {
+				ps := prod[n]
+				switch {
+				case len(ps) == 0:
+					out = append(out, fmt.Sprintf("part %s task %s consumes %q, which no task produces: add it to a task's produces, or drop it", x.ID, t.ID, n))
+				case len(ps) == 1 && !((ps[0].part == x.ID && ps[0].task != t.ID && td[ps[0].task]) || (ps[0].part != x.ID && pd[ps[0].part])):
+					out = append(out, fmt.Sprintf("part %s task %s consumes %q, produced by %s/%s, which does not run before it: add depends_on", x.ID, t.ID, n, ps[0].part, ps[0].task))
+				}
+			}
+		}
+	}
+	return out
+}
+
+// closure is every id reachable from id through deps (id itself excluded).
+func closure(id string, deps func(string) []string) map[string]bool {
+	seen := map[string]bool{}
+	var visit func(string)
+	visit = func(i string) {
+		for _, d := range deps(i) {
+			if !seen[d] {
+				seen[d] = true
+				visit(d)
+			}
+		}
+	}
+	visit(id)
+	return seen
+}

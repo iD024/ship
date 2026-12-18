@@ -343,16 +343,21 @@ type RecordInput struct {
 	// kind=plan on an intake). DoneChecks is checked by the engine like Parts.
 	Constraints []string        `json:"constraints,omitempty"`
 	DoneChecks  json.RawMessage `json:"done_checks,omitempty"`
+	// 0.3.6: kind=gap on an intake (Gaps), and the acceptance lines only a person can
+	// judge (kind=spec, Manual).
+	Gaps   json.RawMessage `json:"gaps,omitempty"`
+	Manual []int           `json:"manual,omitempty"`
 	// M36: a project-relative JSON file holding the payload fields above (see loadRecordFile).
 	File string `json:"file,omitempty"`
 }
 
-// recordFileKinds are the kinds whose payload may come from file=. Gap joins in phase 2.
+// recordFileKinds are the kinds whose payload may come from file=.
 var recordFileKinds = map[string]string{
 	"spec":     `{"parts":[{"id":"P1","title":"Cart","goal":"Add items","sections":["S3"]}],"questions":[]}`,
 	"design":   `{"text":"# Design\n..."}`,
 	"plan":     `{"tasks":[{"id":"T1","title":"Do it","criteria":["AC1"],"writes":["src/**"]}],"criteria":[{"id":"AC1","expect":"it works","check":"go test ./..."}]}`,
 	"criteria": `{"criteria":[{"id":"AC1","expect":"it works","check":"go test ./..."}]}`,
+	"gap":      `{"gaps":[{"id":"G1","line":2,"kind":"state","text":"empty cart","recommended":"show a hint","changes_build":false}]}`,
 }
 
 const maxRecordFile = 256 * 1024
@@ -363,7 +368,7 @@ const maxRecordFile = 256 * 1024
 func loadRecordFile(root string, in *RecordInput) error {
 	example, ok := recordFileKinds[in.Kind]
 	if !ok {
-		return fmt.Errorf("file=: not supported for kind=%s (use it with spec, design, plan or criteria)", in.Kind)
+		return fmt.Errorf("file=: not supported for kind=%s (use it with spec, design, plan, criteria or gap)", in.Kind)
 	}
 	const rule = "file=%q: the path must be a file inside the repo (no absolute path, no .., no symlink out), at most 256 KB"
 	if filepath.IsAbs(in.File) {
@@ -430,6 +435,12 @@ func loadRecordFile(root string, in *RecordInput) error {
 	}
 	if len(in.DoneChecks) == 0 {
 		in.DoneChecks = f.DoneChecks
+	}
+	if len(in.Gaps) == 0 {
+		in.Gaps = f.Gaps
+	}
+	if len(in.Manual) == 0 {
+		in.Manual = f.Manual
 	}
 	return nil
 }
@@ -532,6 +543,8 @@ func (e *Engine) Record(ctx context.Context, in RecordInput) (string, error) {
 		}
 	case "spec":
 		planText, err = e.recordSpec(ctx, h, in)
+	case "gap":
+		planText, err = e.recordGaps(h, in)
 	case "plan":
 		if h.st.SpecRole == "intake" {
 			// 0.3.5: on an intake kind=plan is the spec handler: parts carry their tasks.
@@ -576,6 +589,8 @@ func (e *Engine) Record(ctx context.Context, in RecordInput) (string, error) {
 			}
 			if up := strings.ToUpper(ref); spec.ValidQuestionID(up) {
 				payload["ref"] = up
+			} else if reFloorID.MatchString(ref) && h.st.SpecRole == "intake" && src == "user_chat" {
+				payload["ref"] = ref // the owner skips a preset floor item
 			}
 		}
 		err = h.append("decision", "", payload)
@@ -645,7 +660,7 @@ func (e *Engine) Record(ctx context.Context, in RecordInput) (string, error) {
 		}
 		err = h.append("risk_raised", "", map[string]any{"risk": r, "reason": text})
 	default:
-		return "", fmt.Errorf("unknown kind %q (criteria, plan, step, decision, blocker, unblock, lesson, dead_end, note, mode, risk, design, design_approval, finding, spec)", in.Kind)
+		return "", fmt.Errorf("unknown kind %q (criteria, plan, step, decision, blocker, unblock, lesson, dead_end, note, mode, risk, design, design_approval, finding, spec, gap)", in.Kind)
 	}
 	if err != nil {
 		return "", err
