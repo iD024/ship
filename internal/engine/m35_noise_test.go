@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // 0.3.5: unchanged briefing lines print once per MCP session; ship stats --spec.
@@ -111,5 +112,30 @@ func TestSpecStatsNotStartedPart(t *testing.T) {
 	out, err := owner(e).SpecStats(ctx, repo, "docs/shop.md")
 	if err != nil || !strings.Contains(out, "not started") {
 		t.Fatalf("%v\n%s", err, out)
+	}
+}
+
+func TestBriefingStateOfOldSessionsIsRemoved(t *testing.T) {
+	e := newEngine(t, t.TempDir())
+	dir := filepath.Join(e.Home, "sessions")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	old, fresh := filepath.Join(dir, "old.json"), filepath.Join(dir, "fresh.json")
+	for _, p := range []string{old, fresh} {
+		if err := os.WriteFile(p, []byte("{}"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	past := time.Now().Add(-8 * 24 * time.Hour)
+	if err := os.Chtimes(old, past, past); err != nil {
+		t.Fatal(err)
+	}
+	e.quietBriefing("Guard: ON a\nNext: y")
+	if _, err := os.Stat(old); !os.IsNotExist(err) {
+		t.Fatal("a session file older than 7 days must be removed when a new one is written")
+	}
+	if _, err := os.Stat(fresh); err != nil {
+		t.Fatal("a recent session file must stay")
 	}
 }

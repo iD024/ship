@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/iD024/ship/internal/fsx"
 	"github.com/iD024/ship/internal/policy"
@@ -33,6 +34,17 @@ func (e *Engine) sessionFile() string {
 		return ""
 	}
 	return filepath.Join(e.Home, "sessions", e.Session+".json")
+}
+
+// pruneSessions removes session state files untouched for 7 days, so the store doesn't
+// collect one file per MCP process forever. Errors are ignored.
+func pruneSessions(dir string) {
+	m, _ := filepath.Glob(filepath.Join(dir, "*.json"))
+	for _, p := range m {
+		if fi, err := os.Stat(p); err == nil && time.Since(fi.ModTime()) > 7*24*time.Hour {
+			_ = os.Remove(p)
+		}
+	}
 }
 
 func (e *Engine) quietBriefing(text string) string {
@@ -76,6 +88,9 @@ func (e *Engine) quietBriefing(text string) string {
 		out = append(out, ln)
 	}
 	if changed {
+		if _, err := os.Stat(path); err != nil {
+			pruneSessions(filepath.Dir(path)) // a new session: drop week-old ones
+		}
 		if b, err := json.Marshal(seen); err == nil {
 			_ = fsx.WriteFileAtomic(path, b, 0o600)
 		}
