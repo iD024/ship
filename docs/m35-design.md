@@ -132,3 +132,15 @@ and the one commit command `ship commit --spec <path>`.
   session under the store).
 - `ship stats --spec PATH`: per part: item, status, runs, Builder starts, lines added,
   minutes; totals.
+
+## Notes from the build
+
+- The intake refusal lists plan problems and a missing design together; the "one yes" is
+  asked for only once the plan and design are complete (a yes to an unfinished plan means
+  nothing). A question without `assume` still blocks only the parts it names, as in 0.3.4.
+- `ship commit` builds commits with `commit-tree`, so repository hooks don't run; the output
+  says so.
+- Briefing lines that repeat are deduplicated per MCP process. If one MCP process ever
+  served two conversations, the second would see "(Unchanged since earlier in this
+  session: …)" instead of the full lines; session state files older than 7 days are removed.
+- Not measured yet: token use against the 0.3.4 run (the owner's re-test on ship-bench).
