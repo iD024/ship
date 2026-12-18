@@ -1,0 +1,134 @@
+# SHIP 0.3.5 design as built (companion to docs/m35-plan.md)
+
+Implementation decisions taken while building the plan. The plan says *what*; this says
+*how*, so every part of the build agrees. Compatibility rule for all of it: 0.3.4 must
+still read every 0.3.5 log (new event types are ignored by `Project`; new JSON fields are
+`omitempty`), and 0.3.5 must read 0.3.4 logs and charters unchanged.
+
+## A. Intake: brainstorm, design, plan with tasks (plan items 1–2)
+
+**Data model (`internal/spec`).** Additive fields, all `omitempty`:
+
+- `Plan.Constraints []string` – the Global Constraints (stack, versions, layout, naming,
+  test and lint commands). At most 20 lines of 1–200 chars.
+- `Plan.DoneChecks []DoneCheck` – `{name, command, cwd?}` proposed for the charter.
+- `Part.Tasks []Task` with `Task{ID "T1", Title (1-80), Writes []string (>=1),
+  Consumes []string, Produces []string, Criteria []TaskCriterion (>=1), DependsOn []string
+  (task ids in the same part), Design []string (design section titles)}`.
+- `TaskCriterion{ID, Expect, Check, Cwd, Covers []int}`. `Covers` are 1-based indexes into
+  the part's `accept` lines. Criterion ids are unique within a part (`AC1`…, same regexp as
+  engine criteria).
+
+**Final validation** (`spec.Validate(final=true)` plus engine-side layout check), all
+reported at once, so the intake can't finish until:
+
+- every part has ≥1 task; task ids unique per part; depends_on names tasks of that part;
+  no task cycle;
+- every accept line of every part is covered by some criterion's `covers`; covers in range;
+- write sets of tasks that could run in the same wave don't overlap (the engine runs the
+  same `LayoutPlan` a part will run, per part, and reports its error);
+- a design is recorded;
+- a user decision (source=user_chat, no ref) was recorded after the latest plan/design
+  change: the "one yes". "Just build it" recorded as that decision counts.
+
+**Recording.** On an intake item:
+
+- `ship_record(kind=design, text=<markdown>)` → event `spec_design {text, sha}`. Text is the
+  design itself (stack, architecture, data model, decisions with the user's answers,
+  non-goals), 1 B – 24 KiB. Its `## ` headings are the section names tasks refer to.
+  (On non-intake items `kind=design` keeps its Design-mode meaning: a path.)
+- `ship_record(kind=plan, …)` on an intake is the same handler as `kind=spec` (both accept
+  `parts` with `tasks`, `context`, `questions`, `constraints`, `done_checks`).
+
+**Files.** When the intake finishes (SPEC PLANNED) the engine writes
+`docs/ship/<spec-base>-design.md` (the design text, with a one-line generated header) and
+`docs/ship/<spec-base>-plan.md` (Global Constraints, done checks, parts → tasks with files,
+interfaces, criteria, depends_on, and at the end a fenced ```json block holding the
+machine-readable `{constraints, done_checks, parts}`). `<spec-base>` is the spec file name
+without `.md`. It records `spec_files {design: {path, sha}, plan: {path, sha}}` on the intake.
+Files are written with the project's normal permissions; existing files are overwritten.
+
+**Hand edits.** On the next `ship_start(spec=…)` (part start or continue), if the plan
+file's sha differs from `spec_files.plan.sha`: parse the json block; if it is missing or
+invalid (same final validation) the start is refused, naming the problems and saying to
+fix the file or `git checkout` it; if it changes a part that already has an item, refused
+("replan instead"); otherwise the engine appends a new `spec` event (merged plan) and a new
+`spec_files` (new sha) to the planned intake and continues. A missing file is not an edit
+(it is rewritten from the ledger).
+
+**Briefing.** The intake briefing names Superpowers `brainstorming` and `writing-plans`
+(once, at intake only) plus this override line:
+`SHIP override: the spec is the request. Read it and the repo before asking. Ask only what changes what gets built, all at once (most important first), each with your recommended answer; "just build it" accepts them all. At most 2 rounds.`
+Spec parts never get brainstorming. `intakeNext` walks: read spec → record parts/tasks
+(and questions) → ask the batch, end turn → record answers → record design → show the
+~10-line summary + ask for one yes, end turn → record the yes → `ship_finish`.
+
+**Decisions reach parts.** A part's "Spec part" block lists every question of the plan
+that is answered or assumed (not only the ones that block it), clipped, plus the design
+and plan file paths.
+
+## B. Parts start with tasks; crew by default (plan items 3, 8)
+
+- Charter `team.parallel`: `"on"` (default when absent) | `"off"`; `"auto"` accepted, means on.
+- When a part item is created and its plan part has tasks and no open question blocks it,
+  the engine records, in the new item, the criteria (from every task's criteria,
+  `expect_red: true`) and the task plan (engine `Task{ID, Title, Criteria: ids, Writes,
+  DependsOn, Consumes, Produces, Design}` through the normal `layoutTasks`/`recordTasks`).
+  If a question blocks it, the same load happens on the first start/resume after the
+  answer. The Lead's Next then comes from `crewNext` (`ship_wave(item=…)`), or the solo
+  order when the crew doesn't qualify (and then the start text carries the builder brief).
+- Keep going between parts: charter `spec.pause_between_parts` (bool, default false). A
+  finished part's result ends with a short block: progress, the next part, and either
+  "Start it now: ship_start(project, spec=…). Don't wait for the user." or, with pause on,
+  "Stop here: tell the user one line; they continue with /ship continue." A part's finish
+  never prints the full handoff; it prints a 3-line resume pointer (item, status, next
+  action). A terminal part's NextAction is the spec's next step, never "start a new item".
+
+## C. Builder packet (plan item 4)
+
+Packet order: task (goal, files, consumes/produces, criteria, test command) → Global
+Constraints → design ranges (`docs/ship/x-design.md:L12-30 (Data model)`, read only those)
+and the spec accept lines its criteria cover → builder brief (charter `brief`, absent = on)
+→ UI brief (`assets/brief/ui-brief.md`, ≤1,300 B) only when the task writes UI files
+(`uiExt`, `.dart` under `lib/` whose path has screen|widget|page|view|ui, or charter `ui`
+globs). Charter `"brief": true` (or any non-string) gets: `.ship/charter.json "brief" must be the string "on" or "off" (not true/false)`; same for `review`.
+
+## D. Regression guard and SPEC VERIFIED (plan item 5)
+
+At a part's finish, after its own criteria: if the charter has done checks they run as
+today and cover earlier parts. Otherwise the engine reruns, on the current tree, the
+distinct (check, cwd) of every criterion of every earlier part of the same spec whose item
+is VERIFIED/CHECKED/READY_FOR_REVIEW. A failure is a Missing line:
+`Earlier part P1 (it_…) AC2 fails now: `cmd` – this part broke it. Fix it, then finish again.`
+After the last part: `SPEC VERIFIED` (all VERIFIED) or `SPEC CHECKED, NOT REVIEWED` (any
+CHECKED) or what's missing; each accept line → part/criterion/run id; done-check results;
+and the one commit command `ship commit --spec <path>`.
+
+## E. ship commit (plan item 6)
+
+- Own files of an item = `ChangedPaths(BaseTree, LastFinish.Tree)` minus `.ship/wt/`.
+- Drift: an own file whose checkout content differs from the finish tree is drift unless a
+  later (created after) VERIFIED/CHECKED item of the same spec also has it as an own file.
+  Changes to other files never block. Refusal names the files.
+- Base check: for each own file, HEAD's content must equal the item's base content or its
+  finish content; else refuse ("commit the earlier part first" when an earlier spec part
+  owns it).
+- Commit from the finish tree with a temporary index (`GIT_INDEX_FILE`): `read-tree HEAD`,
+  `update-index` each own file from the finish tree (or `--remove`), `write-tree`,
+  `commit-tree -p HEAD`, `update-ref HEAD <new> <old>`. Then `git reset -q <new> -- <files>`
+  so the real index matches. Working tree untouched; no hooks run (commit-tree), said in
+  the output. Recorded through the existing `owner_commit` effect.
+- Already committed: every own file at HEAD equals the finish content.
+- `ship commit --spec PATH [--dry-run]`: every VERIFIED/CHECKED, uncommitted part in plan
+  order, one commit each with its drafted message; stops at the first refusal and reports
+  what was committed before it.
+
+## F. Noise (plan item 7)
+
+- `purpose=check`, verdict NO_TESTS, exit 0 → note `Check passed (no tests in this command).`
+- `ship_run` with purpose=explore and no wait_s waits 30 s (others keep 45).
+- Briefing lines that repeat (Guard, Adapters, review off, done checks) print in full on the
+  first briefing of an MCP session, then only when their text changes (state kept per
+  session under the store).
+- `ship stats --spec PATH`: per part: item, status, runs, Builder starts, lines added,
+  minutes; totals.
