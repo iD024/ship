@@ -1,0 +1,401 @@
+package engine
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+)
+
+// 0.3.5: ship commit builds the commit from the item's finish tree with a temporary
+// index. Drift is judged on the item's own files, so a later part of the same spec that
+// edited a shared file, or any change to other files, never blocks an earlier part.
+
+// errAlreadyCommitted marks the "nothing to do" refusal so a spec commit can pass over it.
+var errAlreadyCommitted = errors.New("already committed")
+
+// Commit commits the files a finished item changed, and only those. It is the owner's
+// command: the Lead never commits. The item must be VERIFIED or CHECKED. The checkout,
+// the index entries of other files and the owner's other changes stay as they are, and
+// nothing is pushed, amended or switched.
+func (e *Engine) Commit(ctx context.Context, item, message string, dryRun bool) (*CommitResult, error) {
+	return e.commitItem(ctx, item, message, dryRun, nil)
+}
+
+// ownFiles are the files an item changed: base tree to finish tree, SHIP's worktrees aside.
+func ownFiles(ctx context.Context, h *handle, s *State) ([]string, error) {
+	if s.LastFinish == nil || s.LastFinish.Tree == "" || s.BaseTree == "" {
+		return nil, nil
+	}
+	paths, err := h.repo().ChangedPaths(ctx, s.BaseTree, s.LastFinish.Tree)
+	if err != nil {
+		return nil, err
+	}
+	var files []string
+	for _, p := range paths {
+		if !strings.HasPrefix(p, ".ship/wt/") {
+			files = append(files, p)
+		}
+	}
+	return files, nil
+}
+
+// treeEntries maps each path to "mode blob" in rev (absent when rev doesn't have it).
+func treeEntries(ctx context.Context, root, rev string, files []string) (map[string]string, error) {
+	out := map[string]string{}
+	for len(files) > 0 {
+		n := min(len(files), 200)
+		args := append([]string{"ls-tree", "-r", "-z", rev, "--"}, files[:n]...)
+		raw, err := gitCmd(ctx, root, args...)
+		if err != nil {
+			return nil, err
+		}
+		for _, rec := range strings.Split(raw, "\x00") {
+			meta, path, ok := strings.Cut(rec, "\t")
+			if !ok {
+				continue
+			}
+			if f := strings.Fields(meta); len(f) == 3 {
+				out[path] = f[0] + " " + f[2]
+			}
+		}
+		files = files[n:]
+	}
+	return out, nil
+}
+
+// stCommitted reports whether a finished owner_commit of the item's last finish is in
+// HEAD's history.
+func stCommitted(ctx context.Context, st *State) bool {
+	for _, id := range st.EffectOrder {
+		ef := st.Effects[id]
+		if ef == nil || ef.Op != "owner_commit" || !ef.Done || ef.Error != "" || ef.Result["commit"] == "" {
+			continue
+		}
+		if st.LastFinish != nil && ef.Seq < st.LastFinish.Seq {
+			continue
+		}
+		if _, err := gitCmd(ctx, st.Root, "merge-base", "--is-ancestor", ef.Result["commit"], "HEAD"); err == nil {
+			return true
+		}
+	}
+	return false
+}
+
+func finished(st *State) bool { return st.Status == StVerified || st.Status == StChecked }
+
+// commitItem is Commit. pending are earlier items of the same spec that a dry run
+// pretends to have committed already.
+func (e *Engine) commitItem(ctx context.Context, item, message string, dryRun bool, pending []*State) (*CommitResult, error) {
+	if e.Actor != "user" {
+		return nil, errors.New("ship commit is run by the user")
+	}
+	item = strings.TrimSpace(item)
+	if !strings.HasPrefix(item, "it_") || strings.ContainsAny(item, "/\\ .") {
+		return nil, errors.New("usage: ship commit ITEM [--message TEXT] [--dry-run] (an it_… id)")
+	}
+	release, err := e.begin(item, "a commit")
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	h, err := e.open(item, true, true)
+	if err != nil {
+		return nil, err
+	}
+	defer h.log.Release(h.w)
+	s := h.st
+	switch s.Status {
+	case StVerified, StChecked:
+	case StReadyForReview:
+		return nil, fmt.Errorf("%s is waiting for your review: accept it (`ship decide %s review-accept`) before committing", item, item)
+	default:
+		return nil, fmt.Errorf("%s is %s, not finished: only a VERIFIED or CHECKED item is committed", item, s.Status)
+	}
+	if s.Mode != "build" && s.Mode != "debug" {
+		return nil, fmt.Errorf("%s is a %s item: it has no changes to commit", item, s.Mode)
+	}
+	if s.LastFinish == nil || s.LastFinish.Snapshot == "" || s.LastFinish.Tree == "" {
+		return nil, fmt.Errorf("%s has no recorded finish to commit from", item)
+	}
+	files, err := ownFiles(ctx, h, s)
+	if err != nil {
+		return nil, err
+	}
+	if len(files) == 0 {
+		return nil, fmt.Errorf("%s changed no files, so there is nothing to commit", item)
+	}
+	finish, err := treeEntries(ctx, s.Root, s.LastFinish.Tree, files)
+	if err != nil {
+		return nil, err
+	}
+	head, herr := treeEntries(ctx, s.Root, "HEAD", files)
+	atFinish := herr == nil
+	for _, f := range files {
+		if head[f] != finish[f] {
+			atFinish = false
+			break
+		}
+	}
+	if atFinish || stCommitted(ctx, s) {
+		return nil, fmt.Errorf("%w: %s's files are already committed (HEAD is %s); nothing to do", errAlreadyCommitted, item, shortID(h.gitOut(ctx, "rev-parse", "HEAD")))
+	}
+	snap, err := h.snapshot(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var siblings []*State
+	if s.Spec != "" && s.SpecRole == "part" {
+		for _, st := range e.projectStates(h.pid) {
+			if st.Item != s.Item && st.Spec == s.Spec && st.SpecRole == "part" && finished(st) {
+				siblings = append(siblings, st)
+			}
+		}
+	}
+	owned := func(st *State) map[string]bool {
+		m := map[string]bool{}
+		fs, _ := ownFiles(ctx, h, st)
+		for _, f := range fs {
+			m[f] = true
+		}
+		return m
+	}
+	// Drift: an own file that no longer matches the finish tree, unless a later part of
+	// the same spec also owns it (that part edited it on top, as planned).
+	cur, err := treeEntries(ctx, s.Root, snap.Tree, files)
+	if err != nil {
+		return nil, err
+	}
+	laterOwns := map[string]bool{}
+	for _, st := range siblings {
+		if st.Created.After(s.Created) {
+			for f := range owned(st) {
+				laterOwns[f] = true
+			}
+		}
+	}
+	var drift []string
+	for _, f := range files {
+		if cur[f] != finish[f] && !laterOwns[f] {
+			drift = append(drift, f)
+		}
+	}
+	if len(drift) > 0 {
+		return nil, fmt.Errorf("the checkout changed since %s finished (%s). Nothing was committed. Put those files back, or start a new item for them", item, listFiles(drift, 8))
+	}
+	// Base: HEAD must still hold what the item started from, or what it finished with.
+	base, err := treeEntries(ctx, s.Root, s.BaseTree, files)
+	if err != nil {
+		return nil, err
+	}
+	earlierOwner := map[string]string{}
+	for _, st := range siblings {
+		if st.Created.Before(s.Created) && !stCommitted(ctx, st) {
+			for f := range owned(st) {
+				earlierOwner[f] = st.Item
+			}
+		}
+	}
+	pend := map[string]bool{}
+	for _, st := range pending {
+		for f := range owned(st) {
+			pend[f] = true
+		}
+	}
+	for _, f := range files {
+		if head[f] == base[f] || head[f] == finish[f] || pend[f] {
+			continue
+		}
+		if it := earlierOwner[f]; it != "" {
+			return nil, fmt.Errorf("%s changes %s on top of %s, which is not committed yet: commit the earlier part first (or run ship commit --spec). Nothing was committed", item, f, it)
+		}
+		return nil, fmt.Errorf("HEAD changed %s since %s started, so the item's version can't be committed on top of it. Nothing was committed", f, item)
+	}
+	if strings.TrimSpace(message) == "" {
+		message = DraftCommitMessage(s)
+	}
+	res := &CommitResult{Item: item, Files: files, Message: message, DryRun: dryRun}
+	if dryRun {
+		return res, nil
+	}
+	before := h.gitOut(ctx, "rev-parse", "--verify", "-q", "HEAD")
+	if before == "" {
+		return nil, errors.New("this repository has no commit yet to build on; make the first commit yourself")
+	}
+	out, err := h.effect("owner_commit", map[string]string{"from": before, "branch": "HEAD", "files": strings.Join(files, "\n")}, func() (map[string]string, error) {
+		c, err := commitFromTree(ctx, s.Root, before, message, files, finish)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]string{"commit": c}, nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("the commit did not complete: %w. Nothing was committed and your checkout is untouched; fix the cause (your git identity) and run it again", err)
+	}
+	res.Commit = out["commit"]
+	return res, nil
+}
+
+// commitFromTree commits HEAD's tree with the given files replaced by their finish-tree
+// versions, through a temporary index, on top of from. The working tree is never
+// touched; afterwards the real index is reset to the new commit for those files.
+func commitFromTree(ctx context.Context, root, from, message string, files []string, finish map[string]string) (string, error) {
+	dir, err := os.MkdirTemp("", "ship-commit-")
+	if err != nil {
+		return "", err
+	}
+	defer os.RemoveAll(dir)
+	env := []string{"GIT_INDEX_FILE=" + filepath.Join(dir, "index")}
+	if _, err := gitCmdEnv(ctx, root, env, "read-tree", from); err != nil {
+		return "", err
+	}
+	var add, del []string
+	for _, f := range files {
+		if ent := finish[f]; ent != "" {
+			mode, blob, _ := strings.Cut(ent, " ")
+			add = append(add, "--cacheinfo", mode+","+blob+","+f)
+		} else {
+			del = append(del, f)
+		}
+	}
+	for len(add) > 0 {
+		n := min(len(add), 300)
+		if _, err := gitCmdEnv(ctx, root, env, append([]string{"update-index", "--add"}, add[:n]...)...); err != nil {
+			return "", err
+		}
+		add = add[n:]
+	}
+	for len(del) > 0 {
+		n := min(len(del), 200)
+		if _, err := gitCmdEnv(ctx, root, env, append([]string{"update-index", "--force-remove", "--"}, del[:n]...)...); err != nil {
+			return "", err
+		}
+		del = del[n:]
+	}
+	tree, err := gitCmdEnv(ctx, root, env, "write-tree")
+	if err != nil {
+		return "", err
+	}
+	commit, err := gitCmdEnv(ctx, root, nil, "commit-tree", "-p", from, "-m", message, strings.TrimSpace(tree))
+	if err != nil {
+		return "", err
+	}
+	commit = strings.TrimSpace(commit)
+	subject, _, _ := strings.Cut(strings.TrimSpace(message), "\n")
+	if _, err := gitCmdEnv(ctx, root, nil, "update-ref", "-m", "commit: "+subject, "HEAD", commit, from); err != nil {
+		return "", err
+	}
+	// Make the real index agree with the new HEAD for these files. The commit already
+	// exists, so a failure here only leaves a stale index entry.
+	for len(files) > 0 {
+		n := min(len(files), 200)
+		if _, err := gitCmdEnv(ctx, root, nil, append([]string{"reset", "-q", commit, "--"}, files[:n]...)...); err != nil {
+			break
+		}
+		files = files[n:]
+	}
+	return commit, nil
+}
+
+// ---------- ship commit --spec ----------
+
+// SpecCommitPart is one part's outcome in a spec commit.
+type SpecCommitPart struct {
+	Part, Item string
+	Result     *CommitResult
+	Note       string // already committed / not finished
+}
+
+// SpecCommitResult is what `ship commit --spec` did (or would do).
+type SpecCommitResult struct {
+	Spec   string
+	DryRun bool
+	Parts  []SpecCommitPart
+}
+
+// Committed counts the commits made (or that would be made).
+func (r *SpecCommitResult) Committed() int {
+	n := 0
+	for _, p := range r.Parts {
+		if p.Result != nil {
+			n++
+		}
+	}
+	return n
+}
+
+// Render formats one block per part.
+func (r *SpecCommitResult) Render() string {
+	var b strings.Builder
+	for _, p := range r.Parts {
+		fmt.Fprintf(&b, "Part %s (%s):\n", p.Part, p.Item)
+		if p.Result != nil {
+			b.WriteString(p.Result.Render())
+		} else {
+			b.WriteString(p.Note + "\n")
+		}
+		b.WriteString("\n")
+	}
+	switch {
+	case len(r.Parts) == 0:
+		fmt.Fprintf(&b, "%s has no parts to commit yet.\n", r.Spec)
+	case r.Committed() == 0:
+		b.WriteString("Nothing to commit: every finished part is already committed.\n")
+	case r.DryRun:
+		fmt.Fprintf(&b, "Would make %d commit(s). Nothing was changed.\n", r.Committed())
+	}
+	return b.String()
+}
+
+// CommitSpec commits every VERIFIED or CHECKED part of a spec that is not committed yet,
+// in plan order, one commit each with its drafted message. It stops at the first
+// refusal and returns what it did before it, together with the refusal as the error.
+func (e *Engine) CommitSpec(ctx context.Context, project, path string, dryRun bool) (*SpecCommitResult, error) {
+	if e.Actor != "user" {
+		return nil, errors.New("ship commit is run by the user")
+	}
+	root, pid, _, err := e.ensureProject(ctx, project, false)
+	if err != nil {
+		return nil, err
+	}
+	rel, _, err := resolveSpecFile(root, path)
+	if err != nil {
+		return nil, err
+	}
+	v := e.specViewOf(pid, rel)
+	if v.planned == nil {
+		return nil, fmt.Errorf("%s has no finished plan yet; there is nothing to commit", rel)
+	}
+	res := &SpecCommitResult{Spec: rel, DryRun: dryRun}
+	var pending []*State
+	for _, p := range v.planned.SpecPlan.Parts {
+		st := v.parts[p.ID]
+		if st == nil {
+			continue
+		}
+		part := SpecCommitPart{Part: p.ID, Item: st.Item}
+		if !finished(st) {
+			part.Note = fmt.Sprintf("%s is %s: not committed.", st.Item, st.Status)
+			res.Parts = append(res.Parts, part)
+			continue
+		}
+		cr, err := e.commitItem(ctx, st.Item, "", dryRun, pending)
+		switch {
+		case errors.Is(err, errAlreadyCommitted):
+			part.Note = "Already committed."
+		case err != nil:
+			part.Note = "Refused: " + err.Error()
+			res.Parts = append(res.Parts, part)
+			return res, fmt.Errorf("part %s (%s) was not committed: %w", p.ID, st.Item, err)
+		default:
+			part.Result = cr
+			if dryRun {
+				pending = append(pending, st)
+			}
+		}
+		res.Parts = append(res.Parts, part)
+	}
+	return res, nil
+}

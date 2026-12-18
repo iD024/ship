@@ -50,6 +50,7 @@ You use the CLI:
   ship clean ITEM [--project DIR]            remove an item's crew worktrees, ship/ITEM/ branches
                                              and base ref (refused while its work isn't applied)
   ship commit ITEM [--message TEXT] [--dry-run]   commit a finished item's files (yours to run; never pushes)
+  ship commit --spec PATH [--dry-run]        commit every finished part of a spec, in order, one commit each
   ship spec PATH [--project DIR]             a spec's parts, their status and open questions
   ship doctor                                environment checks
   ship connect antigravity [--dry-run|--undo] [--allow-mcp]
@@ -329,11 +330,22 @@ func dispatch(ctx context.Context, e *engine.Engine, cmd string, args []string) 
 	case "commit":
 		msg := fs.String("message", "", "commit message (default: drafted from the item)")
 		dry := fs.Bool("dry-run", false, "show the files and message without committing")
+		specPath := fs.String("spec", "", "commit every finished, uncommitted part of this spec, in order")
 		if err := fs.Parse(reorder(args)); err != nil {
 			return err
 		}
+		if *specPath != "" {
+			if fs.NArg() != 0 || *msg != "" {
+				return errors.New("usage: ship commit --spec PATH [--dry-run] [--project DIR]")
+			}
+			res, err := e.CommitSpec(ctx, cwdRepo(*project), *specPath, *dry)
+			if res != nil {
+				fmt.Print(res.Render())
+			}
+			return err
+		}
 		if fs.NArg() != 1 {
-			return errors.New("usage: ship commit ITEM [--message TEXT] [--dry-run] [--project DIR]")
+			return errors.New("usage: ship commit ITEM [--message TEXT] [--dry-run] | ship commit --spec PATH [--dry-run] [--project DIR]")
 		}
 		res, err := e.Commit(ctx, fs.Arg(0), *msg, *dry)
 		if err != nil {
