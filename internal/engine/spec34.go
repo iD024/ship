@@ -316,7 +316,7 @@ func (v *specView) nextHint(plan spec.Plan) string {
 	next, blocked := v.next(plan)
 	if next != "" {
 		p := plan.Part(next)
-		return fmt.Sprintf("Next part: %s %s. Start it with ship_start(project, spec=%s); /ship continue in a new conversation keeps context small.", next, clip(p.Title, 60), v.path)
+		return fmt.Sprintf("Next part: %s %s. Start it with ship_start(project, spec=%s).", next, clip(p.Title, 60), v.path)
 	}
 	return v.idle(plan, blocked)
 }
@@ -874,7 +874,7 @@ func partDoneStatus(s string) bool {
 
 // specFinish adds spec text to a finish result and returns it ("" for items that aren't
 // part of a spec, or an attempt that was refused).
-func (e *Engine) specFinish(st *State, res *FinishResult) string {
+func (e *Engine) specFinish(st *State, c policy.Charter, res *FinishResult) string {
 	if st.SpecRole == "" || len(res.Missing) > 0 {
 		return ""
 	}
@@ -885,7 +885,7 @@ func (e *Engine) specFinish(st *State, res *FinishResult) string {
 		}
 		res.Spec = e.plannedText(st)
 	case "part":
-		res.Spec = e.partFinishText(st, res)
+		res.Spec = e.partFinishText(st, c, res)
 	}
 	return res.Spec
 }
@@ -960,7 +960,7 @@ func (e *Engine) plannedText(st *State) string {
 	return b.String()
 }
 
-func (e *Engine) partFinishText(st *State, res *FinishResult) string {
+func (e *Engine) partFinishText(st *State, c policy.Charter, res *FinishResult) string {
 	v := e.specViewOf(st.Project, st.Spec)
 	_, plan, ok := v.planFor(st)
 	if !ok {
@@ -980,7 +980,16 @@ func (e *Engine) partFinishText(st *State, res *FinishResult) string {
 		if res.Status == StReadyForReview {
 			b.WriteString("This part awaits the owner's review; parts that depend on it may start, with a warning.\n")
 		}
-		b.WriteString(v.nextHint(plan) + "\n")
+		next, blocked := v.next(plan)
+		switch {
+		case next != "":
+			b.WriteString(nextPartBlock(v, plan, next, c))
+		case done+review == len(plan.Parts):
+			b.WriteString(v.idle(plan, blocked) + "\n")
+			b.WriteString(specAudit(v, plan, res))
+		default:
+			b.WriteString(v.idle(plan, blocked) + "\n")
+		}
 	}
 	return b.String()
 }

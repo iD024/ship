@@ -433,8 +433,8 @@ func TestPartFinishNamesNextPartAndContinueStartsIt(t *testing.T) {
 		"Spec part P1 acceptance (each must be covered by a criterion or named in disclosures):",
 		"- Items can be added",
 		"Spec progress: 1/3 parts done.",
-		"Next part: P2 Checkout. Start it with ship_start(project, spec=docs/shop.md)",
-		"/ship continue in a new conversation keeps context small",
+		"Next part: P2 Checkout.",
+		"Start it now: ship_start(project, spec=docs/shop.md). Don't wait for the user.",
 	} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("missing %q in:\n%s", want, out)
