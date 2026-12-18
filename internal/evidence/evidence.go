@@ -133,6 +133,9 @@ func atoi(s string) int { n, _ := strconv.Atoi(s); return n }
 func ParseTests(command, out string, exit int) Tests {
 	c := " " + strings.Join(strings.Fields(command), " ") + " "
 	t := Tests{Selected: -1}
+	if m, ok := parseMore(c, out); ok {
+		return m
+	}
 	switch {
 	case reGoCmd.MatchString(c):
 		t.Runner, t.Parsed = "go", true

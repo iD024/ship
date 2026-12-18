@@ -158,6 +158,7 @@ func (e *Engine) create(ctx context.Context, in StartInput, root, pid string, cr
 	var mapText string
 	if m := in.meta; m != nil {
 		p.Spec, p.SpecRole, p.SpecPart, p.SpecIntake = m.path, m.role, m.part, m.intake
+		p.SpecFresh = m.fresh
 	}
 	if (in.Mode == "answer" || in.Mode == "build" || in.Mode == "debug") && (in.meta == nil || in.meta.role != "intake") {
 		m := likelyFiles(ctx, root, in.Request, h.charter.Scratch)
@@ -946,7 +947,7 @@ func (h *handle) execute(ctx context.Context, cmd, dir, rel string, in RunInput,
 				notes = append(notes, fmt.Sprintf("Valid RED for %s recorded: an intentional failing checkpoint. It is preserved across sessions.", crit.ID))
 
 			} else if !tests.Parsed && verdict == evidence.Fail {
-				notes = append(notes, "Unrecognized failure: RED requires a parsed failing test.")
+				notes = append(notes, "Unrecognized failure: RED requires a parsed failing test. SHIP reads go test, pytest, jest, vitest, node --test, flutter/dart test, cargo test, gradle/gradlew test tasks, mvn test, xcodebuild test, swift test and dotnet test, chosen by the command; write the check as one of them. Printing a summary line yourself doesn't count.")
 			} else if verdict == evidence.Pass {
 				notes = append(notes, fmt.Sprintf("Expected RED but it passed: the test does not reproduce %s yet.", crit.ID))
 			}

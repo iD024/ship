@@ -70,6 +70,6 @@ func (v *specView) goneNotice(ctx context.Context, plan spec.Plan) string {
 	if c, err := gitCmd(ctx, v.root, "log", "-1", "--diff-filter=D", "--format=%h %s", "--", gone[0]); err == nil && strings.TrimSpace(c) != "" {
 		s += fmt.Sprintf("; %s was deleted by commit %s", gone[0], strings.TrimSpace(c))
 	}
-	s += fmt.Sprintf(". The built code is gone, so don't tell the user it is built. Tell them what is missing and ask once: restore it (for example git revert or git checkout), or build it again with ship_start(project, spec=%s, replan=true) and new part ids (a part that keeps its id keeps its finished item).", v.path)
+	s += fmt.Sprintf(". The built code is gone, so don't tell the user it is built. Tell them what is missing and ask once: restore it (for example git revert or git checkout), or build it again with ship_start(project, spec=%s, replan=true), a fresh plan whose parts start again at P1.", v.path)
 	return s
 }

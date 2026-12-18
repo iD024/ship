@@ -144,7 +144,7 @@ func TestM35CompleteSpecNoticesDeletedCode(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"3/3 parts done", "3 of the 3 files", "src/p1.txt", "chore: start over", "replan=true) and new part ids"} {
+	for _, want := range []string{"3/3 parts done", "3 of the 3 files", "src/p1.txt", "chore: start over", "replan=true), a fresh plan whose parts start again at P1"} {
 		if !strings.Contains(msg, want) {
 			t.Fatalf("missing %q in:\n%s", want, msg)
 		}
@@ -264,5 +264,68 @@ func expire(t *testing.T, e *Engine, item string) {
 	}
 	if err := h.log.Release(h.w); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// 0.3.5 fix (third ship-bench run): "build again from scratch" after the code was deleted
+// replanned with parts P4–P6, because a kept id kept its finished item. A replan while the
+// built files are gone is a fresh plan: earlier parts don't carry over, ids restart at P1.
+func TestM35ReplanAfterDeletedCodeStartsFresh(t *testing.T) {
+	repo := specRepo(t)
+	e := newEngine(t, t.TempDir())
+	planned(t, e, repo, true)
+	for _, id := range []string{"p1", "p2", "p3"} {
+		b, _ := e.Start(ctx, StartInput{Project: repo, Spec: "docs/shop.md"})
+		write(t, repo, "src/"+id+".txt", id+"\n")
+		verifyPart(t, e, reItem.FindString(b))
+	}
+	sh(t, repo, "git add -A && git commit -qm build && git rm -q -r src && git commit -qm 'start over'")
+	if msg, _ := e.Start(ctx, StartInput{Project: repo, Spec: "docs/shop.md"}); strings.Contains(msg, "new part ids") || !strings.Contains(msg, "replan=true") {
+		t.Fatalf("notice:\n%s", msg)
+	}
+	b, err := e.Start(ctx, StartInput{Project: repo, Spec: "docs/shop.md", Replan: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	intake := reItem.FindString(b)
+	if !strings.Contains(b, "Fresh plan") || strings.Contains(b, "Previous plan") {
+		t.Fatalf("fresh intake:\n%s", b)
+	}
+	recordSpec(t, e, intake, shopParts, []string{"S2"}, []obj{{"id": "Q1", "text": "Max items?", "line": 8, "assume": "ten"}})
+	designAndYes(t, e, intake)
+	r, handoff, err := e.Finish(ctx, FinishInput{Item: intake})
+	if err != nil || r.Status != StAnswered {
+		t.Fatalf("%v %+v", err, r)
+	}
+	if out := RenderFinish(r, handoff); strings.Contains(out, "verified") {
+		t.Fatalf("old parts carried over:\n%s", out)
+	}
+	c, err := e.Start(ctx, StartInput{Project: repo, Spec: "docs/shop.md"})
+	if err != nil || !strings.Contains(c, "Spec part P1 of docs/shop.md (0/3 parts done)") {
+		t.Fatalf("%v\n%s", err, c)
+	}
+}
+
+// 0.3.5 fix (third ship-bench run): every check ran ./gradlew, which didn't exist, and
+// Builders can't make it (they write text files only: no generator commands, no binary
+// wrapper jar, no executable bit). The Builder's RED was a "command not found", and the
+// Lead dropped the crew. ship_wave now refuses to start until the checks' scripts exist
+// and are executable, and says how to make them.
+func TestM35WaveNeedsTheChecksScripts(t *testing.T) {
+	repo := crewRepoWithRole(t)
+	crit := []Criterion{{ID: "AC1", Expect: "a.txt says alpha", Check: "./gradlew :app:testDebugUnitTest --tests A", ExpectRed: true}, crewCriteria()[1]}
+	tasks := []Task{{ID: "t1", Title: "Alpha", Criteria: []string{"AC1"}, Writes: []string{"a.txt", "gradlew"}}, crewTasks()[1]}
+	f := newCrew(t, repo, crit, tasks)
+	_, err := f.e.Wave(ctx, WaveInput{Item: f.item})
+	if err == nil || !strings.Contains(err.Error(), "./gradlew") || !strings.Contains(err.Error(), "gradle wrapper") {
+		t.Fatalf("want a refusal naming ./gradlew: %v", err)
+	}
+	write(t, repo, "gradlew", "#!/bin/sh\nexec ./check.sh a.txt alpha\n") // not executable yet
+	if _, err := f.e.Wave(ctx, WaveInput{Item: f.item}); err == nil || !strings.Contains(err.Error(), "not executable") {
+		t.Fatalf("non-executable script: %v", err)
+	}
+	sh(t, repo, "chmod +x gradlew")
+	if out := f.wave(t, WaveInput{}); !strings.Contains(out, "Wave 1 of 1 started") {
+		t.Fatalf("%s", out)
 	}
 }

@@ -160,6 +160,7 @@ type State struct {
 	SpecDesign  *SpecDesign
 	SpecFiles   *SpecFiles
 	SpecEditSeq int
+	SpecFresh   bool // an intake whose plan doesn't carry earlier parts over
 }
 
 // SpecDesign is the design text of an intake (event spec_design).
@@ -228,6 +229,7 @@ type startedPayload struct {
 	SpecRole   string `json:"spec_role,omitempty"`
 	SpecPart   string `json:"part,omitempty"`
 	SpecIntake string `json:"spec_intake,omitempty"`
+	SpecFresh  bool   `json:"spec_fresh,omitempty"` // 0.3.5: earlier parts don't carry over
 }
 
 // Project folds events into State.
@@ -271,6 +273,7 @@ func Project(evs []record.Event) *State {
 			s.ReviewBase, s.ReviewBaseTree = p.ReviewBase, p.ReviewBaseTree
 			s.MapSource, s.Map, s.Skills = p.MapSource, p.Map, p.Skills
 			s.Spec, s.SpecRole, s.SpecPart, s.SpecIntake = p.Spec, p.SpecRole, p.SpecPart, p.SpecIntake
+			s.SpecFresh = p.SpecFresh
 		case "spec_source":
 			var p specSource
 			if e.Decode(&p) == nil {

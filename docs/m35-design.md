@@ -182,3 +182,19 @@ and the one commit command `ship commit --spec <path>`.
 - An open intake with nothing planned, designed or answered, whose session is gone, is
   cancelled and replaced by a new one instead of resumed. One with a plan, or held by this
   session, is resumed as before.
+
+## Fixes from the third ship-bench run (native Android)
+
+- `ship_run` parses Gradle test tasks (`./gradlew test`, `:app:testDebugUnitTest`, …:
+  `N tests completed, M failed`, per-test PASSED/FAILED lines, "No tests found" as an
+  empty selection, Kotlin/Java compile failures as setup errors), Maven Surefire, XCTest
+  and swift-testing (`xcodebuild test`, `swift test`) and `dotnet test`. The unparsed-RED
+  note lists what SHIP reads and says that printing a summary line yourself doesn't count
+  (the Lead had tried).
+- `ship_wave` refuses to start a crew whose checks run a repository script (`./gradlew`)
+  that is missing or not executable, and says to make it with `ship_run` first. Builders
+  write text files only. On ship-bench the Builder's RED was "command not found" and the
+  Lead went solo (`ship_wave(solo=true)`, recorded): no takeover.
+- A replan while the spec's built files are gone is a fresh plan: earlier part items don't
+  count for it and ids start again at P1 (the earlier notice had asked for new ids, which
+  gave P4–P6).

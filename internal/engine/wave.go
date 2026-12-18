@@ -176,6 +176,9 @@ func (h *handle) startWave(ctx context.Context, n int, plan [][]string) (string,
 	r := h.repo()
 	var from string
 	if n == 1 {
+		if err := h.checkScripts(plan[0]); err != nil {
+			return "", err
+		}
 		for _, c := range h.integrationCriteria() {
 			if st := statusOf(h.st, c, "", h.charter.EnvKeys); st.needsRed(h.st, c) {
 				return "", fmt.Errorf("%s belongs to no task, so it is proven at integration: write its test in your checkout and run ship_run(purpose=red, criterion=%s) before the crew starts", c.ID, c.ID)
@@ -732,4 +735,50 @@ func (h *handle) checkoutDrift(ctx context.Context, w *WaveState) string {
 		return ""
 	}
 	return fmt.Sprintf("Your checkout changed during wave %d: %s (by you, or a Builder writing outside its worktree; SHIP can't tell which). Overlap with the crew's files holds the apply.\n", w.N, listFiles(changed, 8))
+}
+
+// checkScripts refuses a crew whose checks run a script from the repository (./gradlew,
+// ./mvnw, ./check.sh) that is missing or not executable in the checkout (0.3.5).
+// Builders write text files only, so they can't run `gradle wrapper`, add the wrapper's
+// jar or set the executable bit; on ship-bench every Builder RED was "command not found".
+func (h *handle) checkScripts(taskIDs []string) error {
+	seen := map[string]bool{}
+	var missing, plain []string
+	for _, id := range taskIDs {
+		t, _ := h.task(id)
+		for _, cid := range t.Criteria {
+			for _, c := range h.st.Criteria {
+				if c.ID != cid {
+					continue
+				}
+				f := strings.Fields(c.Check)
+				if len(f) == 0 || !strings.HasPrefix(f[0], "./") {
+					continue
+				}
+				rel := filepath.Join(c.Cwd, f[0])
+				if seen[rel] {
+					continue
+				}
+				seen[rel] = true
+				fi, err := os.Stat(filepath.Join(h.st.Root, rel))
+				switch {
+				case err != nil:
+					missing = append(missing, f[0])
+				case fi.Mode()&0o111 == 0:
+					plain = append(plain, f[0])
+				}
+			}
+		}
+	}
+	if len(missing)+len(plain) == 0 {
+		return nil
+	}
+	var why []string
+	if len(missing) > 0 {
+		why = append(why, strings.Join(missing, ", ")+" doesn't exist yet")
+	}
+	if len(plain) > 0 {
+		why = append(why, strings.Join(plain, ", ")+" is not executable")
+	}
+	return fmt.Errorf("the crew can't start: the checks run %s. Builders write text files only: they can't run a generator (gradle wrapper, mvn wrapper:wrapper, flutter create), add binary files or set the executable bit. Make it yourself with ship_run first (for example `gradle wrapper` for ./gradlew, or chmod +x), then call ship_wave again", strings.Join(why, " and "))
 }

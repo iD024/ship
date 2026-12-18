@@ -52,6 +52,7 @@ type specMeta struct {
 	path, role, part, intake string
 	src                      *specSource
 	extra                    []string
+	fresh                    bool // 0.3.5: a replan after the built code was deleted
 }
 
 // resolveSpecFile checks a spec path: inside the project after symlinks, a regular .md
@@ -128,6 +129,7 @@ type specView struct {
 
 func (e *Engine) specViewOf(pid, path string) *specView {
 	v := &specView{path: path, parts: map[string]*State{}}
+	defer v.dropBeforeFresh()
 	for _, st := range e.projectStates(pid) {
 		if st.Spec != path || st.SpecRole == "" {
 			continue
@@ -153,6 +155,19 @@ func (e *Engine) specViewOf(pid, path string) *specView {
 		}
 	}
 	return v
+}
+
+// dropBeforeFresh forgets part items made before the current plan when that plan is a
+// fresh one (0.3.5): their code was deleted, so they don't count as done for it.
+func (v *specView) dropBeforeFresh() {
+	if v.planned == nil || !v.planned.SpecFresh {
+		return
+	}
+	for id, st := range v.parts {
+		if st.Created.Before(v.planned.Created) {
+			delete(v.parts, id)
+		}
+	}
 }
 
 func (v *specView) status(id string) spec.PartState {
@@ -416,7 +431,12 @@ func (e *Engine) startIntake(ctx context.Context, in StartInput, root, pid strin
 	}
 	m := &specMeta{path: rel, role: "intake", src: newSpecSource(rel, o)}
 	if v.planned != nil {
-		m.extra = append(m.extra, previousPlanText(v))
+		if gone, _ := v.goneFiles(ctx, v.planned.SpecPlan); in.Replan && len(gone) > 0 {
+			m.fresh = true
+			m.extra = append(m.extra, "Fresh plan: the code the earlier plan built is gone from the checkout, so none of its parts carry over. Number the parts from P1.")
+		} else {
+			m.extra = append(m.extra, previousPlanText(v))
+		}
 	}
 	risk := strings.ToLower(strings.TrimSpace(in.Risk))
 	if risk == "" {
