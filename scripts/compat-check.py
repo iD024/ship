@@ -49,6 +49,12 @@ def version(b):
     return subprocess.run([b, "version"], capture_output=True, text=True).stdout.split()[-1]
 
 
+def vtuple(v):
+    """(major, minor, patch) of a version string; a pre-release tag (0.3.6-new-system) is ignored."""
+    m = re.match(r"(\d+)\.(\d+)\.(\d+)", v)
+    return tuple(int(x) for x in m.groups()) if m else (0, 0, 0)
+
+
 OV, NV = version(OLD), version(NEW)
 print(f"old {OV}, new {NV}, workdir {W}")
 
@@ -266,7 +272,7 @@ if has_crew:
     old.close()
 
 # 6b. 0.3.2: an OLD Builder server reads a NEW packet that carries the builder brief.
-old_has_builder = tuple(int(x) for x in OV.split(".")[:3]) >= (0, 3, 0)
+old_has_builder = vtuple(OV) >= (0, 3, 0)
 if has_crew and old_has_builder:
     ob = MCP(OLD, r6, "--role", "builder")
     if "ship_packet" in ob.tools:
@@ -318,8 +324,8 @@ if "ship commit" in o:
     ok(not o.startswith("VERIFIED") and "panic" not in o, f"{OV} never reports a CHECKED item as VERIFIED" + ("" if not o.startswith("VERIFIED") else ": " + o[:300]))
 
 # 8. 0.3.4 spec intake, only when NEW is 0.3.4 (0.3.5 changed the intake flow: see section 9).
-NVT = tuple(int(x) for x in NV.split(".")[:3])
-OVT = tuple(int(x) for x in OV.split(".")[:3])
+NVT = vtuple(NV)
+OVT = vtuple(OV)
 if (0, 3, 4) <= NVT < (0, 3, 5):
     SC = "#!/bin/sh\nif grep -q \"$2\" \"$1\" 2>/dev/null; then printf 'ok 1 - x\\n# tests 1\\n# pass 1\\n# fail 0\\n# duration_ms 1\\n'; exit 0; fi\nprintf 'not ok 1 - x\\n# tests 1\\n# pass 0\\n# fail 1\\n# duration_ms 1\\n'; exit 1\n"
     SPEC8 = "# Tiny\n\nIntro.\n\n## Alpha\n\na.txt says alpha.\n\n## Beta\n\nb.txt says beta.\n"
