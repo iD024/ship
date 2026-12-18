@@ -558,8 +558,8 @@ func TestPartSectionListsEveryDecidedQuestionAndFiles(t *testing.T) {
 func TestPartNextDoesNotReopenTheDesign(t *testing.T) {
 	repo := specRepo(t)
 	e := newEngine(t, t.TempDir())
-	planned(t, e, repo, true)
-	b, err := e.Start(ctx, StartInput{Project: repo, Spec: "docs/shop.md"})
+	planned(t, e, repo, false) // Q1 blocks P1, so no tasks are loaded and Next asks for criteria
+	b, err := e.Start(ctx, StartInput{Project: repo, Spec: "docs/shop.md", Part: "P1"})
 	if err != nil {
 		t.Fatal(err)
 	}

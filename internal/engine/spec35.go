@@ -42,7 +42,7 @@ func partTasks(p spec.Part) ([]Task, []Criterion) {
 	var tasks []Task
 	var crit []Criterion
 	for _, t := range p.Tasks {
-		et := Task{ID: t.ID, Title: t.Title, Writes: t.Writes, DependsOn: t.DependsOn}
+		et := Task{ID: t.ID, Title: t.Title, Writes: t.Writes, DependsOn: t.DependsOn, Consumes: t.Consumes, Produces: t.Produces, Design: t.Design}
 		for _, c := range t.Criteria {
 			crit = append(crit, Criterion{ID: c.ID, Expect: c.Expect, Check: c.Check, Cwd: c.Cwd, ExpectRed: true})
 			et.Criteria = append(et.Criteria, c.ID)

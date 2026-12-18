@@ -50,6 +50,8 @@ func nextAction(s *State, c policy.Charter, snap string) string {
 	switch {
 	case Terminal(s.Status) && s.SpecRole == "intake" && s.Status == StAnswered:
 		return "The spec is planned. Start the next part: ship_start(project, spec=" + s.Spec + ")."
+	case Terminal(s.Status) && s.SpecRole == "part" && (s.Status == StVerified || s.Status == StChecked):
+		return partTerminalNext(s, c)
 	case Terminal(s.Status):
 		next := "Nothing: the item is " + s.Status + ". Start a new item for new work."
 		if (s.Status == StVerified || s.Status == StChecked) && (s.Mode == "build" || s.Mode == "debug") {

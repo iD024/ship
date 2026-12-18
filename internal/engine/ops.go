@@ -195,6 +195,10 @@ func (e *Engine) create(ctx context.Context, in StartInput, root, pid string, cr
 			return "", err
 		}
 	}
+	loaded := ""
+	if in.meta != nil && in.meta.role == "part" {
+		loaded = e.loadPartTasks(ctx, h)
+	}
 	h.writeHandoff()
 	extra := []string{ledgerLine(h.st)}
 	if len(created) > 0 {
@@ -215,13 +219,22 @@ func (e *Engine) create(ctx context.Context, in StartInput, root, pid string, cr
 	if pin := e.ReviewerPinNote(root); pin != "" && in.Risk != "routine" {
 		extra = append(extra, pin)
 	}
-	if line := crewLine(root, in.Mode, h.charter); line != "" {
+	switch line := crewLine(root, in.Mode, h.charter); {
+	case loaded != "":
+	case in.meta != nil && in.meta.role == "part":
+		if line = partCrewLine(root, h.charter); line != "" {
+			extra = append(extra, line)
+		}
+	case line != "":
 		extra = append(extra, line)
 	}
 	if in.meta != nil {
 		extra = append(extra, in.meta.extra...)
 	}
 	extra = append(extra, e.specExtras(h.st)...)
+	if loaded != "" {
+		extra = append(extra, loaded)
+	}
 	return e.briefing(h.st, h.charter, snap.ID, extra) + h.warning(), nil
 }
 
@@ -295,6 +308,9 @@ func (e *Engine) resume(ctx context.Context, item string, takeover bool) (string
 		extra = append(extra, line)
 	}
 	extra = append(extra, e.specExtras(h.st)...)
+	if loaded := e.loadPartTasks(ctx, h); loaded != "" {
+		extra = append(extra, loaded)
+	}
 	return e.briefing(h.st, h.charter, snap.ID, extra) + h.warning(), nil
 }
 
@@ -1018,8 +1034,11 @@ func (e *Engine) Finish(ctx context.Context, in FinishInput) (*FinishResult, str
 		}
 		res := &FinishResult{Status: h.st.Status}
 		handoff := RenderHandoff(h.st, h.charter)
-		if t := e.specFinish(h.st, res); t != "" && h.st.SpecRole == "intake" {
+		if t := e.specFinish(h.st, h.charter, res); t != "" && h.st.SpecRole == "intake" {
 			handoff = ""
+		}
+		if h.st.SpecRole == "part" {
+			handoff = e.partPointer(h, res)
 		}
 		return res, handoff, nil
 	}
@@ -1038,8 +1057,11 @@ func (e *Engine) Finish(ctx context.Context, in FinishInput) (*FinishResult, str
 		}
 	}
 	if err == nil && res != nil {
-		if t := e.specFinish(h.st, res); t != "" && h.st.SpecRole == "intake" {
+		if t := e.specFinish(h.st, h.charter, res); t != "" && h.st.SpecRole == "intake" {
 			handoff = ""
+		}
+		if h.st.SpecRole == "part" {
+			handoff = e.partPointer(h, res)
 		}
 	}
 	return res, handoff, err
