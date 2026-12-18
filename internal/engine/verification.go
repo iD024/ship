@@ -265,7 +265,7 @@ func (h *handle) verify(ctx context.Context, snap snapshot.Snapshot, run bool) F
 		return res
 	}
 	if h.st.SpecRole == "intake" {
-		if probs := intakeProblems(h.st); len(probs) > 0 {
+		if probs := intakeProblems(ctx, h.st); len(probs) > 0 {
 			res.Missing = append(res.Missing, probs...)
 			return res
 		}

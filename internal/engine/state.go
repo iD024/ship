@@ -154,6 +154,30 @@ type State struct {
 	Spec, SpecRole, SpecPart, SpecIntake string
 	SpecSrc                              *specSource // the newest outline recorded by an intake
 	SpecPlan                             spec.Plan   // the intake's merged plan
+	// 0.3.5: the design recorded on an intake, the files the engine wrote when it
+	// finished, and the seq of the newest spec or spec_design event (the "one yes" must
+	// come after it).
+	SpecDesign  *SpecDesign
+	SpecFiles   *SpecFiles
+	SpecEditSeq int
+}
+
+// SpecDesign is the design text of an intake (event spec_design).
+type SpecDesign struct {
+	Text string `json:"text"`
+	SHA  string `json:"sha"`
+}
+
+// SpecFileRef is a file the engine wrote, with the hash of what it wrote.
+type SpecFileRef struct {
+	Path string `json:"path"`
+	SHA  string `json:"sha"`
+}
+
+// SpecFiles is the event spec_files: the design and plan files of a finished intake.
+type SpecFiles struct {
+	Design SpecFileRef `json:"design"`
+	Plan   SpecFileRef `json:"plan"`
 }
 
 // DesignApproval records that a design passed its gate.
@@ -256,6 +280,18 @@ func Project(evs []record.Event) *State {
 			var p spec.Plan
 			if e.Decode(&p) == nil {
 				s.SpecPlan = p
+				s.SpecEditSeq = e.Seq
+			}
+		case "spec_design":
+			var p SpecDesign
+			if e.Decode(&p) == nil {
+				s.SpecDesign = &p
+				s.SpecEditSeq = e.Seq
+			}
+		case "spec_files":
+			var p SpecFiles
+			if e.Decode(&p) == nil {
+				s.SpecFiles = &p
 			}
 		case "design":
 			var p struct {

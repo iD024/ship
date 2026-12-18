@@ -15,7 +15,7 @@ func TestContinueFromReadyForReviewPartStartsNextPart(t *testing.T) {
 		{"id": "P2", "title": "Checkout", "goal": "g", "sections": []string{"S4"}, "depends_on": []string{"P1"}},
 	}
 	recordSpec(t, e, intake, parts, nil, []obj{{"id": "Q1", "text": "x", "line": 8, "assume": "y"}})
-	finish(t, e, intake)
+	finishIntake(t, e, intake)
 	b, _ := e.Start(ctx, StartInput{Project: repo, Spec: "docs/shop.md"})
 	p1 := reItem.FindString(b)
 	if r := verifyPart(t, e, p1); r.Status != StReadyForReview {
@@ -80,7 +80,7 @@ func TestReplanCarriesAnswersForSameQuestionText(t *testing.T) {
 	intake2 := reItem.FindString(r)
 	same := []obj{{"id": "Q1", "text": "How many items fit in a cart?", "line": 8, "blocks": []string{"P1"}}}
 	recordSpec(t, e, intake2, shopParts, []string{"S2"}, same)
-	finish(t, e, intake2)
+	finishIntake(t, e, intake2)
 	v := e.specViewOf(e.projectIDForTest(t, repo), "docs/shop.md")
 	if !v.answered("Q1") {
 		t.Fatal("answer must carry to the same question text")
@@ -90,7 +90,7 @@ func TestReplanCarriesAnswersForSameQuestionText(t *testing.T) {
 	r, _ = e.Start(ctx, StartInput{Project: repo, Spec: "docs/shop.md", Replan: true})
 	intake3 := reItem.FindString(r)
 	recordSpec(t, e, intake3, shopParts, []string{"S2"}, []obj{{"id": "Q1", "text": "What is the cart limit?", "line": 8, "blocks": []string{"P1"}}})
-	finish(t, e, intake3)
+	finishIntake(t, e, intake3)
 	v = e.specViewOf(e.projectIDForTest(t, repo), "docs/shop.md")
 	if v.answered("Q1") {
 		t.Fatal("changed question text must be open again")

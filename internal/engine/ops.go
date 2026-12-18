@@ -163,7 +163,11 @@ func (e *Engine) create(ctx context.Context, in StartInput, root, pid string, cr
 		m := likelyFiles(ctx, root, in.Request, h.charter.Scratch)
 		p.MapSource, p.Map, mapText = m.Source, candidatePaths(m), m.Render()
 	}
-	p.Skills = skillsFor(&State{Mode: in.Mode, Criteria: in.Criteria}, p.Map)
+	role := ""
+	if in.meta != nil {
+		role = in.meta.role
+	}
+	p.Skills = skillsFor(&State{Mode: in.Mode, Criteria: in.Criteria, SpecRole: role}, p.Map)
 	if _, err := h.log.Append(w, "item_started", snap.ID, p); err != nil {
 		return "", err
 	}
@@ -318,6 +322,10 @@ type RecordInput struct {
 	Parts     json.RawMessage `json:"parts,omitempty"`
 	Context   []string        `json:"context,omitempty"`
 	Questions json.RawMessage `json:"questions,omitempty"`
+	// 0.3.5: global constraints and proposed done checks of a spec plan (kind=spec or
+	// kind=plan on an intake). DoneChecks is checked by the engine like Parts.
+	Constraints []string        `json:"constraints,omitempty"`
+	DoneChecks  json.RawMessage `json:"done_checks,omitempty"`
 }
 
 var reCritID = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_-]{0,15}$`)
@@ -412,10 +420,15 @@ func (e *Engine) Record(ctx context.Context, in RecordInput) (string, error) {
 			planText += "Build it yourself with this brief:\n" + strings.TrimRight(string(assets.Brief), "\n")
 		}
 	case "spec":
-		planText, err = e.recordSpec(h, in)
+		planText, err = e.recordSpec(ctx, h, in)
 	case "plan":
 		if h.st.SpecRole == "intake" {
-			return "", errors.New("a spec intake has no task plan; record the plan with ship_record(kind=spec), then ship_finish")
+			// 0.3.5: on an intake kind=plan is the spec handler: parts carry their tasks.
+			if len(in.Tasks) > 0 || len(in.Steps) > 0 {
+				return "", errors.New("a spec intake plans parts with their tasks inside: ship_record(kind=plan, parts=[{…, tasks:[…]}]), then ship_finish")
+			}
+			planText, err = e.recordSpec(ctx, h, in)
+			break
 		}
 		switch {
 		case len(in.Tasks) > 0 && len(in.Steps) > 0:
@@ -502,6 +515,10 @@ func (e *Engine) Record(ctx context.Context, in RecordInput) (string, error) {
 		}
 		err = h.append("mode", "", payload)
 	case "design":
+		if h.st.SpecRole == "intake" {
+			planText, err = e.recordSpecDesign(h, text)
+			break
+		}
 		err = h.recordDesign(text)
 	case "design_approval":
 		err = h.recordDesignApproval(ctx, text, in.Source)
@@ -996,6 +1013,9 @@ func (e *Engine) Finish(ctx context.Context, in FinishInput) (*FinishResult, str
 		return nil, "", err
 	}
 	if Terminal(h.st.Status) {
+		if err := e.ensureSpecFiles(h); err != nil {
+			return nil, "", fmt.Errorf("the spec files could not be written: %v (call ship_finish again to retry)", err)
+		}
 		res := &FinishResult{Status: h.st.Status}
 		handoff := RenderHandoff(h.st, h.charter)
 		if t := e.specFinish(h.st, res); t != "" && h.st.SpecRole == "intake" {
@@ -1012,6 +1032,11 @@ func (e *Engine) Finish(ctx context.Context, in FinishInput) (*FinishResult, str
 		return h.conclude(FinishResult{Missing: []string{"Snapshot failed: " + err.Error()}}, in.Summary)
 	}
 	res, handoff, err := h.conclude(h.verify(ctx, snap, runChecks), in.Summary)
+	if err == nil && res != nil && len(res.Missing) == 0 && res.Status == StAnswered {
+		if werr := e.ensureSpecFiles(h); werr != nil {
+			return res, handoff, fmt.Errorf("the intake is finished but its spec files could not be written: %v (call ship_finish again to retry)", werr)
+		}
+	}
 	if err == nil && res != nil {
 		if t := e.specFinish(h.st, res); t != "" && h.st.SpecRole == "intake" {
 			handoff = ""
