@@ -52,7 +52,9 @@ type specMeta struct {
 	path, role, part, intake string
 	src                      *specSource
 	extra                    []string
-	fresh                    bool // 0.3.5: a replan after the built code was deleted
+	fresh                    bool     // 0.3.5: a replan after the built code was deleted
+	run                      string   // 0.3.6: the run to join; "" starts a new one
+	supersede                []string // part items a new run closes
 }
 
 // resolveSpecFile checks a spec path: inside the project after symlinks, a regular .md
@@ -157,14 +159,14 @@ func (e *Engine) specViewOf(pid, path string) *specView {
 	return v
 }
 
-// dropBeforeFresh forgets part items made before the current plan when that plan is a
-// fresh one (0.3.5): their code was deleted, so they don't count as done for it.
+// dropBeforeFresh forgets part items of other runs when the current plan is a fresh one
+// (0.3.5): their code was deleted, so they don't count as done for it.
 func (v *specView) dropBeforeFresh() {
 	if v.planned == nil || !v.planned.SpecFresh {
 		return
 	}
 	for id, st := range v.parts {
-		if st.Created.Before(v.planned.Created) {
+		if st.run() != v.planned.run() {
 			delete(v.parts, id)
 		}
 	}
@@ -412,12 +414,16 @@ func (e *Engine) staleEmptyIntake(st *State) bool {
 }
 
 func (e *Engine) closeStaleIntake(item string) error {
+	return e.cancelItem(item, "superseded: an empty intake from an earlier conversation; ship_start(spec) started a new one")
+}
+
+func (e *Engine) cancelItem(item, summary string) error {
 	h, err := e.open(item, true, false)
 	if err != nil {
 		return err
 	}
 	defer h.log.Release(h.w)
-	return h.append("status", "", map[string]string{"status": StCancelled, "summary": "superseded: an empty intake from an earlier conversation; ship_start(spec) started a new one"})
+	return h.append("status", "", map[string]string{"status": StCancelled, "summary": summary})
 }
 
 func (e *Engine) startIntake(ctx context.Context, in StartInput, root, pid string, created []string, rel, abs string, v *specView) (string, error) {
@@ -431,8 +437,20 @@ func (e *Engine) startIntake(ctx context.Context, in StartInput, root, pid strin
 	}
 	m := &specMeta{path: rel, role: "intake", src: newSpecSource(rel, o)}
 	if v.planned != nil {
-		if gone, _ := v.goneFiles(ctx, v.planned.SpecPlan); in.Replan && len(gone) > 0 {
-			m.fresh = true
+		// A new run: a replan, or the earlier plan's code is mostly gone. Unfinished parts
+		// of the old run are closed; with the code gone, none of its parts carry over.
+		gone, total := v.goneFiles(ctx, v.planned.SpecPlan)
+		m.fresh = len(gone) > 0 && (in.Replan || len(gone)*2 > total)
+		if in.Replan || m.fresh {
+			for _, s := range v.parts {
+				if k := v.status(s.SpecPart).Classify(); k == spec.Open || k == spec.Stuck {
+					m.supersede = append(m.supersede, s.Item)
+				}
+			}
+		} else {
+			m.run = v.planned.run()
+		}
+		if m.fresh {
 			m.extra = append(m.extra, "Fresh plan: the code the earlier plan built is gone from the checkout, so none of its parts carry over. Number the parts from P1.")
 		} else {
 			m.extra = append(m.extra, previousPlanText(v))
@@ -509,7 +527,7 @@ func (e *Engine) startPart(ctx context.Context, in StartInput, v *specView) (str
 	}
 	req := fmt.Sprintf("Spec %s part %s: %s. %s", v.path, part.ID, part.Title, part.Goal)
 	return e.create(ctx, StartInput{Project: in.Project, Request: req, Mode: "build", Risk: risk, Reason: "spec part " + part.ID,
-		meta: &specMeta{path: v.path, role: "part", part: part.ID, intake: v.planned.Item}}, root, pid, created)
+		meta: &specMeta{path: v.path, role: "part", part: part.ID, intake: v.planned.Item, run: v.planned.run()}}, root, pid, created)
 }
 
 func orNotStarted(s spec.PartState) string {

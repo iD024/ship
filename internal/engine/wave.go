@@ -171,6 +171,33 @@ func (h *handle) integrationCriteria() []Criterion {
 	return out
 }
 
+// afterMergeChecks are the charter's and the plan's done checks, each once, minus the
+// commands the wave's criteria already ran.
+func (h *handle) afterMergeChecks(ran []Criterion) []requiredCheck {
+	seen := map[string]bool{}
+	for _, c := range ran {
+		seen[c.Check+"\x00"+c.Cwd] = true
+	}
+	var out []requiredCheck
+	add := func(name, cmd, cwd string) {
+		if k := cmd + "\x00" + cwd; !seen[k] {
+			seen[k] = true
+			out = append(out, requiredCheck{criterion: Criterion{Check: cmd, Cwd: cwd}, label: "done check " + name})
+		}
+	}
+	for _, d := range h.charter.DoneChecks {
+		add(d.Name, d.Command, d.Cwd)
+	}
+	if h.st.SpecRole == "part" {
+		if _, plan, ok := h.e.specViewOf(h.st.Project, h.st.Spec).planFor(h.st); ok {
+			for _, d := range plan.DoneChecks {
+				add(d.Name, d.Command, d.Cwd)
+			}
+		}
+	}
+	return out
+}
+
 // startWave makes worktrees and packets for wave n and returns the messages to send.
 func (h *handle) startWave(ctx context.Context, n int, plan [][]string) (string, error) {
 	r := h.repo()
@@ -500,6 +527,18 @@ func (h *handle) integrate(ctx context.Context, w *WaveState) (string, error) {
 			continue
 		}
 		failedBy[own[cr.ID]] = append(failedBy[own[cr.ID]], text)
+	}
+	// The charter's and the plan's done checks run on the merged code too, so a break
+	// shows before the next wave builds on it. They name no task: reported, not retried.
+	for _, d := range h.afterMergeChecks(crits) {
+		rec, tail, err := runCriterionIn(ctx, h.e, h.charter, h.pid, mpath, h.st.Item, d.criterion, integrationRun)
+		if err != nil {
+			return "", fmt.Errorf("integration check %s: %w", d.label, err)
+		}
+		checks = append(checks, fmt.Sprintf("%s %s (%s)", d.label, rec.Verdict, testCount(rec.Tests)))
+		if !evidence.IsPass(rec) {
+			fmt.Fprintf(&b, "%s (`%s`) fails on the merged code (wave %d of %d); fix it before the work is applied:\n%s\n", d.label, d.criterion.Check, w.N, len(c.wavePlan()), indent(strings.TrimSpace(tailOf(tail, 1500))))
+		}
 	}
 	if len(failedBy) > 0 {
 		fmt.Fprintf(&b, "Wave %d merged (%s) but its checks fail on the merged code: %s.\n", w.N, shortID(head), strings.Join(checks, "; "))

@@ -144,12 +144,15 @@ func designRanges(path, text string, names []string) []string {
 // ---------- regression guard ----------
 
 // regressionGuard reruns, on the current tree, the distinct checks of every criterion of
-// every earlier finished part of the same spec, when the charter has no done checks (done
-// checks already cover earlier parts). A failure is reported as missing. Runs are
+// every earlier finished part of the same run, unless the charter's done checks ran green
+// in this finish (they cover earlier parts). A failure is reported as missing. Runs are
 // recorded like done checks and never count as this item's own evidence.
 func (h *handle) regressionGuard(ctx context.Context, res *FinishResult) {
 	st := h.st
-	if st.SpecRole != "part" || len(h.charter.DoneChecks) > 0 {
+	if st.SpecRole != "part" {
+		return
+	}
+	if len(h.charter.DoneChecks) > 0 && !slices.ContainsFunc(res.Missing, func(m string) bool { return strings.HasPrefix(m, "done check ") }) {
 		return
 	}
 	v := h.e.specViewOf(st.Project, st.Spec)
@@ -158,9 +161,7 @@ func (h *handle) regressionGuard(ctx context.Context, res *FinishResult) {
 		if p.Item == st.Item || !p.Created.Before(st.Created) {
 			continue
 		}
-		// 0.3.5 fix: only parts of the current plan. A part a replan dropped (an older
-		// stack, deleted code) has no promise left to keep.
-		if v.planned == nil || v.planned.SpecPlan.Part(p.SpecPart) == nil {
+		if p.run() != st.run() { // another run: its code may be gone
 			continue
 		}
 		if p.Status == StVerified || p.Status == StChecked || p.Status == StReadyForReview {

@@ -160,7 +160,20 @@ type State struct {
 	SpecDesign  *SpecDesign
 	SpecFiles   *SpecFiles
 	SpecEditSeq int
-	SpecFresh   bool // an intake whose plan doesn't carry earlier parts over
+	SpecFresh   bool   // an intake whose plan doesn't carry earlier parts over
+	Run         string // 0.3.6: the run an intake or part belongs to (event spec_run)
+}
+
+// run is the run this spec item belongs to. A 0.3.5 item has no spec_run: an intake is
+// its own run and a part belongs to its intake's.
+func (s *State) run() string {
+	switch {
+	case s.Run != "":
+		return s.Run
+	case s.SpecRole == "intake":
+		return s.Item
+	}
+	return s.SpecIntake
 }
 
 // SpecDesign is the design text of an intake (event spec_design).
@@ -274,6 +287,13 @@ func Project(evs []record.Event) *State {
 			s.MapSource, s.Map, s.Skills = p.MapSource, p.Map, p.Skills
 			s.Spec, s.SpecRole, s.SpecPart, s.SpecIntake = p.Spec, p.SpecRole, p.SpecPart, p.SpecIntake
 			s.SpecFresh = p.SpecFresh
+		case "spec_run":
+			var p struct {
+				Run string `json:"run"`
+			}
+			if e.Decode(&p) == nil {
+				s.Run = p.Run
+			}
 		case "spec_source":
 			var p specSource
 			if e.Decode(&p) == nil {

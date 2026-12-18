@@ -176,9 +176,22 @@ func (e *Engine) create(ctx context.Context, in StartInput, root, pid string, cr
 	if err := h.reload(); err != nil {
 		return "", err
 	}
-	if in.meta != nil && in.meta.src != nil {
-		if err := h.append("spec_source", snap.ID, in.meta.src); err != nil {
+	if m := in.meta; m != nil && m.role != "" {
+		if m.src != nil {
+			if err := h.append("spec_source", snap.ID, m.src); err != nil {
+				return "", err
+			}
+		}
+		if m.run == "" {
+			m.run = item
+		}
+		if err := h.append("spec_run", "", map[string]string{"run": m.run}); err != nil {
 			return "", err
+		}
+		for _, old := range m.supersede {
+			if err := e.cancelItem(old, "superseded by run "+m.run); err != nil {
+				return "", err
+			}
 		}
 	}
 	if in.Mode == "review" {

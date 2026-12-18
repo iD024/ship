@@ -353,7 +353,7 @@ func (h *handle) verify(ctx context.Context, snap snapshot.Snapshot, run bool) F
 			res.Proof = append(res.Proof, fmt.Sprintf("%s: pass on current snapshot (%s, %s).", check.label, st.current.ID, testCount(st.current.Tests)))
 		}
 	}
-	if run && len(res.Missing) == 0 {
+	if run && (len(res.Missing) == 0 || len(h.charter.DoneChecks) > 0) {
 		h.regressionGuard(ctx, &res)
 	}
 	if len(h.charter.DoneChecks) == 0 {
