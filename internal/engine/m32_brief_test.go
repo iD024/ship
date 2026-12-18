@@ -26,6 +26,7 @@ func TestBriefTextIsSmallAndOnlyNamesBuilderTools(t *testing.T) {
 
 func TestBriefOffByDefaultAndNeverInTheBriefing(t *testing.T) {
 	repo := crewRepoWithRole(t)
+	write(t, repo, ".ship/charter.json", `{"brief":"off"}`)
 	e := newEngine(t, t.TempDir())
 	item := start(t, e, repo, "build", "standard")
 	out, err := e.Record(ctx, RecordInput{Item: item, Kind: "criteria", Criteria: crewCriteria()[:1]})
@@ -74,7 +75,10 @@ func TestBriefGoesToBuildersNotToTheCrewLead(t *testing.T) {
 }
 
 func TestBuilderPacketWithoutBriefIsUnchanged(t *testing.T) {
-	f := newCrew(t, crewRepoWithRole(t), crewCriteria(), crewTasks())
+	repo := crewRepoWithRole(t)
+	write(t, repo, ".ship/charter.json", `{"brief":"off"}`)
+	sh(t, repo, "git add -A && git commit -qm briefoff")
+	f := newCrew(t, repo, crewCriteria(), crewTasks())
 	pk := invoked(t, f.wave(t, WaveInput{}))
 	got, err := f.b.BuilderPacket(ctx, pk["t1"])
 	if err != nil || strings.Contains(got, briefTitle) {

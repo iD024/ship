@@ -884,7 +884,7 @@ func (h *handle) execute(ctx context.Context, cmd, dir, rel string, in RunInput,
 	case evidence.Timeout:
 		notes = append(notes, fmt.Sprintf("Stopped after hitting a limit (%s). Timeouts give no verdict. Check why it hangs (waiting for input? a server? a stuck test?) before rerunning.", res.Outcome))
 	case evidence.NoTests:
-		notes = append(notes, "Zero tests were selected, so this proves nothing. Check the test name or path.")
+		notes = append(notes, noTestsNote(in.Purpose, res.Exit))
 	case evidence.Error:
 		notes = append(notes, "Setup, build or collection error: this is not a test failure and does not count as RED or GREEN.")
 	}
@@ -1366,4 +1366,13 @@ func waitingForReviewer(s *State, snap string, now time.Time) string {
 		"Next: end your turn now and don't call ship_status again: the subagent's message will reach you, and then you call ship_finish. "+
 		"If the subagent already replied NO PACKET, its tools hadn't loaded (this happens on its first start): invoke ship-reviewer once more with exactly \"Review SHIP packet %s.\"",
 		s.Item, req.Packet, req.Round, fetched, req.Deadline.Local().Format("15:04"), req.Packet)
+}
+
+// noTestsNote explains a run that selected zero tests. A passing check command that has
+// no tests (a lint or build step) is fine; anything else proves nothing.
+func noTestsNote(purpose string, exit int) string {
+	if purpose == "check" && exit == 0 {
+		return "Check passed (no tests in this command)."
+	}
+	return "Zero tests were selected, so this proves nothing. Check the test name or path."
 }

@@ -504,6 +504,15 @@ func clampWait(w int) time.Duration {
 	return time.Duration(w) * time.Second
 }
 
+// runWait is how long ship_run waits: a look-around run (purpose=explore) with no wait_s
+// waits 30 s, everything else 45 s.
+func runWait(purpose string, waitS int) time.Duration {
+	if waitS <= 0 && purpose == "explore" {
+		waitS = 30
+	}
+	return clampWait(waitS)
+}
+
 // startRun starts the command in the background and waits up to wait_s for it.
 func (s *Server) startRun(reqCtx context.Context, in engine.RunInput, waitS int) (string, bool) {
 	runCtx, cancel := context.WithCancel(context.Background())
@@ -520,7 +529,7 @@ func (s *Server) startRun(reqCtx context.Context, in engine.RunInput, waitS int)
 			started <- id
 		})
 	}()
-	return s.await(reqCtx, br, started, clampWait(waitS))
+	return s.await(reqCtx, br, started, runWait(in.Purpose, waitS))
 }
 
 func (s *Server) await(reqCtx context.Context, br *bgRun, started chan string, wait time.Duration) (string, bool) {
