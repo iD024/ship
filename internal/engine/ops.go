@@ -343,6 +343,95 @@ type RecordInput struct {
 	// kind=plan on an intake). DoneChecks is checked by the engine like Parts.
 	Constraints []string        `json:"constraints,omitempty"`
 	DoneChecks  json.RawMessage `json:"done_checks,omitempty"`
+	// M36: a project-relative JSON file holding the payload fields above (see loadRecordFile).
+	File string `json:"file,omitempty"`
+}
+
+// recordFileKinds are the kinds whose payload may come from file=. Gap joins in phase 2.
+var recordFileKinds = map[string]string{
+	"spec":     `{"parts":[{"id":"P1","title":"Cart","goal":"Add items","sections":["S3"]}],"questions":[]}`,
+	"design":   `{"text":"# Design\n..."}`,
+	"plan":     `{"tasks":[{"id":"T1","title":"Do it","criteria":["AC1"],"writes":["src/**"]}],"criteria":[{"id":"AC1","expect":"it works","check":"go test ./..."}]}`,
+	"criteria": `{"criteria":[{"id":"AC1","expect":"it works","check":"go test ./..."}]}`,
+}
+
+const maxRecordFile = 256 * 1024
+
+// loadRecordFile fills the empty payload fields of in from the JSON file in.File, so the
+// handlers see exactly what an inline call would give them. Item, kind and any inline
+// field win over the file.
+func loadRecordFile(root string, in *RecordInput) error {
+	example, ok := recordFileKinds[in.Kind]
+	if !ok {
+		return fmt.Errorf("file=: not supported for kind=%s (use it with spec, design, plan or criteria)", in.Kind)
+	}
+	const rule = "file=%q: the path must be a file inside the repo (no absolute path, no .., no symlink out), at most 256 KB"
+	if filepath.IsAbs(in.File) {
+		return fmt.Errorf(rule, in.File)
+	}
+	realRoot, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return err
+	}
+	real, err := filepath.EvalSymlinks(filepath.Join(realRoot, in.File))
+	if err != nil {
+		return fmt.Errorf("file=%q: cannot read it; write it with write_file first", in.File)
+	}
+	if rel, err := filepath.Rel(realRoot, real); err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return fmt.Errorf(rule, in.File)
+	}
+	if fi, err := os.Stat(real); err != nil || !fi.Mode().IsRegular() || fi.Size() > maxRecordFile {
+		return fmt.Errorf(rule, in.File)
+	}
+	data, err := os.ReadFile(real)
+	if err != nil {
+		return fmt.Errorf("file=%q: %v", in.File, err)
+	}
+	var f RecordInput
+	if err := json.Unmarshal(data, &f); err != nil {
+		off := int64(0)
+		var se *json.SyntaxError
+		var te *json.UnmarshalTypeError
+		switch {
+		case errors.As(err, &se):
+			off = se.Offset
+		case errors.As(err, &te):
+			off = te.Offset
+		}
+		off = min(max(off, 1), int64(len(data)))
+		head := string(data[:off])
+		line := 1 + strings.Count(head, "\n")
+		col := int(off) - strings.LastIndex(head, "\n")
+		return fmt.Errorf("file=%q is not valid for kind=%s: %v (line %d, column %d). Example: %s", in.File, in.Kind, err, line, col, example)
+	}
+	if in.Text == "" {
+		in.Text = f.Text
+	}
+	if len(in.Criteria) == 0 {
+		in.Criteria = f.Criteria
+	}
+	if len(in.Steps) == 0 {
+		in.Steps = f.Steps
+	}
+	if len(in.Tasks) == 0 {
+		in.Tasks = f.Tasks
+	}
+	if len(in.Parts) == 0 {
+		in.Parts = f.Parts
+	}
+	if len(in.Context) == 0 {
+		in.Context = f.Context
+	}
+	if len(in.Questions) == 0 {
+		in.Questions = f.Questions
+	}
+	if len(in.Constraints) == 0 {
+		in.Constraints = f.Constraints
+	}
+	if len(in.DoneChecks) == 0 {
+		in.DoneChecks = f.DoneChecks
+	}
+	return nil
 }
 
 var reCritID = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_-]{0,15}$`)
@@ -392,6 +481,11 @@ func (e *Engine) Record(ctx context.Context, in RecordInput) (string, error) {
 	}
 	if Terminal(h.st.Status) {
 		return "", fmt.Errorf("item is %s; start a new item", h.st.Status)
+	}
+	if in.File != "" {
+		if err := loadRecordFile(h.st.Root, &in); err != nil {
+			return "", err
+		}
 	}
 	text := strings.TrimSpace(in.Text)
 	planText := ""
