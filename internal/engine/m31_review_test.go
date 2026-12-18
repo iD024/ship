@@ -72,7 +72,7 @@ func TestReviewOffNextActionAndBriefing(t *testing.T) {
 	if !strings.Contains(st, "Reviewer is off") || strings.Contains(st, "Request an independent review") {
 		t.Fatalf("next action should skip the review:\n%s", st)
 	}
-	b, err := e.Start(ctx, StartInput{Project: root, Request: "Another change to base", Mode: "build", Risk: "standard", Reason: "r"})
+	b, err := newEngine(t, e.Home).Start(ctx, StartInput{Project: root, Request: "Another change to base", Mode: "build", Risk: "standard", Reason: "r"})
 	if err != nil || !strings.Contains(b, "Review: off") {
 		t.Fatalf("briefing review line: %v\n%s", err, b)
 	}

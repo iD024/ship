@@ -356,8 +356,20 @@ func dispatch(ctx context.Context, e *engine.Engine, cmd string, args []string) 
 	case "stats":
 		all := fs.Bool("all", false, "one line per item")
 		compare := fs.String("compare", "", "another item (e.g. a solo run) to compare ITEM with")
+		specPath := fs.String("spec", "", "per-part figures for this spec")
 		if err := fs.Parse(reorder(args)); err != nil {
 			return err
+		}
+		if *specPath != "" {
+			if fs.NArg() != 0 || *compare != "" || *all {
+				return errors.New("usage: ship stats --spec PATH [--project DIR]")
+			}
+			out, err := e.SpecStats(ctx, cwdRepo(*project), *specPath)
+			if err != nil {
+				return err
+			}
+			fmt.Print(out)
+			return nil
 		}
 		if *compare != "" {
 			if fs.NArg() != 1 {

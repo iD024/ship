@@ -222,7 +222,7 @@ func (e *Engine) create(ctx context.Context, in StartInput, root, pid string, cr
 		extra = append(extra, in.meta.extra...)
 	}
 	extra = append(extra, e.specExtras(h.st)...)
-	return RenderBriefing(h.st, h.charter, snap.ID, extra) + h.warning(), nil
+	return e.briefing(h.st, h.charter, snap.ID, extra) + h.warning(), nil
 }
 
 func openLog(dir, item string, e *Engine) (*recordLog, error) {
@@ -247,7 +247,7 @@ func (e *Engine) resume(ctx context.Context, item string, takeover bool) (string
 	}
 	if Terminal(h.st.Status) {
 		h.writeHandoff()
-		return RenderBriefing(h.st, h.charter, "", []string{"This item is finished (" + h.st.Status + "). Start a new item for new work."}) + h.warning(), nil
+		return e.briefing(h.st, h.charter, "", []string{"This item is finished (" + h.st.Status + "). Start a new item for new work."}) + h.warning(), nil
 	}
 	snap, err := h.snapshot(ctx)
 	if err != nil {
@@ -295,7 +295,7 @@ func (e *Engine) resume(ctx context.Context, item string, takeover bool) (string
 		extra = append(extra, line)
 	}
 	extra = append(extra, e.specExtras(h.st)...)
-	return RenderBriefing(h.st, h.charter, snap.ID, extra) + h.warning(), nil
+	return e.briefing(h.st, h.charter, snap.ID, extra) + h.warning(), nil
 }
 
 // ---------- record ----------
@@ -1160,7 +1160,7 @@ func (e *Engine) Status(ctx context.Context, item, project string) (string, erro
 				return w, nil
 			}
 		}
-		return RenderBriefing(h.st, h.charter, snap.ID, e.specExtras(h.st)), nil
+		return e.briefing(h.st, h.charter, snap.ID, e.specExtras(h.st)), nil
 	}
 	_, pid, _, err := e.ensureProject(ctx, project, false)
 	if err != nil {
