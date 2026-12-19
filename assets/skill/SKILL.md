@@ -32,12 +32,12 @@ The `ship` engine decides facts (what passed, on which code, whether work is don
 
 1. `ship_start(project, spec=<path>, request)`: intake, read-only. Read the spec and repo. For spec, design and plan, write `.ship/intake/<kind>.json` with write_file, then `ship_record(kind=…, file=…)`.
 2. Send **one message**: short design, plan, health line, questions with your picks. Wait for the owner's yes, record it, `ship_finish`.
-3. Loop: call ship_next. If it returns invoke, start every listed subagent in this turn with its exact message, wait for all replies, then call ship_next. If wait, call ship_next. If ask, ask the owner and stop. If do, build the task yourself and call ship_next(done=TASK). If done, show the report. Never write product files in the spec flow unless ship_next says do.
+3. Loop on ship_next. invoke: start each listed subagent this turn, exact message; say one line; wait for all replies (no polling); call ship_next, also after NO TOOLS. wait: call it. ask: ask the owner, stop; their "fix it" goes to ship_next(fix=<words>, hint=<diagnosis>). do: build the task, then ship_next(done=TASK). done: show the report. Write product files only when ship_next says do.
 
 ## Build and Debug
 
 1. `ship_start(mode, risk, reason, request)`.
-2. **Design first (Build).** Load `brainstorming` (missing: do it yourself), scaled: for a small app, a short design in chat (what it does, stack, screens or API, tests) and one approval; ask only where vague. One ask, then end your turn. Record it: `ship_record(kind=decision, source=user_chat, text=<their words>)`. "Just build it": state assumptions, go on.
+2. **Design first (Build).** Load `brainstorming` (missing: do it yourself), scaled: for a small app, a short design in chat and one approval; ask only where vague. One ask, then end your turn. Record it: `ship_record(kind=decision, source=user_chat, text=<their words>)`. "Just build it": state assumptions, go on.
    **Debug:** `systematic-debugging`; find the cause before the test.
 3. **Criteria in one call:** `ship_record(kind=criteria, criteria=[…], tasks=[…] optional)`. One criterion per observable behaviour, each with its own test; `check` = the narrowest test command; `expect_red: true` for behaviour (Debug: AC1 reproduces). Two or more parts in different files: add `tasks=[{id, title, criteria, writes, depends_on?}]` (each owns its criteria and files); the result says if a crew builds them.
    **Crew** (Builders do 4–5): follow **Next:**; send each Builder message to its own `ship-builder`, one turn, and don't edit files meanwhile.
@@ -67,7 +67,7 @@ SHIP's RED → GREEN → `ship_finish` replaces `test-driven-development` and `v
 - `ship_record(item, kind, text?, source?, criteria?, tasks?, ref?, resolution?, file?)`
 - `ship_run(item, criterion, purpose?, command?, cwd?, wait_s?)`; wait: `ship_run(item, run_id)`
 - `ship_review_request(item, target?, disclosures?)`
-- `ship_next(project, spec?, run?, wait_s?, done?)`
+- `ship_next(project, spec?, run?, wait_s?, done?, fix?, hint?)`
 - `ship_finish(item, summary, disclosures?)`
 - `ship_status(item, full?)`; list: `ship_status(project)`
 

@@ -114,7 +114,7 @@ func TestM36NextRunsTwoPartsAndIsIdempotent(t *testing.T) {
 	f := newConduct(t, partsCharter, true, twoParts())
 	head := gitOut(t, f.repo, "rev-parse", "HEAD")
 	r := f.next(t, NextInput{})
-	if r.Action != "invoke" || len(r.Invoke) != 1 || r.Step != "P1 wave 1" || !strings.Contains(r.Next, "If a Builder replies NO TOOLS, invoke it once more with the same message.") {
+	if r.Action != "invoke" || len(r.Invoke) != 1 || r.Step != "P1 wave 1" || !strings.Contains(r.Next, "If a Builder replies NO TOOLS, just call ship_next") {
 		t.Fatalf("first call: %+v", r)
 	}
 	if r.Run == "" || !strings.Contains(r.Invoke[0].Message, "task T1") {

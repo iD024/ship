@@ -57,7 +57,15 @@ type Invocation struct {
 	Message string `json:"message"`
 }
 
-const noToolsNext = "If a Builder replies NO TOOLS, invoke it once more with the same message."
+const noToolsNext = "If a Builder replies NO TOOLS, just call ship_next: it starts that Builder again."
+
+// reinvokeAfter is how long an invoked Builder may go without claiming its packet before
+// ship_next treats it as a start that never saw its tools (NO TOOLS) and invokes it again
+// (0.3.7). A Builder's first call is ship_packet, so a running one claims within seconds.
+var reinvokeAfter = 15 * time.Second
+
+// maxReinvokes is how many times ship_next starts the same Builder again before asking.
+const maxReinvokes = 2
 
 const (
 	agentBuilder = "ship-builder"
@@ -317,6 +325,9 @@ func (n *conductor) crewStep(ctx context.Context) (*NextResult, error) {
 			return n.invoke(fresh)
 		}
 		if len(out) > 0 {
+			if r, err := n.unstarted(ctx, out); r != nil || err != nil {
+				return r, err
+			}
 			for _, a := range out {
 				if a.Agent == agentLite && a.Reason != "finish_fix" && (n.e.Now().After(a.Deadline) || len(a.Rejections) >= 2) {
 					why := "missed its deadline"
@@ -383,6 +394,64 @@ func (n *conductor) crewStep(ctx context.Context) (*NextResult, error) {
 		return n.ask(step, h.heldText(c.Apply))
 	}
 	return n.finishStep(ctx)
+}
+
+// unstarted handles invoked Builders that never claimed their packet (0.3.7): ship_next is
+// called once the Builders replied, so an unclaimed packet is a start that never saw its
+// tools. A packet invoked moments ago gets a short wait (inside this call's budget) for
+// its claim; after reinvokeAfter it is invoked again, at most maxReinvokes times, then the
+// owner is asked to restart the App.
+func (n *conductor) unstarted(ctx context.Context, out []*TaskAttempt) (*NextResult, error) {
+	h := n.h
+	for {
+		var again []*TaskAttempt
+		wait := time.Duration(0)
+		for _, a := range out {
+			if !a.Claimed.IsZero() || !h.st.Issued[a.Packet] || n.e.Now().After(a.Deadline) {
+				continue // claimed, not handed out yet, or past its deadline (retry/escalate decide)
+			}
+			since := a.Created
+			if r := h.st.Reinvoked[a.Packet]; len(r) > 0 {
+				since = r[len(r)-1]
+			}
+			if age := n.e.Now().Sub(since); age < reinvokeAfter {
+				wait = max(wait, reinvokeAfter-age)
+				continue
+			}
+			again = append(again, a)
+		}
+		if len(again) > 0 {
+			for _, a := range again {
+				if len(h.st.Reinvoked[a.Packet]) >= maxReinvokes {
+					return n.ask(n.part.ID+" builders", fmt.Sprintf("The Builder for %s started %d times without seeing its SHIP tools (NO TOOLS). Restart the Antigravity App (or reconnect the ship_build server), then say continue.", a.Task, maxReinvokes+1))
+				}
+			}
+			for _, a := range again {
+				if err := h.append("builder_reinvoke", "", map[string]string{"packet": a.Packet, "task": a.Task}); err != nil {
+					return nil, err
+				}
+			}
+			return n.invoke(again)
+		}
+		if wait == 0 || n.e.Now().Add(wait).After(n.until) {
+			return nil, nil
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(wait):
+		}
+		if err := h.reload(); err != nil {
+			return nil, err
+		}
+		c := h.st.Crew
+		out = out[:0]
+		for _, a := range c.Attempts {
+			if c.Current(a.Task) == a && a.Report == nil {
+				out = append(out, a)
+			}
+		}
+	}
 }
 
 func (n *conductor) invoke(atts []*TaskAttempt) (*NextResult, error) {

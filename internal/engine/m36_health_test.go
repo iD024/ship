@@ -145,7 +145,7 @@ func TestM36HealthLineAndRewrites(t *testing.T) {
 	if !strings.Contains(out, `L2 "Items can be listed": not testable as written; suggested rewrite: When the user lists items, the page shows them in order`) {
 		t.Fatalf("rewrite shown next to the line:\n%s", out)
 	}
-	if got := healthLine(spec.Plan{Preset: "flutter-app", Parts: []spec.Part{{Accept: []string{"x"}}}}); got != "Spec health: 0 of 1 lines testable · 0 gaps (0 asked, 0 assumed) · preset flutter-app (3 floor checks)" {
+	if got := healthLine(spec.Plan{Preset: "flutter-app", Parts: []spec.Part{{Accept: []string{"x"}}}}); got != "Spec health: 0 of 1 lines testable · 0 gaps (0 asked, 0 assumed) · preset flutter-app (4 floor checks)" {
 		t.Fatal(got)
 	}
 }
@@ -232,13 +232,13 @@ func TestM36PresetFloorCoverageAndSkip(t *testing.T) {
 	if r.Status == StAnswered || !strings.Contains(strings.Join(r.Missing, "\n"), "floor F-tap (") {
 		t.Fatalf("an uncovered floor id refuses: %+v", r)
 	}
-	// The owner skips F-tap and F-text; F-states is covered by a criterion.
+	// The owner skips F-boot, F-tap and F-text; F-states is covered by a criterion.
 	tasks := p["tasks"].([]obj)
 	tasks[0]["criteria"].([]obj)[0]["floor"] = []string{"F-states"}
 	if _, err := e.Record(ctx, RecordInput{Item: item, Kind: "spec", Parts: rawJSON(t, []obj{p})}); err != nil {
 		t.Fatal(err)
 	}
-	for _, id := range []string{"F-tap", "F-text"} {
+	for _, id := range []string{"F-boot", "F-tap", "F-text"} {
 		if _, err := e.Record(ctx, RecordInput{Item: item, Kind: "decision", Source: "user_chat", Ref: id, Text: "Skip it, no tap rules"}); err != nil {
 			t.Fatalf("skip %s: %v", id, err)
 		}
@@ -262,7 +262,7 @@ func TestM36JustBuildItKeepsTheFloor(t *testing.T) {
 	if r, _, _ := e.Finish(ctx, FinishInput{Item: item}); r.Status == StAnswered {
 		t.Fatalf("the one yes waives no floor item: %+v", r)
 	}
-	if probs := floorProblems(spec.Plan{Preset: "flutter-app"}, []Note{{Kind: "decision", Source: "lead", Ref: "F-tap", Text: "skip"}}); len(probs) != 3 {
+	if probs := floorProblems(spec.Plan{Preset: "flutter-app"}, []Note{{Kind: "decision", Source: "lead", Ref: "F-tap", Text: "skip"}}); len(probs) != 4 {
 		t.Fatalf("only the owner's words waive a floor id: %v", probs)
 	}
 }

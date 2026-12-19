@@ -221,6 +221,7 @@ type State struct {
 	Takeovers    []Takeover       // 0.3.6: checkout edits to in-flight tasks' files (event lead_takeover)
 	FixGrants    []FixGrant       // 0.3.7: the owner's "fix it" after the fix steps ran out (event fix_grant)
 	RunChecks    []spec.DoneCheck // 0.3.7: the approved plan's done checks, gating this part (event run_checks)
+	Reinvoked    map[string][]time.Time // 0.3.7: packet -> when ship_next started its Builder again (event builder_reinvoke)
 	Quota        []QuotaReading   // 0.3.6: the owner's readings of the App's quota indicator (event quota_reading)
 	Did          int              // 0.3.6: tasks the Lead built itself (conduct_step "did")
 }
@@ -395,6 +396,16 @@ func Project(evs []record.Event) *State {
 			s.MapSource, s.Map, s.Skills = p.MapSource, p.Map, p.Skills
 			s.Spec, s.SpecRole, s.SpecPart, s.SpecIntake = p.Spec, p.SpecRole, p.SpecPart, p.SpecIntake
 			s.SpecFresh = p.SpecFresh
+		case "builder_reinvoke":
+			var p struct {
+				Packet string `json:"packet"`
+			}
+			if e.Decode(&p) == nil && p.Packet != "" {
+				if s.Reinvoked == nil {
+					s.Reinvoked = map[string][]time.Time{}
+				}
+				s.Reinvoked[p.Packet] = append(s.Reinvoked[p.Packet], e.TS)
+			}
 		case "run_checks":
 			var p struct {
 				Checks []spec.DoneCheck `json:"checks"`
