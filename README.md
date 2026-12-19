@@ -112,6 +112,33 @@ ship doctor                 # environment checks
 
 Item data lives outside your repositories, in `~/.local/share/ship`.
 
+### Build a spec (0.3.6)
+
+`/ship build docs/spec.md` plans the spec once (design, plan, a spec health line, a preset floor of checks, a short list of questions) and waits for your one yes. After that the Lead only pumps `ship_next`: the engine runs setup and pre commands, hands out one Builder invocation per task (several at once when a part splits cleanly), integrates, runs the checks, gives a failing check one fix step, commits each part to `ship/<spec>` (your checkout and HEAD are not touched) and ends with a report and the `git merge --ff-only` line. Builders write the code, each in a fresh context.
+
+```sh
+ship conduct docs/spec.md [--runner agy] [--detach]   # the same loop with no Lead: the engine starts headless agents
+ship doctor --runner agy                              # check agy, its probe call and the Builder role files
+ship workflow docs/spec.md                            # experimental: writes .ship/workflows/<spec>.py for Antigravity /run-workflow
+ship meter quota 82                                   # record the quota percentage the App shows; ship stats --spec prints quota per part
+```
+
+New charter keys (all optional; a missing key keeps its default):
+
+| Key | Values | Default |
+|---|---|---|
+| `team.parallel` | `auto`, `on`, `off` | `auto` (parallel only for a clean split; `on` always) |
+| `team.builder_model` | `auto`, `inherit`, `flash` | `auto` (small tasks go to the lite Builder first) |
+| `spec.commit` | `branch`, `off` | `branch` |
+| `spec.runner` | `pump`, `lead` | `pump` (`lead` = the Lead builds, `ship_next` checks) |
+| `spec.pause_between_parts` | bool | `false` |
+| `conduct.fix_attempts` | 0 to 2 | 1 |
+| `conduct.max_parallel` | 1 to `team.max_builders` | 1 |
+| `preset` | `auto`, a name, `none` | `auto` |
+| `integrity` | `normal`, `strict` | `normal` |
+
+Raising `conduct.fix_attempts` or `conduct.max_parallel` needs `ship approve-charter`.
+
 ## How it works
 
 ```text
@@ -148,6 +175,7 @@ More detail is in `docs/`: the [design](docs/ship-final-design.md), the [M2 guid
 - **M2.6 (0.2.6):** notes under `notes/` or `scratch/` stay out of reviews, `node --test` is parsed, UI work needs a real-page check, the Reviewer's connection is logged, and `ship stats` works without an item id.
 - **M2.7 (0.2.7):** new items start with a short list of likely files (builtin, graphify or codebase-memory), the Reviewer can read frozen line ranges and sets a confidence on each finding, packets list tests changed after RED and callers from the frozen tree, an optional meter shows where calls go, `ship doctor` checks skill folders, and the Lead can attach disclosures that never gate.
 - **M2.8 (0.2.8):** fixes from the 0.2.7 App runs: `ship_start` comes first, likely files show lengths and line numbers for ranged reads, a short status answer while the Reviewer works, clearer retry after NO PACKET, argument hints for one-path scripts, repeat and owner-waiting items named at start, and caveats listed in VERIFIED.
+- **M3.6 (0.3.6-new-system):** the Conductor. `ship_next` runs a spec build; the Lead pumps it and Builders do the creative steps. Crew `auto`, a lite Builder, commits on `ship/<spec>`, run scoping, spec health and presets, `ship conduct`, `ship workflow`, `ship meter quota`. See `m36-status.md`.
 - **M3.4 (0.3.4):** spec intake. `ship_start(spec=PATH)` turns a requirements `.md` into an outline, the Lead plans parts and questions, and each part runs as a normal Build item you resume with `/ship continue`; `ship spec PATH` shows progress.
 - **M3.3 (0.3.3):** shorter `ship_run` output for the Lead, and a release workflow whose publish step can be rerun after a half-made release.
 - **M3.2 (0.3.2):** a 1.5 KB builder brief (smallest complete change, surgical edits, test anti-patterns) for Builders and a solo Lead, off until you turn on `"brief": "on"`; a note when a change adds a dependency; change size in `ship stats`.
