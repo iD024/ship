@@ -113,7 +113,7 @@ func read(t *testing.T, root, rel string) string {
 // reports states; the owner's unrelated edit during the wave survives.
 func TestWaveRunsCrewToApply(t *testing.T) {
 	f := newCrew(t, crewRepoWithRole(t), crewCriteria(), crewTasks())
-	if n := NextAction(f.state(t), policyOf(t, f.repo), ""); !strings.Contains(n, "Start the crew: ship_wave(item="+f.item) {
+	if n := NextAction(f.state(t), policyOf(t, f.repo), ""); !strings.Contains(n, "start the crew: ship_wave(item="+f.item) {
 		t.Fatalf("next before the crew: %s", n)
 	}
 	out := f.wave(t, WaveInput{})

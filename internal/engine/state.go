@@ -154,6 +154,31 @@ type State struct {
 	Spec, SpecRole, SpecPart, SpecIntake string
 	SpecSrc                              *specSource // the newest outline recorded by an intake
 	SpecPlan                             spec.Plan   // the intake's merged plan
+	// 0.3.5: the design recorded on an intake, the files the engine wrote when it
+	// finished, and the seq of the newest spec or spec_design event (the "one yes" must
+	// come after it).
+	SpecDesign  *SpecDesign
+	SpecFiles   *SpecFiles
+	SpecEditSeq int
+	SpecFresh   bool // an intake whose plan doesn't carry earlier parts over
+}
+
+// SpecDesign is the design text of an intake (event spec_design).
+type SpecDesign struct {
+	Text string `json:"text"`
+	SHA  string `json:"sha"`
+}
+
+// SpecFileRef is a file the engine wrote, with the hash of what it wrote.
+type SpecFileRef struct {
+	Path string `json:"path"`
+	SHA  string `json:"sha"`
+}
+
+// SpecFiles is the event spec_files: the design and plan files of a finished intake.
+type SpecFiles struct {
+	Design SpecFileRef `json:"design"`
+	Plan   SpecFileRef `json:"plan"`
 }
 
 // DesignApproval records that a design passed its gate.
@@ -204,6 +229,7 @@ type startedPayload struct {
 	SpecRole   string `json:"spec_role,omitempty"`
 	SpecPart   string `json:"part,omitempty"`
 	SpecIntake string `json:"spec_intake,omitempty"`
+	SpecFresh  bool   `json:"spec_fresh,omitempty"` // 0.3.5: earlier parts don't carry over
 }
 
 // Project folds events into State.
@@ -247,6 +273,7 @@ func Project(evs []record.Event) *State {
 			s.ReviewBase, s.ReviewBaseTree = p.ReviewBase, p.ReviewBaseTree
 			s.MapSource, s.Map, s.Skills = p.MapSource, p.Map, p.Skills
 			s.Spec, s.SpecRole, s.SpecPart, s.SpecIntake = p.Spec, p.SpecRole, p.SpecPart, p.SpecIntake
+			s.SpecFresh = p.SpecFresh
 		case "spec_source":
 			var p specSource
 			if e.Decode(&p) == nil {
@@ -256,6 +283,18 @@ func Project(evs []record.Event) *State {
 			var p spec.Plan
 			if e.Decode(&p) == nil {
 				s.SpecPlan = p
+				s.SpecEditSeq = e.Seq
+			}
+		case "spec_design":
+			var p SpecDesign
+			if e.Decode(&p) == nil {
+				s.SpecDesign = &p
+				s.SpecEditSeq = e.Seq
+			}
+		case "spec_files":
+			var p SpecFiles
+			if e.Decode(&p) == nil {
+				s.SpecFiles = &p
 			}
 		case "design":
 			var p struct {

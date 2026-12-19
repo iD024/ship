@@ -263,15 +263,16 @@ def review_off_and_commit():
     b.close()
 
 
-# 3c. 0.3.2: the builder brief goes to Builders and a solo Lead, only when the charter turns it on.
+# 3c. 0.3.2: the builder brief goes to Builders and a solo Lead. 0.3.5: on by default
+# (no "brief" in the charter); "brief": "off" turns it off.
 BRIEF = "How to build (SHIP builder brief)"
 
 
 def brief():
     for state in ("off", "on"):
         r = repo("brief-" + state)
-        if state == "on":
-            write(r, ".ship/charter.json", '{"schema":"ship.charter/1","brief":"on"}')
+        if state == "off":
+            write(r, ".ship/charter.json", '{"schema":"ship.charter/1","brief":"off"}')
         lead, it, t = lead_item(r, "standard")
         ok(BRIEF not in t, f"brief {state}: the Lead of a crew doesn't get it in the plan result", t)
         t, _ = lead.call("ship_wave", item=it)
@@ -282,8 +283,8 @@ def brief():
         lead.close()
         b.close()
         solo = repo("solo-" + state, role=False)
-        if state == "on":
-            write(solo, ".ship/charter.json", '{"schema":"ship.charter/1","brief":"on"}')
+        if state == "off":
+            write(solo, ".ship/charter.json", '{"schema":"ship.charter/1","brief":"off"}')
         lead = MCP(solo)
         t, _ = lead.call("ship_start", project=solo, request="one part", mode="build", risk="standard", reason="e2e")
         it = re.search(r"it_[0-9A-Z]{20}", t).group(0)

@@ -6,11 +6,13 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/iD024/ship/internal/codemap"
+	"github.com/iD024/ship/internal/policy"
 	"github.com/iD024/ship/internal/snapshot"
 )
 
@@ -75,6 +77,28 @@ func workingChanges(ctx context.Context, root string) []string {
 
 var uiExt = map[string]bool{".html": true, ".htm": true, ".css": true, ".scss": true, ".jsx": true, ".tsx": true, ".vue": true, ".svelte": true}
 
+// Whole words of the path (split on / _ - .), so build_utils.dart is not UI.
+var reDartUI = regexp.MustCompile(`(^|[/_.-])(screens?|widgets?|pages?|views?|ui)([/_.-]|$)`)
+
+// isUIPath reports whether p is a UI file: a UI extension, a .dart file under lib/ whose
+// path names a screen, widget, page, view or ui, or a match for a charter ui glob.
+func isUIPath(p string, globs []string) bool {
+	p = filepath.ToSlash(p)
+	ext := strings.ToLower(filepath.Ext(p))
+	if uiExt[ext] {
+		return true
+	}
+	if ext == ".dart" && (strings.HasPrefix(p, "lib/") || strings.Contains(p, "/lib/")) && reDartUI.MatchString(strings.ToLower(p)) {
+		return true
+	}
+	for _, g := range globs {
+		if policy.MatchGlob(g, p) {
+			return true
+		}
+	}
+	return false
+}
+
 func touchesUI(paths []string, criteria []Criterion) bool {
 	for _, p := range paths {
 		if uiExt[strings.ToLower(filepath.Ext(p))] {
@@ -101,10 +125,16 @@ func skillsFor(s *State, candidates []string) []string {
 	case "debug":
 		names = append(names, "systematic-debugging")
 	case "build":
-		if len(s.Criteria) == 0 && latestUserDecision(s) == nil {
+		// 0.3.5: a spec part never brainstorms: the spec, the design and the user's
+		// answers are its design.
+		if len(s.Criteria) == 0 && latestUserDecision(s) == nil && s.SpecRole != "part" {
 			names = append(names, "brainstorming")
 		}
 	case "design":
+		names = append(names, "brainstorming", "writing-plans")
+	}
+	// 0.3.5: a spec intake brainstorms and plans, once: until its design is recorded.
+	if s.SpecRole == "intake" && s.SpecDesign == nil {
 		names = append(names, "brainstorming", "writing-plans")
 	}
 	// M2.8: UI skills for Build only. A Debug restores behaviour; in the 0.2.7 runs the

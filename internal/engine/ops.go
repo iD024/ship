@@ -158,12 +158,17 @@ func (e *Engine) create(ctx context.Context, in StartInput, root, pid string, cr
 	var mapText string
 	if m := in.meta; m != nil {
 		p.Spec, p.SpecRole, p.SpecPart, p.SpecIntake = m.path, m.role, m.part, m.intake
+		p.SpecFresh = m.fresh
 	}
 	if (in.Mode == "answer" || in.Mode == "build" || in.Mode == "debug") && (in.meta == nil || in.meta.role != "intake") {
 		m := likelyFiles(ctx, root, in.Request, h.charter.Scratch)
 		p.MapSource, p.Map, mapText = m.Source, candidatePaths(m), m.Render()
 	}
-	p.Skills = skillsFor(&State{Mode: in.Mode, Criteria: in.Criteria}, p.Map)
+	role := ""
+	if in.meta != nil {
+		role = in.meta.role
+	}
+	p.Skills = skillsFor(&State{Mode: in.Mode, Criteria: in.Criteria, SpecRole: role}, p.Map)
 	if _, err := h.log.Append(w, "item_started", snap.ID, p); err != nil {
 		return "", err
 	}
@@ -191,6 +196,10 @@ func (e *Engine) create(ctx context.Context, in StartInput, root, pid string, cr
 			return "", err
 		}
 	}
+	loaded := ""
+	if in.meta != nil && in.meta.role == "part" {
+		loaded = e.loadPartTasks(ctx, h)
+	}
 	h.writeHandoff()
 	extra := []string{ledgerLine(h.st)}
 	if len(created) > 0 {
@@ -211,14 +220,23 @@ func (e *Engine) create(ctx context.Context, in StartInput, root, pid string, cr
 	if pin := e.ReviewerPinNote(root); pin != "" && in.Risk != "routine" {
 		extra = append(extra, pin)
 	}
-	if line := crewLine(root, in.Mode, h.charter); line != "" {
+	switch line := crewLine(root, in.Mode, h.charter); {
+	case loaded != "":
+	case in.meta != nil && in.meta.role == "part":
+		if line = partCrewLine(root, h.charter); line != "" {
+			extra = append(extra, line)
+		}
+	case line != "":
 		extra = append(extra, line)
 	}
 	if in.meta != nil {
 		extra = append(extra, in.meta.extra...)
 	}
 	extra = append(extra, e.specExtras(h.st)...)
-	return RenderBriefing(h.st, h.charter, snap.ID, extra) + h.warning(), nil
+	if loaded != "" {
+		extra = append(extra, loaded)
+	}
+	return e.briefing(h.st, h.charter, snap.ID, extra) + h.warning(), nil
 }
 
 func openLog(dir, item string, e *Engine) (*recordLog, error) {
@@ -243,7 +261,7 @@ func (e *Engine) resume(ctx context.Context, item string, takeover bool) (string
 	}
 	if Terminal(h.st.Status) {
 		h.writeHandoff()
-		return RenderBriefing(h.st, h.charter, "", []string{"This item is finished (" + h.st.Status + "). Start a new item for new work."}) + h.warning(), nil
+		return e.briefing(h.st, h.charter, "", []string{"This item is finished (" + h.st.Status + "). Start a new item for new work."}) + h.warning(), nil
 	}
 	snap, err := h.snapshot(ctx)
 	if err != nil {
@@ -291,7 +309,10 @@ func (e *Engine) resume(ctx context.Context, item string, takeover bool) (string
 		extra = append(extra, line)
 	}
 	extra = append(extra, e.specExtras(h.st)...)
-	return RenderBriefing(h.st, h.charter, snap.ID, extra) + h.warning(), nil
+	if loaded := e.loadPartTasks(ctx, h); loaded != "" {
+		extra = append(extra, loaded)
+	}
+	return e.briefing(h.st, h.charter, snap.ID, extra) + h.warning(), nil
 }
 
 // ---------- record ----------
@@ -318,6 +339,10 @@ type RecordInput struct {
 	Parts     json.RawMessage `json:"parts,omitempty"`
 	Context   []string        `json:"context,omitempty"`
 	Questions json.RawMessage `json:"questions,omitempty"`
+	// 0.3.5: global constraints and proposed done checks of a spec plan (kind=spec or
+	// kind=plan on an intake). DoneChecks is checked by the engine like Parts.
+	Constraints []string        `json:"constraints,omitempty"`
+	DoneChecks  json.RawMessage `json:"done_checks,omitempty"`
 }
 
 var reCritID = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_-]{0,15}$`)
@@ -412,10 +437,15 @@ func (e *Engine) Record(ctx context.Context, in RecordInput) (string, error) {
 			planText += "Build it yourself with this brief:\n" + strings.TrimRight(string(assets.Brief), "\n")
 		}
 	case "spec":
-		planText, err = e.recordSpec(h, in)
+		planText, err = e.recordSpec(ctx, h, in)
 	case "plan":
 		if h.st.SpecRole == "intake" {
-			return "", errors.New("a spec intake has no task plan; record the plan with ship_record(kind=spec), then ship_finish")
+			// 0.3.5: on an intake kind=plan is the spec handler: parts carry their tasks.
+			if len(in.Tasks) > 0 || len(in.Steps) > 0 {
+				return "", errors.New("a spec intake plans parts with their tasks inside: ship_record(kind=plan, parts=[{…, tasks:[…]}]), then ship_finish")
+			}
+			planText, err = e.recordSpec(ctx, h, in)
+			break
 		}
 		switch {
 		case len(in.Tasks) > 0 && len(in.Steps) > 0:
@@ -502,6 +532,10 @@ func (e *Engine) Record(ctx context.Context, in RecordInput) (string, error) {
 		}
 		err = h.append("mode", "", payload)
 	case "design":
+		if h.st.SpecRole == "intake" {
+			planText, err = e.recordSpecDesign(h, text)
+			break
+		}
 		err = h.recordDesign(text)
 	case "design_approval":
 		err = h.recordDesignApproval(ctx, text, in.Source)
@@ -778,6 +812,22 @@ func sameFailureStreak(s *State, key string) (int, string) {
 	return streak, sig
 }
 
+// withSession hands this session to a command, so `ship record` and the other CLI
+// fallbacks run through ship_run write as the session that holds the lease instead of
+// being refused by it (0.3.5). The session id is not part of a run's environment id.
+func withSession(env []string, session string) []string {
+	out := make([]string, 0, len(env)+1)
+	for _, kv := range env {
+		if !strings.HasPrefix(kv, "SHIP_SESSION=") {
+			out = append(out, kv)
+		}
+	}
+	if session == "" {
+		return out
+	}
+	return append(out, "SHIP_SESSION="+session)
+}
+
 func (h *handle) execute(ctx context.Context, cmd, dir, rel string, in RunInput, crit *Criterion, onStart func(string)) (*RunOutput, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -802,6 +852,7 @@ func (h *handle) execute(ctx context.Context, cmd, dir, rel string, in RunInput,
 	}
 	env := os.Environ()
 	envID := snapshot.EnvFor(cmd, dir, env, h.charter.EnvKeys)
+	env = withSession(env, h.e.Session)
 	runID := ids.New("run")
 	blobDir := filepath.Join(h.e.projectDir(h.pid), "blobs")
 	if err := fsx.MkdirPrivate(blobDir); err != nil {
@@ -884,7 +935,7 @@ func (h *handle) execute(ctx context.Context, cmd, dir, rel string, in RunInput,
 	case evidence.Timeout:
 		notes = append(notes, fmt.Sprintf("Stopped after hitting a limit (%s). Timeouts give no verdict. Check why it hangs (waiting for input? a server? a stuck test?) before rerunning.", res.Outcome))
 	case evidence.NoTests:
-		notes = append(notes, "Zero tests were selected, so this proves nothing. Check the test name or path.")
+		notes = append(notes, noTestsNote(in.Purpose, res.Exit))
 	case evidence.Error:
 		notes = append(notes, "Setup, build or collection error: this is not a test failure and does not count as RED or GREEN.")
 	}
@@ -896,7 +947,7 @@ func (h *handle) execute(ctx context.Context, cmd, dir, rel string, in RunInput,
 				notes = append(notes, fmt.Sprintf("Valid RED for %s recorded: an intentional failing checkpoint. It is preserved across sessions.", crit.ID))
 
 			} else if !tests.Parsed && verdict == evidence.Fail {
-				notes = append(notes, "Unrecognized failure: RED requires a parsed failing test.")
+				notes = append(notes, "Unrecognized failure: RED requires a parsed failing test. SHIP reads go test, pytest, jest, vitest, node --test, flutter/dart test, cargo test, gradle/gradlew test tasks, mvn test, xcodebuild test, swift test and dotnet test, chosen by the command; write the check as one of them. Printing a summary line yourself doesn't count.")
 			} else if verdict == evidence.Pass {
 				notes = append(notes, fmt.Sprintf("Expected RED but it passed: the test does not reproduce %s yet.", crit.ID))
 			}
@@ -996,10 +1047,16 @@ func (e *Engine) Finish(ctx context.Context, in FinishInput) (*FinishResult, str
 		return nil, "", err
 	}
 	if Terminal(h.st.Status) {
+		if err := e.ensureSpecFiles(h); err != nil {
+			return nil, "", fmt.Errorf("the spec files could not be written: %v (call ship_finish again to retry)", err)
+		}
 		res := &FinishResult{Status: h.st.Status}
 		handoff := RenderHandoff(h.st, h.charter)
-		if t := e.specFinish(h.st, res); t != "" && h.st.SpecRole == "intake" {
+		if t := e.specFinish(h.st, h.charter, res); t != "" && h.st.SpecRole == "intake" {
 			handoff = ""
+		}
+		if h.st.SpecRole == "part" {
+			handoff = e.partPointer(h, res)
 		}
 		return res, handoff, nil
 	}
@@ -1012,9 +1069,17 @@ func (e *Engine) Finish(ctx context.Context, in FinishInput) (*FinishResult, str
 		return h.conclude(FinishResult{Missing: []string{"Snapshot failed: " + err.Error()}}, in.Summary)
 	}
 	res, handoff, err := h.conclude(h.verify(ctx, snap, runChecks), in.Summary)
+	if err == nil && res != nil && len(res.Missing) == 0 && res.Status == StAnswered {
+		if werr := e.ensureSpecFiles(h); werr != nil {
+			return res, handoff, fmt.Errorf("the intake is finished but its spec files could not be written: %v (call ship_finish again to retry)", werr)
+		}
+	}
 	if err == nil && res != nil {
-		if t := e.specFinish(h.st, res); t != "" && h.st.SpecRole == "intake" {
+		if t := e.specFinish(h.st, h.charter, res); t != "" && h.st.SpecRole == "intake" {
 			handoff = ""
+		}
+		if h.st.SpecRole == "part" {
+			handoff = e.partPointer(h, res)
 		}
 	}
 	return res, handoff, err
@@ -1135,7 +1200,7 @@ func (e *Engine) Status(ctx context.Context, item, project string) (string, erro
 				return w, nil
 			}
 		}
-		return RenderBriefing(h.st, h.charter, snap.ID, e.specExtras(h.st)), nil
+		return e.briefing(h.st, h.charter, snap.ID, e.specExtras(h.st)), nil
 	}
 	_, pid, _, err := e.ensureProject(ctx, project, false)
 	if err != nil {
@@ -1366,4 +1431,13 @@ func waitingForReviewer(s *State, snap string, now time.Time) string {
 		"Next: end your turn now and don't call ship_status again: the subagent's message will reach you, and then you call ship_finish. "+
 		"If the subagent already replied NO PACKET, its tools hadn't loaded (this happens on its first start): invoke ship-reviewer once more with exactly \"Review SHIP packet %s.\"",
 		s.Item, req.Packet, req.Round, fetched, req.Deadline.Local().Format("15:04"), req.Packet)
+}
+
+// noTestsNote explains a run that selected zero tests. A passing check command that has
+// no tests (a lint or build step) is fine; anything else proves nothing.
+func noTestsNote(purpose string, exit int) string {
+	if purpose == "check" && exit == 0 {
+		return "Check passed (no tests in this command)."
+	}
+	return "Zero tests were selected, so this proves nothing. Check the test name or path."
 }

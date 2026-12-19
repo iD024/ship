@@ -87,9 +87,9 @@ To restore the previous Antigravity configuration, run `ship connect antigravity
 /ship build from docs/requirements.md
 ```
 
-SHIP outlines the document and the agent splits it into parts, identifies dependencies, and flags open questions. Each part becomes a Build item with its own acceptance criteria. A question can block one part while others move forward.
+SHIP outlines the document. The agent asks its questions in one batch, then records a design and a plan with tasks per part and waits for your one yes. The plan is also written to `docs/ship/<spec>-design.md` and `-plan.md`. Each part then runs as a Build item, Builders write the code, and earlier parts' checks rerun at every part's finish. The run ends with **SPEC VERIFIED** when every acceptance line has proof.
 
-Use `ship spec docs/requirements.md` in the terminal to see progress. In chat, `/ship continue` resumes open work or starts the next ready part.
+Use `ship spec docs/requirements.md` in the terminal to see progress. In chat, `/ship continue` resumes open work or starts the next ready part. `ship commit --spec docs/requirements.md` commits every part in order.
 
 ## Verification
 
@@ -139,7 +139,7 @@ Run `ship` without arguments for the full command list, including `ship start`, 
 
 ## Development
 
-This checkout contains **SHIP 0.3.4**. The project is pre-1.0 and interfaces may change. See [Releases](https://github.com/iD024/ship/releases) for published builds.
+This checkout contains **SHIP 0.3.5**. The project is pre-1.0 and interfaces may change. See [Releases](https://github.com/iD024/ship/releases) for published builds.
 
 With **Go 1.27.5 or newer**, run the following from the repository root.
 

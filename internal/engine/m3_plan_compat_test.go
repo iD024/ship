@@ -55,6 +55,7 @@ func TestStepsOnlyItemBriefsAsBefore(t *testing.T) {
 	repo := fixture(t)
 	home := t.TempDir()
 	e := newEngine(t, home)
+	e.Session = "" // no MCP session: the briefing prints in full, as in 0.2.8
 	item := start(t, e, repo, "debug", "routine")
 	out, err := e.Record(ctx, RecordInput{Item: item, Kind: "criteria",
 		Criteria: []Criterion{{ID: "AC1", Expect: "Add(2,3) == 5", Check: check, ExpectRed: true}},

@@ -242,3 +242,23 @@ func TestScratchUntrackedLeftOut(t *testing.T) {
 		t.Fatalf("scratch files = %v", got)
 	}
 }
+
+// 0.3.5 fix: untracked tool output (`flutter test` in a repo without a .gitignore)
+// never enters a snapshot, so running a check doesn't void its own proof.
+func TestM35ToolArtifactsLeftOut(t *testing.T) {
+	r := gitRepo(t)
+	os.WriteFile(filepath.Join(r, "pubspec.yaml"), []byte("name: app\n"), 0o644)
+	s1 := snap(t, r)
+	for _, f := range []string{".dart_tool/package_config.json", "build/unit_test_assets/x", ".flutter-plugins-dependencies"} {
+		os.MkdirAll(filepath.Dir(filepath.Join(r, f)), 0o755)
+		os.WriteFile(filepath.Join(r, f), []byte("generated"), 0o644)
+	}
+	if s2 := snap(t, r); s2.ID != s1.ID {
+		t.Fatal("tool output must not change the snapshot")
+	}
+	os.MkdirAll(filepath.Join(r, "lib"), 0o755)
+	os.WriteFile(filepath.Join(r, "lib", "main.dart"), []byte("void main() {}\n"), 0o644)
+	if s3 := snap(t, r); s3.ID == s1.ID {
+		t.Fatal("real work must change the snapshot")
+	}
+}

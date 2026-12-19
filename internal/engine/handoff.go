@@ -50,6 +50,8 @@ func nextAction(s *State, c policy.Charter, snap string) string {
 	switch {
 	case Terminal(s.Status) && s.SpecRole == "intake" && s.Status == StAnswered:
 		return "The spec is planned. Start the next part: ship_start(project, spec=" + s.Spec + ")."
+	case Terminal(s.Status) && s.SpecRole == "part" && (s.Status == StVerified || s.Status == StChecked):
+		return partTerminalNext(s, c)
 	case Terminal(s.Status):
 		next := "Nothing: the item is " + s.Status + ". Start a new item for new work."
 		if (s.Status == StVerified || s.Status == StChecked) && (s.Mode == "build" || s.Mode == "debug") {
@@ -86,7 +88,7 @@ func nextAction(s *State, c policy.Charter, snap string) string {
 		// M2.7: one design ask, then criteria. The test runs showed the design question
 		// asked twice around a status lookup; the next action now matches the skill.
 		if s.SpecRole == "part" {
-			return record + " Take them from the part's acceptance lines (Spec part section above); the spec is the design, so ask the user only about a question marked OPEN."
+			return record + " Take them from the part's acceptance lines and tasks (Spec part section above). The spec, the design and the user's answers are the design: don't ask again; ask only about a question marked OPEN."
 		}
 		if d := latestUserDecision(s); d != nil {
 			return "The user's agreement is recorded (\"" + clip(d.Text, 120) + "\"). Don't ask again: " + record
@@ -584,7 +586,7 @@ func crewNext(s *State, c policy.Charter, snap string) string {
 		if len(lead) > 0 {
 			return fmt.Sprintf("Do the lead-first task(s) %s in your checkout first (dependency changes), then start the crew: ship_wave(item=%s).", strings.Join(lead, ", "), s.Item)
 		}
-		return fmt.Sprintf("Start the crew: ship_wave(item=%s). Send each Builder its message, then wait for their replies.", s.Item)
+		return fmt.Sprintf("Setup a task needs that runs a command (flutter create, gradle wrapper, npm install, removing leftover files) is yours: do it with ship_run before ship_wave, since Builders only write their task's files. Then start the crew: ship_wave(item=%s). Send each Builder its message, then wait for their replies. solo=true hands you the whole item, not one task: only when Builders truly can't work.", s.Item)
 	}
 	return fmt.Sprintf("The crew is working: wait for the Builders' replies, then call ship_wave(item=%s).", s.Item)
 }

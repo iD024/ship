@@ -49,20 +49,25 @@ type Charter struct {
 	// Absent means off. Sensitive work needs a review (or the owner's waiver) either way,
 	// and an explicit Review-mode item always runs one.
 	Review string `json:"review,omitempty"`
-	// Brief turns the builder brief on or off (0.3.2). Absent means off until the
-	// owner's A/B runs show it pays.
+	// Brief turns the builder brief on or off (0.3.2). Absent means on (0.3.5).
 	Brief string `json:"brief,omitempty"`
+	// UI lists globs of UI files; a task writing one gets the UI brief (0.3.5).
+	UI []string `json:"ui,omitempty"`
+	// Spec holds spec-intake options (0.3.5).
+	Spec struct {
+		PauseBetweenParts bool `json:"pause_between_parts,omitempty"`
+	} `json:"spec,omitzero"`
 }
 
 // BriefOn reports whether Builders (and a solo Lead's plan result) get the builder brief.
-func (c Charter) BriefOn() bool { return c.Brief == "on" }
+func (c Charter) BriefOn() bool { return c.Brief != "off" }
 
 // ReviewOn reports whether standard-risk work needs an independent review to be VERIFIED.
 func (c Charter) ReviewOn() bool { return c.Review == "on" }
 
 // Team configures parallel Builders. Zero values mean the defaults.
 type Team struct {
-	Parallel           string   `json:"parallel,omitempty"` // "auto" (default) or "off"
+	Parallel           string   `json:"parallel,omitempty"` // "on" (default), "auto" (= on) or "off"
 	MaxBuilders        int      `json:"max_builders,omitempty"`
 	BuilderDeadlineMin int      `json:"builder_deadline_min,omitempty"`
 	HeartbeatMin       int      `json:"heartbeat_min,omitempty"`
@@ -149,6 +154,14 @@ func Load(root string) (Charter, bool, error) {
 func Parse(b []byte) (Charter, error) {
 	c := Charter{Schema: CharterSchema}
 	if b != nil {
+		var raw map[string]json.RawMessage
+		if json.Unmarshal(b, &raw) == nil {
+			for _, k := range []string{"brief", "review"} {
+				if v, ok := raw[k]; ok && len(v) > 0 && v[0] != '"' {
+					return c, errors.New(`.ship/charter.json "` + k + `" must be the string "on" or "off" (not true/false)`)
+				}
+			}
+		}
 		if err := json.Unmarshal(b, &c); err != nil {
 			return c, errors.New(".ship/charter.json is not valid JSON: " + err.Error())
 		}
@@ -157,6 +170,9 @@ func Parse(b []byte) (Charter, error) {
 		}
 		if c.Review != "" && c.Review != "on" && c.Review != "off" {
 			return c, errors.New(`.ship/charter.json "review" must be "on" or "off"`)
+		}
+		if p := c.Team.Parallel; p != "" && p != "on" && p != "auto" && p != "off" {
+			return c, errors.New(`.ship/charter.json team.parallel must be "on", "auto" or "off"`)
 		}
 		if c.Brief != "" && c.Brief != "on" && c.Brief != "off" {
 			return c, errors.New(`.ship/charter.json "brief" must be "on" or "off"`)

@@ -1,0 +1,318 @@
+package engine
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"sort"
+	"strings"
+
+	"github.com/iD024/ship/assets"
+	"github.com/iD024/ship/internal/evidence"
+	"github.com/iD024/ship/internal/policy"
+	"github.com/iD024/ship/internal/spec"
+)
+
+// 0.3.5 sections B, C and D: a part starts with the tasks its plan holds, a Builder's
+// packet carries the plan's constraints and the design ranges its task names, an earlier
+// part's checks rerun at a later part's finish, and the last part audits the whole spec.
+
+// loadPartTasks records, in a spec part item that has no criteria yet, the plan part's
+// criteria (each expecting a RED run) and its task plan. It returns the layout text for
+// the briefing, with the builder brief when the Lead builds the tasks itself, or "" when
+// nothing was loaded: not a part, already loaded, no tasks in the plan, or a question
+// still blocks the part (the load is tried again on the next start). It never fails the
+// start: a part that can't be laid out here is told to the Lead in a line.
+func (e *Engine) loadPartTasks(ctx context.Context, h *handle) string {
+	st := h.st
+	if st.SpecRole != "part" || st.Mode != "build" || Terminal(st.Status) || len(st.Criteria) > 0 || len(st.Tasks) > 0 {
+		return ""
+	}
+	if e.specGate(st) != "" {
+		return ""
+	}
+	v := e.specViewOf(st.Project, st.Spec)
+	_, plan, ok := v.planFor(st)
+	if !ok {
+		return ""
+	}
+	part := plan.Part(st.SpecPart)
+	if part == nil || len(part.Tasks) == 0 {
+		return ""
+	}
+	tasks, crit := partTasks(*part)
+	lay, err := h.layoutTasks(ctx, tasks, crit)
+	if err != nil {
+		return "The plan's tasks for this part could not be loaded (" + err.Error() + "). Record the criteria and tasks yourself."
+	}
+	if err := h.recordCriteria(crit); err != nil {
+		return "The plan's criteria for this part could not be recorded (" + err.Error() + "). Record them yourself."
+	}
+	if err := h.recordTasks(lay); err != nil {
+		return "The plan's tasks for this part could not be recorded (" + err.Error() + "). Record them yourself."
+	}
+	text := lay.text
+	if !lay.crew && h.charter.BriefOn() {
+		text += "\nBuild it yourself with this brief:\n" + strings.TrimRight(string(assets.Brief), "\n")
+	}
+	return text
+}
+
+// partCrewLine is the crew line of a spec part that has no tasks loaded (yet).
+func partCrewLine(root string, c policy.Charter) string {
+	line := crewLine(root, "build", c)
+	return strings.Replace(line, "Crew: available for 2+ independent tasks", "Crew: the tasks come from the plan; 2+ independent ones", 1)
+}
+
+// ---------- the Builder packet ----------
+
+// packetSpecContext returns the spec-derived parts of a task packet: global constraints,
+// design-doc line ranges and the spec accept lines the task's criteria cover. Items that
+// aren't spec parts return nothing.
+func (h *handle) packetSpecContext(t Task) (constraints, ranges, specLines []string) {
+	st := h.st
+	if st.SpecRole != "part" {
+		return nil, nil, nil
+	}
+	v := h.e.specViewOf(st.Project, st.Spec)
+	_, plan, ok := v.planFor(st)
+	if !ok {
+		return nil, nil, nil
+	}
+	constraints = plan.Constraints
+	if f := v.filesFor(st); f != nil && len(t.Design) > 0 {
+		if data, err := os.ReadFile(filepath.Join(st.Root, filepath.FromSlash(f.Design.Path))); err == nil {
+			ranges = designRanges(f.Design.Path, string(data), t.Design)
+		}
+	}
+	part := plan.Part(st.SpecPart)
+	if part == nil {
+		return constraints, ranges, nil
+	}
+	covered := map[int]bool{}
+	for _, pt := range part.Tasks {
+		if pt.ID != t.ID {
+			continue
+		}
+		for _, tc := range pt.Criteria {
+			if slices.Contains(t.Criteria, tc.ID) {
+				for _, n := range tc.Covers {
+					covered[n] = true
+				}
+			}
+		}
+	}
+	for i, a := range part.Accept {
+		if covered[i+1] {
+			specLines = append(specLines, a)
+		}
+	}
+	return constraints, ranges, specLines
+}
+
+// designRanges gives, for each section name that is a `## ` heading of the design file,
+// "path:first-last (Name)": from the heading to the line before the next `## ` heading,
+// without trailing blank lines. Names that aren't headings are skipped.
+func designRanges(path, text string, names []string) []string {
+	lines := strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n")
+	var out []string
+	for _, name := range names {
+		want := strings.ToLower(strings.TrimSpace(name))
+		for i, l := range lines {
+			if !strings.HasPrefix(l, "## ") || strings.ToLower(strings.TrimSpace(l[3:])) != want {
+				continue
+			}
+			end := len(lines)
+			for j := i + 1; j < len(lines); j++ {
+				if strings.HasPrefix(lines[j], "## ") {
+					end = j
+					break
+				}
+			}
+			for end > i+1 && strings.TrimSpace(lines[end-1]) == "" {
+				end--
+			}
+			out = append(out, fmt.Sprintf("%s:%d-%d (%s)", path, i+1, end, strings.TrimSpace(l[3:])))
+			break
+		}
+	}
+	return out
+}
+
+// ---------- regression guard ----------
+
+// regressionGuard reruns, on the current tree, the distinct checks of every criterion of
+// every earlier finished part of the same spec, when the charter has no done checks (done
+// checks already cover earlier parts). A failure is reported as missing. Runs are
+// recorded like done checks and never count as this item's own evidence.
+func (h *handle) regressionGuard(ctx context.Context, res *FinishResult) {
+	st := h.st
+	if st.SpecRole != "part" || len(h.charter.DoneChecks) > 0 {
+		return
+	}
+	v := h.e.specViewOf(st.Project, st.Spec)
+	var earlier []*State
+	for _, p := range v.parts {
+		if p.Item == st.Item || !p.Created.Before(st.Created) {
+			continue
+		}
+		// 0.3.5 fix: only parts of the current plan. A part a replan dropped (an older
+		// stack, deleted code) has no promise left to keep.
+		if v.planned == nil || v.planned.SpecPlan.Part(p.SpecPart) == nil {
+			continue
+		}
+		if p.Status == StVerified || p.Status == StChecked || p.Status == StReadyForReview {
+			earlier = append(earlier, p)
+		}
+	}
+	sort.SliceStable(earlier, func(i, j int) bool { return earlier[i].Created.Before(earlier[j].Created) })
+	seen := map[string]bool{}
+	for _, c := range st.Criteria {
+		if _, rel, err := within(st.Root, c.Cwd); err == nil {
+			seen[evidence.CommandKey(c.Check, rel)] = true
+		}
+	}
+	for _, p := range earlier {
+		for _, c := range p.Criteria {
+			dir, rel, err := within(st.Root, c.Cwd)
+			if err != nil {
+				continue
+			}
+			key := evidence.CommandKey(c.Check, rel)
+			if seen[key] {
+				continue
+			}
+			seen[key] = true
+			label := fmt.Sprintf("Earlier part %s (%s) %s", p.SpecPart, p.Item, c.ID)
+			in := RunInput{Item: st.Item, Command: c.Check, Cwd: c.Cwd, Purpose: "done"}
+			out, err := h.execute(ctx, c.Check, dir, rel, in, nil, nil)
+			switch {
+			case err != nil:
+				res.Missing = append(res.Missing, label+": could not rerun `"+c.Check+"`: "+err.Error())
+				return
+			case out.Refused != "":
+				res.Missing = append(res.Missing, label+": "+out.Refused)
+			case !evidence.IsPass(out.Evidence):
+				res.Missing = append(res.Missing, fmt.Sprintf("%s fails now: `%s` – this part broke it. Fix it, then finish again. %s", label, c.Check, failHint(out.Tail)))
+			}
+		}
+	}
+}
+
+// ---------- finish text ----------
+
+// nextPartBlock is the keep-going block of a finished part: the next part and whether to
+// start it now or stop.
+func nextPartBlock(v *specView, plan spec.Plan, next string, c policy.Charter) string {
+	p := plan.Part(next)
+	s := fmt.Sprintf("Next part: %s %s.\n", next, clip(p.Title, 60))
+	if c.Spec.PauseBetweenParts {
+		return s + "Stop here: tell the user one line; they continue with /ship continue.\n"
+	}
+	return s + fmt.Sprintf("Start it now: ship_start(project, spec=%s). Don't wait for the user.\n", v.path)
+}
+
+// specAudit is the end-of-spec block: how far the parts got, each accept line mapped to
+// the run that proves it, the done checks and the commit command.
+func specAudit(v *specView, plan spec.Plan, res *FinishResult) string {
+	var checked, review, other []string
+	for _, p := range plan.Parts {
+		switch v.status(p.ID).Status {
+		case StVerified:
+		case StChecked:
+			checked = append(checked, p.ID)
+		case StReadyForReview:
+			review = append(review, p.ID)
+		default:
+			other = append(other, p.ID)
+		}
+	}
+	var b strings.Builder
+	switch {
+	case len(checked) > 0:
+		b.WriteString("SPEC CHECKED, NOT REVIEWED. Every part's checks passed, but " + strings.Join(checked, ", ") + " had no independent review; don't call the spec verified.\n")
+	case len(review) > 0 || len(other) > 0:
+		b.WriteString("SPEC FINISHED, NOT FULLY VERIFIED.\n")
+	default:
+		b.WriteString("SPEC VERIFIED. Every part is verified.\n")
+	}
+	if len(review) > 0 {
+		var items []string
+		for _, id := range review {
+			items = append(items, id+" (ship decide "+v.status(id).Item+" review-accept)")
+		}
+		b.WriteString("Awaiting the owner's review: " + strings.Join(items, "; ") + ".\n")
+	}
+	for _, p := range plan.Parts {
+		pi := v.parts[p.ID]
+		covers := map[int][]string{}
+		for _, t := range p.Tasks {
+			for _, c := range t.Criteria {
+				for _, n := range c.Covers {
+					covers[n] = append(covers[n], c.ID)
+				}
+			}
+		}
+		for i := range p.Accept {
+			var proofs []string
+			if pi != nil {
+				for _, id := range covers[i+1] {
+					for k := len(pi.Runs) - 1; k >= 0; k-- {
+						if r := pi.Runs[k]; r.Criterion == id && evidence.IsPass(r) {
+							proofs = append(proofs, fmt.Sprintf("%s (run %s)", id, r.ID))
+							break
+						}
+					}
+				}
+			}
+			if len(proofs) == 0 {
+				proofs = []string{"NOT PROVEN"}
+			}
+			fmt.Fprintf(&b, "%s #%d ← %s\n", p.ID, i+1, strings.Join(proofs, ", "))
+		}
+	}
+	for _, l := range res.Proof {
+		if strings.HasPrefix(l, "done check ") {
+			b.WriteString(l + "\n")
+		}
+	}
+	b.WriteString("Commit: ship commit --spec " + v.path + "\n")
+	return b.String()
+}
+
+// partPointer is what a part's ship_finish prints instead of the full handoff.
+func (e *Engine) partPointer(h *handle, res *FinishResult) string {
+	st := h.st
+	next := NextAction(st, h.charter, "")
+	if partDoneStatus(res.Status) {
+		v := e.specViewOf(st.Project, st.Spec)
+		if _, plan, ok := v.planFor(st); ok {
+			switch n, _ := v.next(plan); {
+			case n != "" && h.charter.Spec.PauseBetweenParts:
+				next = "Stop here: tell the user one line; they continue with /ship continue."
+			case n != "":
+				next = fmt.Sprintf("ship_start(project, spec=%s) starts %s. Don't wait for the user.", st.Spec, n)
+			default:
+				next = fmt.Sprintf("the spec has no part left to start. The user commits with `ship commit --spec %s`.", st.Spec)
+			}
+		}
+	}
+	return fmt.Sprintf("Item %s (part %s of %s): %s.\nNext: %s\nFull handoff: ship_status(item, full=true) (CLI: `ship handoff %s`)\n",
+		st.Item, st.SpecPart, st.Spec, res.Status, next, st.Item)
+}
+
+// partTerminalNext is the next action of a finished part item: the spec's next step.
+func partTerminalNext(s *State, c policy.Charter) string {
+	step := fmt.Sprintf("Part %s is %s. ", s.SpecPart, s.Status)
+	if c.Spec.PauseBetweenParts {
+		step += "Stop here: tell the user one line; they continue with /ship continue."
+	} else {
+		step += fmt.Sprintf("Start the spec's next part now: ship_start(project, spec=%s); don't wait for the user. If none is left it says the spec is complete and the user commits with `ship commit --spec %s`.", s.Spec, s.Spec)
+	}
+	if s.Status == StVerified || s.Status == StChecked {
+		step += fmt.Sprintf(" This part alone: the user runs `ship commit %s`. You never commit.", s.Item)
+	}
+	return step
+}

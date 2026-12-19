@@ -124,20 +124,28 @@ func TestCommitIsTheOwnersAndNeedsAFinishedItem(t *testing.T) {
 	}
 }
 
-func TestCommitHookFailureLeavesNothingCommitted(t *testing.T) {
+func TestCommitFailureLeavesNothingCommittedAndHooksAreNotRun(t *testing.T) {
 	e, item, repo := finishedOff(t)
 	head := gitOut(t, repo, "rev-parse", "HEAD")
+	// The commit is built from the item's finished files (commit-tree), so hooks don't run.
 	write(t, repo, ".git/hooks/pre-commit", "#!/bin/sh\necho no >&2\nexit 1\n")
 	sh(t, repo, "chmod +x .git/hooks/pre-commit")
+	// A held ref lock makes the final update fail: nothing is committed, and a retry works.
+	ref := gitOut(t, repo, "symbolic-ref", "HEAD")
+	write(t, repo, ".git/"+ref+".lock", "")
 	_, err := owner(e).Commit(ctx, item, "", false)
 	if err == nil || !strings.Contains(err.Error(), "did not complete") {
-		t.Fatalf("hook: %v", err)
+		t.Fatalf("locked ref: %v", err)
 	}
-	if gitOut(t, repo, "rev-parse", "HEAD") != head {
-		t.Fatal("HEAD moved")
+	if gitOut(t, repo, "rev-parse", "HEAD") != head || gitOut(t, repo, "diff", "--cached", "--name-only") != "" {
+		t.Fatal("a failed commit must leave HEAD and the index alone")
 	}
-	sh(t, repo, "rm .git/hooks/pre-commit")
-	if _, err := owner(e).Commit(ctx, item, "", false); err != nil {
-		t.Fatalf("retry after fixing the hook: %v", err)
+	sh(t, repo, "rm .git/"+ref+".lock")
+	res, err := owner(e).Commit(ctx, item, "", false)
+	if err != nil {
+		t.Fatalf("retry after the lock is gone: %v", err)
+	}
+	if !strings.Contains(res.Render(), "no git hooks were run") {
+		t.Fatalf("render:\n%s", res.Render())
 	}
 }

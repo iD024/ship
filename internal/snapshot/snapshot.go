@@ -121,14 +121,14 @@ func Compute(ctx context.Context, root string, extras, scratch []string, tmpDir 
 	}
 	env := []string{"GIT_INDEX_FILE=" + tmpName}
 	// Untracked as the real index sees it: a scratch file someone staged is tracked work.
-	var skip []string
-	if len(scratch) > 0 {
-		out, err := Git(ctx, root, nil, "ls-files", "-z", "--others", "--exclude-standard")
-		if err != nil {
-			return Snapshot{}, err
-		}
-		skip = ScratchFiles(strings.Split(out, "\x00"), scratch)
+	// 0.3.5: untracked tool output (.dart_tool/, node_modules/, a Flutter build/) is left
+	// out too, so a check's own caches never void its proof.
+	out, err := Git(ctx, root, nil, "ls-files", "-z", "--others", "--exclude-standard")
+	if err != nil {
+		return Snapshot{}, err
 	}
+	untracked := strings.Split(out, "\x00")
+	skip := append(ScratchFiles(untracked, scratch), policy.ToolArtifacts(root, untracked)...)
 	if _, err := Git(ctx, root, env, "add", "-A", "--", "."); err != nil {
 		return Snapshot{}, err
 	}

@@ -16,6 +16,38 @@ type Part struct {
 	Accept    []string `json:"accept,omitempty"`
 	DependsOn []string `json:"depends_on,omitempty"`
 	Risk      string   `json:"risk,omitempty"`
+	// 0.3.5: the part's task plan, written at intake and loaded into the part item.
+	Tasks []Task `json:"tasks,omitempty"`
+}
+
+// TaskCriterion is a criterion a task proves. Covers lists the 1-based accept lines of
+// the part that this criterion proves.
+type TaskCriterion struct {
+	ID     string `json:"id"`
+	Expect string `json:"expect"`
+	Check  string `json:"check"`
+	Cwd    string `json:"cwd,omitempty"`
+	Covers []int  `json:"covers,omitempty"`
+}
+
+// Task is one unit of work a Builder can do: files it writes, what it consumes and
+// produces, the criteria it proves, and the design sections it names.
+type Task struct {
+	ID        string          `json:"id"`
+	Title     string          `json:"title"`
+	Writes    []string        `json:"writes,omitempty"`
+	Consumes  []string        `json:"consumes,omitempty"`
+	Produces  []string        `json:"produces,omitempty"`
+	Criteria  []TaskCriterion `json:"criteria,omitempty"`
+	DependsOn []string        `json:"depends_on,omitempty"`
+	Design    []string        `json:"design,omitempty"`
+}
+
+// DoneCheck is a check proposed for the charter's done_checks.
+type DoneCheck struct {
+	Name    string `json:"name"`
+	Command string `json:"command"`
+	Cwd     string `json:"cwd,omitempty"`
 }
 
 // Question is something the spec leaves open. With Assume the Lead's stated default
@@ -33,22 +65,28 @@ type Plan struct {
 	Parts     []Part     `json:"parts,omitempty"`
 	Context   []string   `json:"context,omitempty"`
 	Questions []Question `json:"questions,omitempty"`
+	// 0.3.5: global constraints for every Builder, and proposed done checks.
+	Constraints []string    `json:"constraints,omitempty"`
+	DoneChecks  []DoneCheck `json:"done_checks,omitempty"`
 }
 
 // Limits and formats, named so refusals can quote them.
 const (
 	MaxParts       = 40
+	MaxConstraints = 20
+	MaxDoneChecks  = 8
 	MaxContextPct  = 25
 	contextMinSize = 80 // lines; a short spec may be mostly context
 )
 
 // Format is the exact shape the engine accepts, shown with a refusal.
-const Format = `parts=[{id:"P1", title:<=80 chars, goal:<=400, sections:["S2"], accept:[<=12 lines quoted from the spec], depends_on:["P0"], risk:routine|standard|sensitive}] context=["S2"] questions=[{id:"Q1", text:<=300, line:<spec line of a marker>, assume:<=300 (your default; leave out to ask the user), blocks:["P2"]}]`
+const Format = `Valid JSON objects with quoted keys, for example parts=[{"id":"P1","title":"Cart","goal":"Add items to a cart","sections":["S3"],"accept":["Items can be added"],"depends_on":[],"risk":"routine","tasks":[{"id":"T1","title":"Cart model","writes":["src/cart.ts"],"design":["Data model"],"criteria":[{"id":"AC1","expect":"items can be added","check":"npm test -- cart","covers":[1]}]}]}] context=["S2"] questions=[{"id":"Q1","text":"Max items?","line":8,"assume":"10","blocks":["P1"]}] done_checks=[{"name":"test","command":"npm test"}] constraints=["Stack: …"]. Limits: title<=80, goal<=400, accept<=12 lines quoted from the spec, text and assume<=300 (leave assume out to ask the user), constraints<=20 lines of <=200 chars.`
 
 var (
 	rePart    = regexp.MustCompile(`^P[0-9]{1,3}$`)
 	reQuest   = regexp.MustCompile(`^Q[0-9]{1,3}$`)
 	reSection = regexp.MustCompile(`^S[0-9]{1,5}$`)
+	reTaskID  = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_-]{0,15}$`)
 )
 
 // ValidPartID and ValidQuestionID report whether s has the form of an id.
@@ -88,7 +126,7 @@ func (p Plan) Question(id string) *Question {
 // Merge upserts parts and questions by id (the first sighting fixes the order) and takes
 // the new context when it has any.
 func Merge(old, add Plan) Plan {
-	out := Plan{Context: old.Context}
+	out := Plan{Context: old.Context, Constraints: old.Constraints, DoneChecks: old.DoneChecks}
 	for _, p := range old.Parts {
 		out.Parts = append(out.Parts, p)
 	}
@@ -111,6 +149,12 @@ func Merge(old, add Plan) Plan {
 	}
 	if len(add.Context) > 0 {
 		out.Context = add.Context
+	}
+	if len(add.Constraints) > 0 {
+		out.Constraints = add.Constraints
+	}
+	if len(add.DoneChecks) > 0 {
+		out.DoneChecks = add.DoneChecks
 	}
 	out.Normalize()
 	return out
@@ -188,6 +232,7 @@ func Validate(p Plan, o Outline, final bool) []string {
 		default:
 			add("part %s: risk must be routine, standard or sensitive; got %q", id, x.Risk)
 		}
+		out = append(out, validateTasks(id, x, final)...)
 	}
 	for _, q := range p.Questions {
 		id := q.ID
@@ -217,6 +262,23 @@ func Validate(p Plan, o Outline, final bool) []string {
 	for _, c := range p.Context {
 		if !reSection.MatchString(c) {
 			add("context %q is not a section id like S1", c)
+		}
+	}
+	if len(p.Constraints) > MaxConstraints {
+		add("constraints has %d lines (at most %d)", len(p.Constraints), MaxConstraints)
+	}
+	for _, c := range p.Constraints {
+		if !between(c, 1, 200) {
+			add("each constraint must be 1-200 characters")
+			break
+		}
+	}
+	if len(p.DoneChecks) > MaxDoneChecks {
+		add("done_checks has %d entries (at most %d)", len(p.DoneChecks), MaxDoneChecks)
+	}
+	for _, d := range p.DoneChecks {
+		if !between(d.Name, 1, 60) || !between(d.Command, 1, 300) {
+			add("done check %q: name must be 1-60 and command 1-300 characters", clipRunes(d.Name, 30))
 		}
 	}
 	if !final {
@@ -433,3 +495,127 @@ func SortedKeys(p Plan, m map[string][]string) []string {
 	}
 	return out
 }
+
+// validateTasks checks one part's tasks: the shape always, the whole-part rules (at
+// least one task, depends_on, cycles, accept coverage) only when final.
+func validateTasks(pid string, x Part, final bool) []string {
+	var out []string
+	add := func(f string, a ...any) { out = append(out, fmt.Sprintf("part %s: ", pid)+fmt.Sprintf(f, a...)) }
+	seenT, seenC := map[string]bool{}, map[string]bool{}
+	covered := map[int]bool{}
+	for _, t := range x.Tasks {
+		id := t.ID
+		switch {
+		case !reTaskID.MatchString(id):
+			add("task id %q: use T1, T2, … (a letter, then letters, digits, - or _, up to 16)", id)
+			id = "?"
+		case seenT[id]:
+			add("task %s appears twice", id)
+		}
+		seenT[id] = true
+		if !between(t.Title, 1, 80) {
+			add("task %s: title must be 1-80 characters", id)
+		}
+		if len(t.Writes) == 0 {
+			add("task %s: writes needs at least one file or glob", id)
+		}
+		if len(t.Criteria) == 0 {
+			add("task %s: needs at least one criterion {id, expect, check, covers}", id)
+		}
+		for _, c := range t.Criteria {
+			cid := c.ID
+			switch {
+			case !reTaskID.MatchString(cid):
+				add("task %s: criterion id %q: use short ids like AC1 (a letter, then letters, digits, - or _, up to 16)", id, cid)
+				cid = "?"
+			case seenC[cid]:
+				add("criterion %s appears twice (ids are unique within a part)", cid)
+			}
+			seenC[cid] = true
+			if strings.TrimSpace(c.Expect) == "" {
+				add("criterion %s: expect (what must be true) is required", cid)
+			}
+			if strings.TrimSpace(c.Check) == "" {
+				add("criterion %s: check (the command that proves it) is required", cid)
+			}
+			for _, n := range c.Covers {
+				if n >= 1 && n <= len(x.Accept) {
+					covered[n] = true
+				}
+			}
+		}
+	}
+	if !final {
+		return out
+	}
+	if len(x.Tasks) == 0 {
+		add("needs at least one task (tasks=[{id, title, writes, criteria}])")
+		return out
+	}
+	for _, t := range x.Tasks {
+		for _, d := range t.DependsOn {
+			if !seenT[d] {
+				add("task %s depends_on %s, which is not a task of this part", t.ID, d)
+			}
+		}
+		for _, c := range t.Criteria {
+			for _, n := range c.Covers {
+				if n < 1 || n > len(x.Accept) {
+					add("criterion %s: covers %d, but the part has %d accept lines (1-based)", c.ID, n, len(x.Accept))
+				}
+			}
+		}
+	}
+	if cyc := findTaskCycle(x.Tasks); len(cyc) > 0 {
+		add("task cycle: %s", strings.Join(cyc, " -> "))
+	}
+	for i, a := range x.Accept {
+		if !covered[i+1] {
+			add("accept line %d is covered by no criterion (covers:[%d]): %q", i+1, i+1, clipRunes(a, 60))
+		}
+	}
+	return out
+}
+
+// findTaskCycle returns one dependency cycle among tasks (first id repeated), or nil.
+func findTaskCycle(ts []Task) []string {
+	deps := map[string][]string{}
+	for _, t := range ts {
+		deps[t.ID] = t.DependsOn
+	}
+	state := map[string]int{}
+	var stack, found []string
+	var visit func(id string) bool
+	visit = func(id string) bool {
+		state[id] = 1
+		stack = append(stack, id)
+		for _, d := range deps[id] {
+			if _, ok := deps[d]; !ok {
+				continue
+			}
+			if state[d] == 1 {
+				i := len(stack) - 1
+				for stack[i] != d {
+					i--
+				}
+				found = append(append([]string{}, stack[i:]...), d)
+				return true
+			}
+			if state[d] == 0 && visit(d) {
+				return true
+			}
+		}
+		stack = stack[:len(stack)-1]
+		state[id] = 2
+		return false
+	}
+	for _, t := range ts {
+		if state[t.ID] == 0 && visit(t.ID) {
+			return found
+		}
+	}
+	return nil
+}
+
+// ValidateTasks checks one part's tasks. Final adds the whole-part rules.
+func ValidateTasks(x Part, final bool) []string { return validateTasks(x.ID, x, final) }

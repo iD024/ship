@@ -36,19 +36,31 @@ func TestSpecIntakeAndPartOverMCP(t *testing.T) {
 	}
 	// A malformed part is refused with the exact format; nothing is recorded.
 	bad := c.tool("ship_record", map[string]any{"item": item, "kind": "spec", "parts": []any{map[string]any{"id": "one", "title": "t", "goal": "g", "sections": []any{"S2"}}}})
-	if !strings.Contains(bad, "Error:") || !strings.Contains(bad, "Format: parts=[{id:") {
+	if !strings.Contains(bad, "Error:") || !strings.Contains(bad, "Format: Valid JSON") {
 		t.Fatalf("refusal: %s", bad)
 	}
 	out := c.tool("ship_record", map[string]any{"item": item, "kind": "spec",
 		"parts": []any{
-			map[string]any{"id": "P1", "title": "Login", "goal": "Users sign in", "sections": []any{"S2"}, "accept": []any{"Users sign in"}},
-			map[string]any{"id": "P2", "title": "Search", "goal": "Find things", "sections": []any{"S3"}, "depends_on": []any{"P1"}},
+			map[string]any{"id": "P1", "title": "Login", "goal": "Users sign in", "sections": []any{"S2"}, "accept": []any{"Users sign in"},
+				"tasks": []any{map[string]any{"id": "T1", "title": "Login form", "writes": []any{"src/login.txt"},
+					"criteria": []any{map[string]any{"id": "AC1", "expect": "signs in", "check": "true", "covers": []any{1}}}}}},
+			map[string]any{"id": "P2", "title": "Search", "goal": "Find things", "sections": []any{"S3"}, "depends_on": []any{"P1"},
+				"tasks": []any{map[string]any{"id": "T1", "title": "Search box", "writes": []any{"src/search.txt"},
+					"criteria": []any{map[string]any{"id": "AC1", "expect": "finds", "check": "true"}}}}},
 		},
-		"context":   []any{"S1"},
-		"questions": []any{map[string]any{"id": "Q1", "text": "Lockout rules?", "line": 5, "assume": "5 tries, 15 minutes", "blocks": []any{"P1"}}},
+		"constraints": []any{"plain text only"},
+		"done_checks": []any{map[string]any{"name": "t", "command": "true"}},
+		"context":     []any{"S1"},
+		"questions":   []any{map[string]any{"id": "Q1", "text": "Lockout rules?", "line": 5, "assume": "5 tries, 15 minutes", "blocks": []any{"P1"}}},
 	})
-	if !strings.Contains(out, "Plan now: 2 parts, 1 questions, 1 context") || strings.Contains(out, "Still needed") || !strings.Contains(out, "ship_finish") {
+	if !strings.Contains(out, "Plan now: 2 parts, 1 questions, 1 context") || strings.Contains(out, "Still needed") || !strings.Contains(out, "kind=design") {
 		t.Fatalf("record spec:\n%s", out)
+	}
+	if d := c.tool("ship_record", map[string]any{"item": item, "kind": "design", "text": "# Design\n\n## Stack\nText files."}); strings.Contains(d, "Error:") {
+		t.Fatalf("design: %s", d)
+	}
+	if y := c.tool("ship_record", map[string]any{"item": item, "kind": "decision", "source": "user_chat", "text": "yes"}); strings.Contains(y, "Error:") {
+		t.Fatalf("yes: %s", y)
 	}
 	fin := c.tool("ship_finish", map[string]any{"item": item, "summary": "planned"})
 	if !strings.HasPrefix(fin, "SPEC PLANNED. docs/app.md: 2 parts, 1 questions.") || !strings.Contains(fin, "Next part: P1 Login") {
@@ -72,7 +84,7 @@ func TestSpecIntakeAndPartOverMCP(t *testing.T) {
 			schemas += toJSON(m["inputSchema"])
 		}
 	}
-	for _, f := range []string{`"spec"`, `"part"`, `"replan"`, `"parts"`, `"questions"`, `"context"`} {
+	for _, f := range []string{`"spec"`, `"part"`, `"replan"`, `"parts"`, `"questions"`, `"context"`, `"constraints"`, `"done_checks"`, `"covers"`, `"consumes"`} {
 		if !strings.Contains(schemas, f) {
 			t.Fatalf("schema lacks %s", f)
 		}

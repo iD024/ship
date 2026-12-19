@@ -37,6 +37,11 @@ type Task struct {
 	Criteria  []string `json:"criteria,omitempty"`
 	Writes    []string `json:"writes"`
 	DependsOn []string `json:"depends_on,omitempty"`
+	// Consumes and Produces name what the task needs from earlier tasks and leaves for
+	// later ones; Design lists design-doc ranges to read (0.3.5).
+	Consumes []string `json:"consumes,omitempty"`
+	Produces []string `json:"produces,omitempty"`
+	Design   []string `json:"design,omitempty"`
 	// Serial: the task's checks need a fixed port or another shared resource, so it
 	// never shares a wave.
 	Serial bool `json:"serial,omitempty"`
