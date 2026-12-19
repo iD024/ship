@@ -326,3 +326,29 @@ func TestM36NextReviewOnInvokesTheReviewer(t *testing.T) {
 		t.Fatalf("after the review: %+v", d)
 	}
 }
+
+// Phase 6: the SPEC PLANNED text ends by pointing at ship_next with the real values,
+// and a finished part's keep-going block does too.
+func TestM36PlannedTextEndsWithShipNext(t *testing.T) {
+	repo := specRepo(t)
+	e := newEngine(t, t.TempDir())
+	item, _ := specIntake(t, e, repo)
+	in := RecordInput{Item: item, Kind: "spec", Parts: rawJSON(t, withTasks(shopParts)), Context: []string{"S2"}, Questions: rawJSON(t, []obj{{"id": "Q1", "text": "How many items?", "line": 8, "assume": "100", "blocks": []string{"P1"}}})}
+	if _, err := e.Record(ctx, in); err != nil {
+		t.Fatal(err)
+	}
+	designAndYes(t, e, item)
+	r, handoff, err := e.Finish(ctx, FinishInput{Item: item, Summary: "planned"})
+	if err != nil || r.Status != StAnswered {
+		t.Fatalf("%v %+v", err, r)
+	}
+	out := strings.TrimRight(RenderFinish(r, handoff), "\n")
+	last := out[strings.LastIndex(out, "\n")+1:]
+	want := fmt.Sprintf("Next: call ship_next(project=%s, spec=docs/shop.md)", repo)
+	if !strings.HasPrefix(last, want) {
+		t.Fatalf("last line %q, want prefix %q", last, want)
+	}
+	if strings.Contains(out, "ship_start(project, spec=") && strings.Contains(out, "Start it with") {
+		t.Fatalf("still tells the Lead to start parts by hand:\n%s", out)
+	}
+}

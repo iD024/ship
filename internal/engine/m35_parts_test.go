@@ -301,8 +301,8 @@ func TestM35KeepGoingTextDefaultAndPause(t *testing.T) {
 		want    string
 		not     string
 	}{
-		{partsCharter, "Start it now: ship_start(project, spec=docs/shop.md). Don't wait for the user.", "Stop here"},
-		{`{"schema":"ship.charter/1","preset":"none","done_checks":[],"spec":{"pause_between_parts":true}}`, "Stop here: tell the user one line; they continue with /ship continue.", "Start it now"},
+		{partsCharter, "spec=docs/shop.md). Don't wait for the user.", "Stop here"},
+		{`{"schema":"ship.charter/1","preset":"none","done_checks":[],"spec":{"pause_between_parts":true}}`, "Stop here: tell the user one line; they continue with /ship continue.", "ship_next("},
 	} {
 		repo := partsRepo(t, tc.charter, false)
 		e := newEngine(t, t.TempDir())
@@ -355,7 +355,7 @@ func TestM35TerminalPartNextActionIsTheSpecsNextStep(t *testing.T) {
 	finishText(t, e, p1)
 	h, _ := e.open(p1, false, false)
 	next := NextAction(h.st, h.charter, "")
-	if strings.Contains(next, "Nothing") || !strings.Contains(next, "ship_start(project, spec=docs/shop.md)") {
+	if strings.Contains(next, "Nothing") || !strings.Contains(next, "ship_next(project="+repo+", spec=docs/shop.md)") {
 		t.Fatalf("next: %s", next)
 	}
 	h.charter.Spec.PauseBetweenParts = true

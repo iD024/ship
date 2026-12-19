@@ -214,7 +214,7 @@ func nextPartBlock(v *specView, plan spec.Plan, next string, c policy.Charter) s
 	if c.Spec.PauseBetweenParts {
 		return s + "Stop here: tell the user one line; they continue with /ship continue.\n"
 	}
-	return s + fmt.Sprintf("Start it now: ship_start(project, spec=%s). Don't wait for the user.\n", v.path)
+	return s + fmt.Sprintf("Call ship_next(project=%s, spec=%s). Don't wait for the user.\n", v.root, v.path)
 }
 
 // specAudit is the end-of-spec block: how far the parts got, each accept line mapped to
@@ -296,7 +296,7 @@ func (e *Engine) partPointer(h *handle, res *FinishResult) string {
 			case n != "" && h.charter.Spec.PauseBetweenParts:
 				next = "Stop here: tell the user one line; they continue with /ship continue."
 			case n != "":
-				next = fmt.Sprintf("ship_start(project, spec=%s) starts %s. Don't wait for the user.", st.Spec, n)
+				next = fmt.Sprintf("call ship_next(project=%s, spec=%s) for %s. Don't wait for the user.", st.Root, st.Spec, n)
 			default:
 				next = fmt.Sprintf("the spec has no part left to start. The user commits with `ship commit --spec %s`.", st.Spec)
 			}
@@ -312,7 +312,7 @@ func partTerminalNext(s *State, c policy.Charter) string {
 	if c.Spec.PauseBetweenParts {
 		step += "Stop here: tell the user one line; they continue with /ship continue."
 	} else {
-		step += fmt.Sprintf("Start the spec's next part now: ship_start(project, spec=%s); don't wait for the user. If none is left it says the spec is complete and the user commits with `ship commit --spec %s`.", s.Spec, s.Spec)
+		step += fmt.Sprintf("Call ship_next(project=%s, spec=%s) now; don't wait for the user. When it says done, the user commits with `ship commit --spec %s`.", s.Root, s.Spec, s.Spec)
 	}
 	if s.Status == StVerified || s.Status == StChecked {
 		step += fmt.Sprintf(" This part alone: the user runs `ship commit %s`. You never commit.", s.Item)

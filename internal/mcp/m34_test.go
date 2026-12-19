@@ -63,7 +63,7 @@ func TestSpecIntakeAndPartOverMCP(t *testing.T) {
 		t.Fatalf("yes: %s", y)
 	}
 	fin := c.tool("ship_finish", map[string]any{"item": item, "summary": "planned"})
-	if !strings.HasPrefix(fin, "SPEC PLANNED. docs/app.md: 2 parts, 1 questions.") || !strings.Contains(fin, "Next part: P1 Login") {
+	if !strings.HasPrefix(fin, "SPEC PLANNED. docs/app.md: 2 parts, 1 questions.") || !strings.Contains(fin, "Next: call ship_next(project=") {
 		t.Fatalf("finish:\n%s", fin)
 	}
 	// The next call starts P1 as a build item with its section.

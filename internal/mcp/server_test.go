@@ -85,7 +85,7 @@ func TestProtocolAndLongRun(t *testing.T) {
 	for _, x := range tools {
 		names = append(names, x.(map[string]any)["name"].(string))
 	}
-	if strings.Join(names, ",") != "ship_start,ship_status,ship_record,ship_run,ship_finish,ship_review_request,ship_wave" {
+	if strings.Join(names, ",") != "ship_start,ship_status,ship_record,ship_run,ship_finish,ship_review_request,ship_next" {
 		t.Fatalf("lead tools: %v", names)
 	}
 	r := repo(t)

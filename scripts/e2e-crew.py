@@ -149,7 +149,7 @@ def timed(name, fn):
 def happy():
     r = repo("happy")
     lead, it, t = lead_item(r, "standard")
-    ok("Crew: available." in t and "ship_wave" in lead.tools, "plan qualifies; ship_wave is a Lead tool", t)
+    ok("Crew: available." in t, "plan qualifies (ship_wave is legacy: dispatched, no longer listed)", t)
     t, _ = lead.call("ship_wave", item=it)
     pk = packets(t)
     ok(set(pk) == {"t1", "t2"}, "wave 1 starts two Builders", t)

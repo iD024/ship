@@ -336,7 +336,7 @@ func (v *specView) nextHint(plan spec.Plan) string {
 	next, blocked := v.next(plan)
 	if next != "" {
 		p := plan.Part(next)
-		return fmt.Sprintf("Next part: %s %s. Start it with ship_start(project, spec=%s).", next, clip(p.Title, 60), v.path)
+		return fmt.Sprintf("Next part: %s %s. Call ship_next(project=%s, spec=%s).", next, clip(p.Title, 60), v.root, v.path)
 	}
 	return v.idle(plan, blocked)
 }
@@ -1122,14 +1122,10 @@ func (e *Engine) plannedText(st *State) string {
 	}
 	if len(open) > 0 {
 		b.WriteString("Open questions (no assumption, no answer yet):\n- " + strings.Join(open, "\n- ") + "\n")
-		b.WriteString("Next: unless you already asked, ask the user these once, in chat, and end your turn. Record an answer on the part it blocks (ship_start(project, spec=" + st.Spec + ", part=Pn), then ship_record(kind=decision, source=user_chat, ref=Qn, text=<their words>)).")
-		if next, _ := v.next(plan); next != "" {
-			b.WriteString(" Or start the ready part " + next + " with ship_start(project, spec=" + st.Spec + ").")
-		}
-		b.WriteString("\n")
+		b.WriteString("Next: unless you already asked, ask the user these once, in chat, and end your turn. Record an answer on the part it blocks (ship_start(project, spec=" + st.Spec + ", part=Pn), then ship_record(kind=decision, source=user_chat, ref=Qn, text=<their words>)). Then call ship_next(project=" + st.Root + ", spec=" + st.Spec + ").\n")
 		return b.String()
 	}
-	b.WriteString("Next: " + v.nextHint(plan) + "\n")
+	fmt.Fprintf(&b, "Next: call ship_next(project=%s, spec=%s).\n", st.Root, st.Spec)
 	return b.String()
 }
 
