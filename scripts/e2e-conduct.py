@@ -174,8 +174,8 @@ TK = re.compile(r"tk_[0-9A-Z]{20}")
 SPECPATH = "docs/spec.md"
 
 
-def nxt(lead, r):
-    t, e = lead.call("ship_next", project=r, spec=SPECPATH)
+def nxt(lead, r, **kw):
+    t, e = lead.call("ship_next", project=r, spec=SPECPATH, **kw)
     try:
         return json.loads(t), e
     except ValueError:
@@ -214,8 +214,10 @@ ok(t.startswith("SPEC PLANNED") and "Spec health:" in t and "ship_next" in t, "t
 n, e = nxt(lead, r)
 ok(n.get("action") == "invoke" and len(n["invoke"]) == 1 and n["invoke"][0]["agent"].startswith("ship-builder") and n["step"].startswith("P1"), "ship_next starts P1: one Builder invocation", n)
 ok(os.path.exists(os.path.join(r, "env.txt")), "the part's setup command ran before the Builder started (env.txt)")
-w, _ = nxt(lead, r)
+w, _ = nxt(lead, r, wait_s=1)
 ok(w.get("action") == "wait" and not w.get("invoke"), "the same call again waits and starts nothing", w)
+w, _ = nxt(lead, r, wait_s=30)
+ok(w.get("action") == "invoke" and w["invoke"] == n["invoke"], "a packet no Builder fetched in 15 s is handed out again (NO TOOLS)", w)
 build(b, n["invoke"][0], {"a.txt": "alpha\n"})
 n, e = nxt(lead, r)
 ok(os.path.exists(os.path.join(r, "pre.txt")) and open(os.path.join(r, "a.txt")).read() == "alpha\n", "the task's pre file and the Builder's file reached the checkout")
@@ -228,7 +230,7 @@ build(b, inv["T1"], {"b.txt": "beta\n", "b2.txt": "beta two\n"})
 build(b, inv["T2"], {"c.txt": "gamma\n", "c2.txt": "gamma two\n"})
 n, e = nxt(lead, r)
 ok(n.get("action") == "invoke" and len(n["invoke"]) == 1 and "task T2" in n["invoke"][0]["message"], "merged, the pair check fails: exactly one fix invocation, for T2", n)
-w, _ = nxt(lead, r)
+w, _ = nxt(lead, r, wait_s=1)
 ok(w.get("action") == "wait" and not w.get("invoke"), "the fix is out: ship_next waits", w)
 build(b, n["invoke"][0], {"c.txt": "gamma-after-beta\n"}, red=False)
 n, e = nxt(lead, r)
@@ -242,7 +244,7 @@ ok(n.get("action") == "invoke" and len(n["invoke"]) == 1 and "task T2" in n["inv
 build(b, n["invoke"][0], {"e.txt": "epsilon\n"})
 n, e = nxt(lead, r)
 ok(n.get("action") == "done" and "SPEC VERIFIED" in n.get("report", ""), "the last call ends with SPEC VERIFIED", n)
-ok("git merge --ff-only ship/spec" in n.get("report", ""), "the report gives the merge command for ship/spec", n)
+ok("ship commit --spec docs/spec.md" in n.get("report", "") and "git merge" not in n.get("report", ""), "the report gives the ship commit --spec command for ship/spec", n)
 b.close()
 
 # ---------------------------------------------------------------- commits and the owner's checkout

@@ -386,7 +386,7 @@ try:
 except ValueError:
     n = {}
 ok(not e and n.get("action") == "invoke" and n["invoke"][0]["agent"].startswith("ship-builder") and "P1" in n.get("step", ""), "ship_next hands out P1's Builder invocation", t)
-t2, e = lead.call("ship_next", project=r9, spec=SPECPATH)
+t2, e = lead.call("ship_next", project=r9, spec=SPECPATH, wait_s=1)
 ok(not e and '"action":"wait"' in t2.replace(" ", ""), "a second ship_next call waits and starts nothing", t2)
 lead.close()
 
