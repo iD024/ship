@@ -218,12 +218,12 @@ type State struct {
 	SetupRuns    []SetupRun
 	PartSummary  string
 	BranchCommit *BranchCommit
-	Takeovers    []Takeover       // 0.3.6: checkout edits to in-flight tasks' files (event lead_takeover)
-	FixGrants    []FixGrant       // 0.3.7: the owner's "fix it" after the fix steps ran out (event fix_grant)
-	RunChecks    []spec.DoneCheck // 0.3.7: the approved plan's done checks, gating this part (event run_checks)
+	Takeovers    []Takeover             // 0.3.6: checkout edits to in-flight tasks' files (event lead_takeover)
+	FixGrants    []FixGrant             // 0.3.7: the owner's "fix it" after the fix steps ran out (event fix_grant)
+	RunChecks    []spec.DoneCheck       // 0.3.7: the approved plan's done checks, gating this part (event run_checks)
 	Reinvoked    map[string][]time.Time // 0.3.7: packet -> when ship_next started its Builder again (event builder_reinvoke)
-	Quota        []QuotaReading   // 0.3.6: the owner's readings of the App's quota indicator (event quota_reading)
-	Did          int              // 0.3.6: tasks the Lead built itself (conduct_step "did")
+	Quota        []QuotaReading         // 0.3.6: the owner's readings of the App's quota indicator (event quota_reading)
+	Did          int                    // 0.3.6: tasks the Lead built itself (conduct_step "did")
 }
 
 // QuotaReading is the event quota_reading: a percentage the owner read off the App.
