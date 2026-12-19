@@ -116,18 +116,23 @@ func (e *Engine) Wave(ctx context.Context, in WaveInput) (string, error) {
 
 // crewWaves lays the recorded tasks out again, as at record time.
 func (h *handle) crewWaves(ctx context.Context) ([][]string, error) {
+	l, err := h.crewLayout(ctx)
+	return l.Waves, err
+}
+
+func (h *handle) crewLayout(ctx context.Context) (PlanLayout, error) {
 	files, err := repoFiles(ctx, h.st.Root)
 	if err != nil {
-		return nil, err
+		return PlanLayout{}, err
 	}
 	l, _, err := LayoutPlan(h.st.Tasks, h.st.Criteria, files, h.charter.Team.Builders())
 	if err != nil {
-		return nil, fmt.Errorf("the task plan no longer holds (%v); record it again", err)
+		return l, fmt.Errorf("the task plan no longer holds (%v); record it again", err)
 	}
 	if len(l.Waves) == 0 {
-		return nil, errors.New("the task plan has no wave for Builders")
+		return l, errors.New("the task plan has no wave for Builders")
 	}
-	return l.Waves, nil
+	return l, nil
 }
 
 // wavePlan is the layout fixed when wave 1 started.
@@ -166,6 +171,33 @@ func (h *handle) integrationCriteria() []Criterion {
 	for _, c := range h.st.Criteria {
 		if own[c.ID] == "" {
 			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// afterMergeChecks are the charter's and the plan's done checks, each once, minus the
+// commands the wave's criteria already ran.
+func (h *handle) afterMergeChecks(ran []Criterion) []requiredCheck {
+	seen := map[string]bool{}
+	for _, c := range ran {
+		seen[c.Check+"\x00"+c.Cwd] = true
+	}
+	var out []requiredCheck
+	add := func(name, cmd, cwd string) {
+		if k := cmd + "\x00" + cwd; !seen[k] {
+			seen[k] = true
+			out = append(out, requiredCheck{criterion: Criterion{Check: cmd, Cwd: cwd}, label: "done check " + name})
+		}
+	}
+	for _, d := range h.charter.DoneChecks {
+		add(d.Name, d.Command, d.Cwd)
+	}
+	if h.st.SpecRole == "part" {
+		if _, plan, ok := h.e.specViewOf(h.st.Project, h.st.Spec).planFor(h.st); ok {
+			for _, d := range plan.DoneChecks {
+				add(d.Name, d.Command, d.Cwd)
+			}
 		}
 	}
 	return out
@@ -231,7 +263,12 @@ func (h *handle) startWave(ctx context.Context, n int, plan [][]string) (string,
 }
 
 func invokeLine(p *TaskPacket, t Task) string {
-	return fmt.Sprintf("- %s: \"SHIP task packet %s for task %s (%s). Fetch it with ship_packet and follow it.\"", t.ID, p.ID, t.ID, clip(t.Title, 80))
+	return fmt.Sprintf("- %s: \"%s\"", t.ID, taskMessage(p.ID, t))
+}
+
+// taskMessage is the exact message a Builder is invoked with.
+func taskMessage(packet string, t Task) string {
+	return fmt.Sprintf("SHIP task packet %s for task %s (%s). Fetch it with ship_packet and follow it.", packet, t.ID, clip(t.Title, 80))
 }
 
 func invokeText(msgs []string) string {
@@ -261,6 +298,12 @@ func (h *handle) issueAttempt(ctx context.Context, t Task, n int, from, reason, 
 		return nil, r.Add(ctx, path, branch, from, h.charter.Team.Shared())
 	}); err != nil {
 		return nil, err
+	}
+	if len(t.Pre) > 0 {
+		var err error
+		if from, err = runTaskPre(ctx, h, t, path); err != nil {
+			return nil, err
+		}
 	}
 	all := 0
 	if h.st.Crew != nil {
@@ -370,7 +413,16 @@ func (h *handle) retryTask(ctx context.Context, w *WaveState, id, why string) (s
 // automatic attempts used, so only the owner's grant lets it go again.
 func (h *handle) heldTask(id string) bool {
 	c := h.st.Crew
-	return c.attemptsFor(id, "conflict") >= conflictRetry || c.attemptsFor(id, "fix") >= fixAttempts
+	return c.attemptsFor(id, "conflict") >= conflictRetry || c.attemptsFor(id, "fix") >= h.fixLimit()
+}
+
+// fixLimit is the automatic fix attempts per task at integration: the charter's
+// conduct.fix_attempts for spec parts, one elsewhere.
+func (h *handle) fixLimit() int {
+	if h.st.SpecRole == "part" {
+		return h.charter.FixAttempts()
+	}
+	return fixAttempts
 }
 
 // integrationHead is where the integration branch stands, or the wave's base before
@@ -501,6 +553,18 @@ func (h *handle) integrate(ctx context.Context, w *WaveState) (string, error) {
 		}
 		failedBy[own[cr.ID]] = append(failedBy[own[cr.ID]], text)
 	}
+	// The charter's and the plan's done checks run on the merged code too, so a break
+	// shows before the next wave builds on it. They name no task: reported, not retried.
+	for _, d := range h.afterMergeChecks(crits) {
+		rec, tail, err := runCriterionIn(ctx, h.e, h.charter, h.pid, mpath, h.st.Item, d.criterion, integrationRun)
+		if err != nil {
+			return "", fmt.Errorf("integration check %s: %w", d.label, err)
+		}
+		checks = append(checks, fmt.Sprintf("%s %s (%s)", d.label, rec.Verdict, testCount(rec.Tests)))
+		if !evidence.IsPass(rec) {
+			fmt.Fprintf(&b, "%s (`%s`) fails on the merged code (wave %d of %d); fix it before the work is applied:\n%s\n", d.label, d.criterion.Check, w.N, len(c.wavePlan()), indent(strings.TrimSpace(tailOf(tail, 1500))))
+		}
+	}
 	if len(failedBy) > 0 {
 		fmt.Fprintf(&b, "Wave %d merged (%s) but its checks fail on the merged code: %s.\n", w.N, shortID(head), strings.Join(checks, "; "))
 		var msgs, decide []string
@@ -509,7 +573,7 @@ func (h *handle) integrate(ctx context.Context, w *WaveState) (string, error) {
 			if !ok {
 				continue
 			}
-			if c.attemptsFor(id, "fix") >= fixAttempts {
+			if c.attemptsFor(id, "fix") >= h.fixLimit() {
 				decide = append(decide, fmt.Sprintf("%s still fails at integration after its fix attempt", id))
 				continue
 			}
@@ -723,18 +787,27 @@ func worktreeThere(ctx context.Context, r worktree.Repo, path string) bool {
 // A Builder could write there with an absolute path; SHIP can't tell who did it, so it
 // says what changed. The apply step decides whether the change collides.
 func (h *handle) checkoutDrift(ctx context.Context, w *WaveState) string {
-	if w.Checkout == "" {
-		return ""
-	}
-	snap, err := h.snapshot(ctx)
-	if err != nil || snap.Tree == w.Checkout {
-		return ""
-	}
-	changed, err := h.repo().ChangedPaths(ctx, w.Checkout, snap.Tree)
-	if err != nil || len(changed) == 0 {
+	changed := h.driftPaths(ctx, w)
+	if len(changed) == 0 {
 		return ""
 	}
 	return fmt.Sprintf("Your checkout changed during wave %d: %s (by you, or a Builder writing outside its worktree; SHIP can't tell which). Overlap with the crew's files holds the apply.\n", w.N, listFiles(changed, 8))
+}
+
+// driftPaths are the files in the owner's checkout that changed since wave w started.
+func (h *handle) driftPaths(ctx context.Context, w *WaveState) []string {
+	if w.Checkout == "" {
+		return nil
+	}
+	snap, err := h.snapshot(ctx)
+	if err != nil || snap.Tree == w.Checkout {
+		return nil
+	}
+	changed, err := h.repo().ChangedPaths(ctx, w.Checkout, snap.Tree)
+	if err != nil {
+		return nil
+	}
+	return changed
 }
 
 // checkScripts refuses a crew whose checks run a script from the repository (./gradlew,

@@ -87,9 +87,11 @@ To restore the previous Antigravity configuration, run `ship connect antigravity
 /ship build from docs/requirements.md
 ```
 
-SHIP outlines the document. The agent asks its questions in one batch, then records a design and a plan with tasks per part and waits for your one yes. The plan is also written to `docs/ship/<spec>-design.md` and `-plan.md`. Each part then runs as a Build item, Builders write the code, and earlier parts' checks rerun at every part's finish. The run ends with **SPEC VERIFIED** when every acceptance line has proof.
+SHIP outlines the document. The agent asks its questions in one batch, then records a design and a plan with tasks per part, a spec health line and a preset floor of checks, and waits for your one yes. After that the agent only calls `ship_next`. The engine runs setup commands, hands out one Builder per task (several at once when a part splits cleanly), merges their work, runs the checks, gives a failing check one fix step, and commits each part to the branch `ship/<spec>`. Your checkout and HEAD are not touched. The run ends with **SPEC VERIFIED** and a report.
 
-Use `ship spec docs/requirements.md` in the terminal to see progress. In chat, `/ship continue` resumes open work or starts the next ready part. `ship commit --spec docs/requirements.md` commits every part in order.
+Use `ship spec docs/requirements.md` to see progress and `ship stats --spec docs/requirements.md` for figures per part. `ship conduct docs/requirements.md --runner agy` runs the same loop with headless agents and no chat.
+
+Optional charter keys: `team.parallel` (`auto`, `on`, `off`), `team.builder_model` (`auto`, `inherit`, `flash`), `spec.commit` (`branch`, `off`), `spec.pause_between_parts` and `conduct.fix_attempts` (0 to 2).
 
 ## Verification
 
@@ -139,7 +141,7 @@ Run `ship` without arguments for the full command list, including `ship start`, 
 
 ## Development
 
-This checkout contains **SHIP 0.3.5**. The project is pre-1.0 and interfaces may change. See [Releases](https://github.com/iD024/ship/releases) for published builds.
+This checkout contains **SHIP 0.3.6**. The project is pre-1.0 and interfaces may change. See [Releases](https://github.com/iD024/ship/releases) for published builds.
 
 With **Go 1.27.5 or newer**, run the following from the repository root.
 

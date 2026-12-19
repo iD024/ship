@@ -421,7 +421,7 @@ func TestHandEditedPlanFileIsRevalidatedOnStart(t *testing.T) {
 		t.Fatalf("rewritten from the ledger: %v", err)
 	}
 	// The rewrite is recorded, so the next start sees no edit.
-	if got := intakeState(t, e, intake).SpecFiles.Plan.SHA; got != sum(back) {
+	if got := intakeState(t, e, intake).SpecFiles.Plan.SHA; got != planHash(back) {
 		t.Fatalf("spec_files follows the rewrite: %s", got)
 	}
 	n := intakeState(t, e, intake).Events

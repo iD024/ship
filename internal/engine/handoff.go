@@ -49,7 +49,7 @@ func NextAction(s *State, c policy.Charter, snap string) string {
 func nextAction(s *State, c policy.Charter, snap string) string {
 	switch {
 	case Terminal(s.Status) && s.SpecRole == "intake" && s.Status == StAnswered:
-		return "The spec is planned. Start the next part: ship_start(project, spec=" + s.Spec + ")."
+		return "The spec is planned. Call ship_next(project=" + s.Root + ", spec=" + s.Spec + ")."
 	case Terminal(s.Status) && s.SpecRole == "part" && (s.Status == StVerified || s.Status == StChecked):
 		return partTerminalNext(s, c)
 	case Terminal(s.Status):
@@ -581,6 +581,9 @@ func crewNext(s *State, c policy.Charter, snap string) string {
 		if st := statusOf(s, k, snap, c.EnvKeys); st.needsRed(s, k) {
 			return fmt.Sprintf("Before the crew starts, write the failing test for %s (%s) in your checkout and run `%s` with ship_run(purpose=red, criterion=%s).", k.ID, k.Expect, k.Check, k.ID)
 		}
+	}
+	if s.SpecRole == "part" {
+		return "Call ship_next(project): the engine runs setup, the Builders' waves, the checks and the commit itself."
 	}
 	if cr == nil || len(cr.Waves) == 0 {
 		if len(lead) > 0 {

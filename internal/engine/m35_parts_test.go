@@ -11,7 +11,7 @@ import (
 // 0.3.5 sections B, C and D: parts start with their tasks, Builders get spec context,
 // an earlier part's tests rerun at a later part's finish, and the last part audits the spec.
 
-const partsCharter = `{"schema":"ship.charter/1","done_checks":[]}`
+const partsCharter = `{"schema":"ship.charter/1","preset":"none","done_checks":[]}`
 
 // partsRepo is the shop spec repo with a check script, optionally opted in to a crew.
 func partsRepo(t *testing.T, charter string, role bool) string {
@@ -55,7 +55,6 @@ func plannedWith(t *testing.T, e *Engine, repo string, parts []obj, constraints 
 
 func crewPart() obj {
 	t1 := ptask("T1", "Alpha", []string{"a.txt", "c.txt"}, ac("AC1", "./check.sh a.txt alpha", 1))
-	t1["consumes"] = []string{"nothing"}
 	t1["produces"] = []string{"Alpha()"}
 	t1["design"] = []string{"Data model", "No such section"}
 	t2 := ptask("T2", "Beta", []string{"b.txt", "d.txt"}, ac("AC2", "./check.sh b.txt beta", 2))
@@ -85,7 +84,7 @@ func TestM35PartStartsWithTasksAndCrew(t *testing.T) {
 	e := newEngine(t, t.TempDir())
 	plannedWith(t, e, repo, []obj{crewPart()}, []string{"Go stdlib only"}, nil)
 	item, b := startPartItem(t, e, repo)
-	for _, want := range []string{"Plan: 2 task(s) in 1 wave(s).", "Crew: available.", "ship_wave(item=" + item + ")"} {
+	for _, want := range []string{"Plan: 2 task(s) in 1 wave(s).", "Crew: available.", "ship_next(project)"} {
 		if !strings.Contains(b, want) {
 			t.Fatalf("missing %q in:\n%s", want, b)
 		}
@@ -100,18 +99,18 @@ func TestM35PartStartsWithTasksAndCrew(t *testing.T) {
 	if len(st.Criteria) != 2 || !st.Criteria[0].ExpectRed || st.Criteria[1].ID != "AC2" {
 		t.Fatalf("criteria: %+v", st.Criteria)
 	}
-	if len(st.Tasks) != 2 || !st.CrewPlanned || st.Tasks[0].Consumes[0] != "nothing" || st.Tasks[0].Produces[0] != "Alpha()" || st.Tasks[0].Design[0] != "Data model" {
+	if len(st.Tasks) != 2 || !st.CrewPlanned || st.Tasks[0].Produces[0] != "Alpha()" || st.Tasks[0].Design[0] != "Data model" {
 		t.Fatalf("tasks: %+v planned=%v", st.Tasks, st.CrewPlanned)
 	}
 	// Resuming does not load or print the plan again.
 	again, err := e.Start(ctx, StartInput{Project: repo, Spec: "docs/shop.md"})
-	if err != nil || strings.Contains(again, "Plan: 2 task(s)") || !strings.Contains(again, "ship_wave(item="+item+")") {
+	if err != nil || strings.Contains(again, "Plan: 2 task(s)") || !strings.Contains(again, "ship_next(project)") {
 		t.Fatalf("resume: %v\n%s", err, again)
 	}
 }
 
 func TestM35PartSoloWhenParallelOffGetsBriefOnce(t *testing.T) {
-	repo := partsRepo(t, `{"schema":"ship.charter/1","done_checks":[],"team":{"parallel":"off"}}`, true)
+	repo := partsRepo(t, `{"schema":"ship.charter/1","preset":"none","done_checks":[],"team":{"parallel":"off"}}`, true)
 	e := newEngine(t, t.TempDir())
 	plannedWith(t, e, repo, []obj{crewPart()}, nil, nil)
 	_, b := startPartItem(t, e, repo)
@@ -145,7 +144,7 @@ func TestM35PartLoadsTasksAfterTheQuestionIsAnswered(t *testing.T) {
 		t.Fatal(err)
 	}
 	again, err := e.Start(ctx, StartInput{Project: repo, Spec: "docs/shop.md"})
-	if err != nil || !strings.Contains(again, "Plan: 2 task(s)") || !strings.Contains(again, "ship_wave(item="+item+")") {
+	if err != nil || !strings.Contains(again, "Plan: 2 task(s)") || !strings.Contains(again, "ship_next(project)") {
 		t.Fatalf("after the answer: %v\n%s", err, again)
 	}
 	if st := stateOf(t, e, item); len(st.Criteria) != 2 || len(st.Tasks) != 2 {
@@ -302,8 +301,8 @@ func TestM35KeepGoingTextDefaultAndPause(t *testing.T) {
 		want    string
 		not     string
 	}{
-		{partsCharter, "Start it now: ship_start(project, spec=docs/shop.md). Don't wait for the user.", "Stop here"},
-		{`{"schema":"ship.charter/1","done_checks":[],"spec":{"pause_between_parts":true}}`, "Stop here: tell the user one line; they continue with /ship continue.", "Start it now"},
+		{partsCharter, "spec=docs/shop.md). Don't wait for the user.", "Stop here"},
+		{`{"schema":"ship.charter/1","preset":"none","done_checks":[],"spec":{"pause_between_parts":true}}`, "Stop here: tell the user one line; they continue with /ship continue.", "ship_next("},
 	} {
 		repo := partsRepo(t, tc.charter, false)
 		e := newEngine(t, t.TempDir())
@@ -356,7 +355,7 @@ func TestM35TerminalPartNextActionIsTheSpecsNextStep(t *testing.T) {
 	finishText(t, e, p1)
 	h, _ := e.open(p1, false, false)
 	next := NextAction(h.st, h.charter, "")
-	if strings.Contains(next, "Nothing") || !strings.Contains(next, "ship_start(project, spec=docs/shop.md)") {
+	if strings.Contains(next, "Nothing") || !strings.Contains(next, "ship_next(project="+repo+", spec=docs/shop.md)") {
 		t.Fatalf("next: %s", next)
 	}
 	h.charter.Spec.PauseBetweenParts = true

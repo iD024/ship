@@ -617,7 +617,7 @@ func TestDoctorSkillsPinsAndDoneChecks(t *testing.T) {
 		t.Errorf("a charter with done checks gets no suggestion:\n%s", out)
 	}
 	// A charter written before the project had a test suite: doctor suggests the check.
-	write(t, repo, ".ship/charter.json", `{"schema":"ship.charter/1","done_checks":[]}`)
+	write(t, repo, ".ship/charter.json", `{"schema":"ship.charter/1","preset":"none","done_checks":[]}`)
 	b.Reset()
 	e.doctor27(&b, repo)
 	if !strings.Contains(b.String(), `"done_checks": [{"name":"go-test","command":"go test ./..."}`) {

@@ -16,7 +16,7 @@ func specRepo(t *testing.T) string {
 	t.Helper()
 	repo := fixture(t)
 	write(t, repo, "docs/shop.md", shopSpec)
-	write(t, repo, ".ship/charter.json", `{"schema":"ship.charter/1","done_checks":[]}`)
+	write(t, repo, ".ship/charter.json", `{"schema":"ship.charter/1","preset":"none","done_checks":[]}`)
 	return repo
 }
 
@@ -408,7 +408,7 @@ func TestAssumeDecidesAQuestion(t *testing.T) {
 	q := []obj{{"id": "Q1", "text": "How many items?", "line": 8, "assume": "100", "blocks": []string{"P1"}}}
 	recordSpec(t, e, intake, shopParts, nil, q)
 	r := finishIntake(t, e, intake)
-	if r.Status != StAnswered || strings.Contains(r.Spec, "Open questions") || !strings.Contains(r.Spec, "Next part: P1 Cart") {
+	if r.Status != StAnswered || strings.Contains(r.Spec, "Open questions") || !strings.Contains(r.Spec, "Next: call ship_next(project=") {
 		t.Fatalf("an assumed question isn't open:\n%s", r.Spec)
 	}
 	b, err := e.Start(ctx, StartInput{Project: repo, Spec: "docs/shop.md"})
@@ -434,7 +434,7 @@ func TestPartFinishNamesNextPartAndContinueStartsIt(t *testing.T) {
 		"- Items can be added",
 		"Spec progress: 1/3 parts done.",
 		"Next part: P2 Checkout.",
-		"Start it now: ship_start(project, spec=docs/shop.md). Don't wait for the user.",
+		"Call ship_next(project=", "spec=docs/shop.md). Don't wait for the user.",
 	} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("missing %q in:\n%s", want, out)
@@ -506,7 +506,7 @@ func TestReadyForReviewDependencyStartsWithWarning(t *testing.T) {
 	repo := specRepo(t)
 	e := newEngine(t, t.TempDir())
 	// With the Reviewer on, a standard part ends READY FOR REVIEW until the owner accepts.
-	write(t, repo, ".ship/charter.json", `{"schema":"ship.charter/1","done_checks":[],"review":"on"}`)
+	write(t, repo, ".ship/charter.json", `{"schema":"ship.charter/1","preset":"none","done_checks":[],"review":"on"}`)
 	intake, _ := specIntake(t, e, repo)
 	parts := []obj{
 		{"id": "P1", "title": "Cart", "goal": "g", "sections": []string{"S3"}, "risk": "standard"},

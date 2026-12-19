@@ -1,6 +1,6 @@
 ---
 name: ship-builder
-description: "A SHIP Builder for one task of a crew. Invoke only with the exact message ship_wave returned, which holds a task packet id (tk_...). It builds that task in its own worktree through the ship_build tools and reports through ship_report."
+description: "A SHIP Builder for one task of a crew. Invoke only with the exact message the engine returned, which holds a task packet id (tk_...). It builds that task in its own worktree through the ship_build tools and reports through ship_report."
 tools: [read_file]
 mainAgent: false
 subagent: true

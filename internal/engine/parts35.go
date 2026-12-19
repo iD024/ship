@@ -3,7 +3,9 @@ package engine
 import (
 	"context"
 	"fmt"
+	"maps"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -81,7 +83,7 @@ func (h *handle) packetSpecContext(t Task) (constraints, ranges, specLines []str
 	if !ok {
 		return nil, nil, nil
 	}
-	constraints = plan.Constraints
+	constraints = append(slices.Clone(plan.Constraints), prefixAll("Assumed by SHIP: ", assumptionLines(plan))...)
 	if f := v.filesFor(st); f != nil && len(t.Design) > 0 {
 		if data, err := os.ReadFile(filepath.Join(st.Root, filepath.FromSlash(f.Design.Path))); err == nil {
 			ranges = designRanges(f.Design.Path, string(data), t.Design)
@@ -144,12 +146,15 @@ func designRanges(path, text string, names []string) []string {
 // ---------- regression guard ----------
 
 // regressionGuard reruns, on the current tree, the distinct checks of every criterion of
-// every earlier finished part of the same spec, when the charter has no done checks (done
-// checks already cover earlier parts). A failure is reported as missing. Runs are
+// every earlier finished part of the same run, unless the charter's done checks ran green
+// in this finish (they cover earlier parts). A failure is reported as missing. Runs are
 // recorded like done checks and never count as this item's own evidence.
 func (h *handle) regressionGuard(ctx context.Context, res *FinishResult) {
 	st := h.st
-	if st.SpecRole != "part" || len(h.charter.DoneChecks) > 0 {
+	if st.SpecRole != "part" {
+		return
+	}
+	if len(h.charter.DoneChecks) > 0 && !slices.ContainsFunc(res.Missing, func(m string) bool { return strings.HasPrefix(m, "done check ") }) {
 		return
 	}
 	v := h.e.specViewOf(st.Project, st.Spec)
@@ -158,9 +163,7 @@ func (h *handle) regressionGuard(ctx context.Context, res *FinishResult) {
 		if p.Item == st.Item || !p.Created.Before(st.Created) {
 			continue
 		}
-		// 0.3.5 fix: only parts of the current plan. A part a replan dropped (an older
-		// stack, deleted code) has no promise left to keep.
-		if v.planned == nil || v.planned.SpecPlan.Part(p.SpecPart) == nil {
+		if p.run() != st.run() { // another run: its code may be gone
 			continue
 		}
 		if p.Status == StVerified || p.Status == StChecked || p.Status == StReadyForReview {
@@ -211,7 +214,7 @@ func nextPartBlock(v *specView, plan spec.Plan, next string, c policy.Charter) s
 	if c.Spec.PauseBetweenParts {
 		return s + "Stop here: tell the user one line; they continue with /ship continue.\n"
 	}
-	return s + fmt.Sprintf("Start it now: ship_start(project, spec=%s). Don't wait for the user.\n", v.path)
+	return s + fmt.Sprintf("Call ship_next(project=%s, spec=%s). Don't wait for the user.\n", v.root, v.path)
 }
 
 // specAudit is the end-of-spec block: how far the parts got, each accept line mapped to
@@ -293,7 +296,7 @@ func (e *Engine) partPointer(h *handle, res *FinishResult) string {
 			case n != "" && h.charter.Spec.PauseBetweenParts:
 				next = "Stop here: tell the user one line; they continue with /ship continue."
 			case n != "":
-				next = fmt.Sprintf("ship_start(project, spec=%s) starts %s. Don't wait for the user.", st.Spec, n)
+				next = fmt.Sprintf("call ship_next(project=%s, spec=%s) for %s. Don't wait for the user.", st.Root, st.Spec, n)
 			default:
 				next = fmt.Sprintf("the spec has no part left to start. The user commits with `ship commit --spec %s`.", st.Spec)
 			}
@@ -309,10 +312,124 @@ func partTerminalNext(s *State, c policy.Charter) string {
 	if c.Spec.PauseBetweenParts {
 		step += "Stop here: tell the user one line; they continue with /ship continue."
 	} else {
-		step += fmt.Sprintf("Start the spec's next part now: ship_start(project, spec=%s); don't wait for the user. If none is left it says the spec is complete and the user commits with `ship commit --spec %s`.", s.Spec, s.Spec)
+		step += fmt.Sprintf("Call ship_next(project=%s, spec=%s) now; don't wait for the user. When it says done, the user commits with `ship commit --spec %s`.", s.Root, s.Spec, s.Spec)
 	}
 	if s.Status == StVerified || s.Status == StChecked {
 		step += fmt.Sprintf(" This part alone: the user runs `ship commit %s`. You never commit.", s.Item)
 	}
 	return step
+}
+
+func counted(n int, word string) string {
+	if n != 1 {
+		word += "s"
+	}
+	return fmt.Sprintf("%d %s", n, word)
+}
+
+// partSummaryText is a finished part's deterministic summary, at most 1 KB.
+func partSummaryText(st *State, plan spec.Plan, files []string) string {
+	var b strings.Builder
+	list := strings.Join(files, ", ")
+	if len(files) > 15 {
+		n := map[string]int{}
+		for _, f := range files {
+			n[path.Dir(f)+"/"]++
+		}
+		dirs := slices.Sorted(maps.Keys(n))
+		for i, d := range dirs {
+			dirs[i] = fmt.Sprintf("%s (%d)", d, n[d])
+		}
+		list = strings.Join(dirs, ", ")
+	}
+	fmt.Fprintf(&b, "%s: %s: %s.\n", st.SpecPart, counted(len(files), "file"), list)
+	add := func(label string, items []string, n int) {
+		if len(items) > 0 {
+			b.WriteString(label + ": " + clip(strings.Join(items, "; "), n) + "\n")
+		}
+	}
+	var produces, proved, setup, risks []string
+	for _, t := range st.Tasks {
+		produces = append(produces, t.Produces...)
+	}
+	for _, c := range st.Criteria {
+		proved = append(proved, c.ID+" "+clip(c.Expect, 50))
+	}
+	for _, r := range st.SetupRuns {
+		if r.OK && r.Task == "" {
+			setup = append(setup, r.Command)
+		}
+	}
+	if st.Crew != nil {
+		for _, a := range st.Crew.Attempts {
+			if a.Report != nil && a.Report.Risks != "" && st.Crew.Current(a.Task) == a {
+				risks = append(risks, a.Task+": "+a.Report.Risks)
+			}
+		}
+	}
+	add("Produces", produces, 160)
+	add("Proved", proved, 220)
+	add("Setup ran", setup, 100)
+	add("Assumed", assumptionLines(plan), 200)
+	add("Risks", risks, 200)
+	return clip(b.String(), 1021)
+}
+
+// recordPartSummary stores the part_summary event.
+func (h *handle) recordPartSummary(ctx context.Context) (string, error) {
+	files, err := ownFiles(ctx, h, h.st)
+	if err != nil {
+		return "", err
+	}
+	_, plan, _ := h.e.specViewOf(h.st.Project, h.st.Spec).planFor(h.st)
+	text := partSummaryText(h.st, plan, files)
+	return text, h.append("part_summary", "", map[string]string{"text": text})
+}
+
+// earlierParts: summaries of the parts this one depends on (transitively), newest first, <= 2 KB.
+func (h *handle) earlierParts() string {
+	st := h.st
+	v := h.e.specViewOf(st.Project, st.Spec)
+	_, plan, ok := v.planFor(st)
+	if st.SpecRole != "part" || !ok {
+		return ""
+	}
+	seen := map[string]bool{}
+	for todo := []string{st.SpecPart}; len(todo) > 0; todo = todo[1:] {
+		if p := plan.Part(todo[0]); p != nil {
+			for _, d := range p.DependsOn {
+				if !seen[d] {
+					seen[d] = true
+					todo = append(todo, d)
+				}
+			}
+		}
+	}
+	var deps []*State
+	for id := range seen {
+		if d := v.parts[id]; d != nil && d.PartSummary != "" && d.run() == st.run() {
+			deps = append(deps, d)
+		}
+	}
+	slices.SortFunc(deps, func(a, b *State) int { return b.Created.Compare(a.Created) })
+	var out []string
+	for _, d := range deps {
+		out = append(out, d.PartSummary)
+	}
+	return clip(strings.Join(out, "\n"), 2040)
+}
+
+// partSay: "P2 verified: 9 files, 6 checks, committed to ship/spec (abc1234)".
+func (h *handle) partSay(ctx context.Context) string {
+	st := h.st
+	files, _ := ownFiles(ctx, h, st)
+	checks := 0
+	if st.LastFinish != nil {
+		checks = len(st.LastFinish.EvidenceIDs)
+	}
+	out := fmt.Sprintf("%s %s: %s, %s", st.SpecPart, st.Status, counted(len(files), "file"), counted(checks, "check"))
+	if bc := st.BranchCommit; bc != nil {
+		out += fmt.Sprintf(", committed to %s (%s)", bc.Branch, bc.Commit[:min(7, len(bc.Commit))])
+	}
+	return out
 }

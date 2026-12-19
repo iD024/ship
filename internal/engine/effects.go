@@ -120,6 +120,8 @@ func (h *handle) inspectEffect(ctx context.Context, ef Effect) (done bool, resul
 			return false, nil, err
 		}
 		return c != "" && c != a["from"], map[string]string{"commit": c}, nil
+	case "setup", "branch_commit":
+		return false, nil, nil // safe to run again: setup is skipped once green, the commit is found by its trailers
 	case "remove":
 		ok, err := r.WorktreeExists(ctx, a["path"])
 		return !ok, nil, err

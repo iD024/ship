@@ -8,17 +8,22 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"syscall"
 
 	"github.com/iD024/ship/assets"
+	"github.com/iD024/ship/internal/conduct"
 	"github.com/iD024/ship/internal/connect"
 	"github.com/iD024/ship/internal/engine"
 	"github.com/iD024/ship/internal/mcp"
+	"github.com/iD024/ship/internal/policy"
 	"github.com/iD024/ship/internal/record"
+	"github.com/iD024/ship/internal/worktree"
 )
 
 const usage = `ship — SHIP engine (` + engine.Version + `)
@@ -30,6 +35,8 @@ You use the CLI:
   ship log ITEM                              raw event log (one line per event)
   ship stats [ITEM | --all] [--project DIR]  calls, runs, review rounds, packet size and time: the newest
                                              item here, one item, or one line per item
+  ship stats --spec PATH [--project DIR]     per part of a spec run: quota, Builders, fixes, takeovers, minutes
+  ship meter quota N [--project DIR]         record the quota percentage the App shows (0-100) for the current part
   ship stats ITEM --compare OTHER            ITEM's figures beside OTHER's (a crew run vs a solo run)
   ship decide ITEM ACTION [TARGET] --reason "…"
         actions: review-accept | approve-charter | approve-design | dismiss-finding ID
@@ -53,7 +60,11 @@ You use the CLI:
   ship commit ITEM [--message TEXT] [--dry-run]   commit a finished item's files (yours to run; never pushes)
   ship commit --spec PATH [--dry-run]        commit every finished part of a spec, in order, one commit each
   ship spec PATH [--project DIR]             a spec's parts, their status and open questions
-  ship doctor                                environment checks
+  ship doctor [--runner agy]                 environment checks; --runner agy also probes the headless runner
+  ship conduct PATH [--runner agy] [--detach] [--project DIR]
+                                             build a planned spec headless: the engine starts the agents
+                                             (agy) itself; Ctrl-C leaves the run resumable
+  ship workflow PATH [--project DIR]         (experimental) write .ship/workflows/<slug>.py for /run-workflow
   ship connect antigravity [--dry-run|--undo] [--allow-mcp]
                                              install the pinned binary and wire Antigravity (backed up)
   ship connect antigravity --project DIR [--dry-run|--undo]
@@ -112,6 +123,64 @@ func main() {
 	}
 }
 
+var reNotSlug = regexp.MustCompile(`[^a-z0-9]+`)
+
+func specSlug(spec string) string {
+	slug := strings.Trim(reNotSlug.ReplaceAllString(strings.ToLower(strings.TrimSuffix(filepath.Base(spec), filepath.Ext(spec))), "-"), "-")
+	if slug == "" {
+		return "spec"
+	}
+	return slug
+}
+
+// writeWorkflow writes .ship/workflows/<slug>.py from the embedded template (0.3.6
+// section 5.2, experimental) and returns the line to paste into Antigravity.
+func writeWorkflow(root, spec, run string) (string, error) {
+	rel := filepath.Join(".ship", "workflows", specSlug(spec)+".py")
+	q := func(s string) string { b, _ := json.Marshal(s); return string(b) }
+	src := strings.NewReplacer("{{PROJECT}}", q(root), "{{SPEC}}", q(spec), "{{RUN}}", q(run)).Replace(string(assets.Workflow))
+	if err := os.MkdirAll(filepath.Join(root, filepath.Dir(rel)), 0o755); err != nil {
+		return "", err
+	}
+	if err := os.WriteFile(filepath.Join(root, rel), []byte(src), 0o644); err != nil {
+		return "", err
+	}
+	return "Experimental. Paste into Antigravity:\n/run-workflow Run " + filepath.ToSlash(rel), nil
+}
+
+// detachConduct starts this binary again in its own session, without --detach, with
+// output in .ship/runs/conduct-<slug>.log, and returns that log path.
+func detachConduct(root, spec string, args []string) (string, error) {
+	dir := filepath.Join(root, ".ship", "runs")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return "", err
+	}
+	_ = worktree.Repo{Root: root}.EnsureExclude(context.Background())
+	log := filepath.Join(dir, "conduct-"+specSlug(spec)+".log")
+	f, err := os.OpenFile(log, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	var rest []string
+	for _, a := range args {
+		if a != "--detach" && a != "-detach" {
+			rest = append(rest, a)
+		}
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		return "", err
+	}
+	c := exec.Command(exe, append([]string{"conduct"}, rest...)...)
+	c.Dir, c.Stdout, c.Stderr = root, f, f
+	c.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	if err := c.Start(); err != nil {
+		return "", err
+	}
+	return log, c.Process.Release()
+}
+
 func cwdRepo(p string) string {
 	if p != "" {
 		a, _ := filepath.Abs(p)
@@ -140,7 +209,52 @@ func dispatch(ctx context.Context, e *engine.Engine, cmd string, args []string) 
 		fmt.Print(usage)
 		return nil
 	case "doctor":
+		rn := fs.String("runner", "", "also check a headless runner (agy)")
+		if err := fs.Parse(reorder(args)); err != nil {
+			return err
+		}
 		fmt.Print(engine.Doctor(ctx, e))
+		switch *rn {
+		case "":
+		case "agy":
+			fmt.Print("\nHeadless runner: agy\n" + engine.DoctorAgy(ctx, cwdRepo(*project)))
+		default:
+			return fmt.Errorf("unknown runner %q: only agy is supported", *rn)
+		}
+		return nil
+	case "conduct":
+		rn := fs.String("runner", "agy", "the headless runner (agy)")
+		detach := fs.Bool("detach", false, "run in the background; output goes to the run log")
+		if err := fs.Parse(reorder(args)); err != nil || fs.NArg() != 1 {
+			return errors.New("usage: ship conduct PATH [--runner agy] [--detach] [--project DIR]")
+		}
+		if *rn != "agy" {
+			return fmt.Errorf("unknown runner %q: only agy is supported", *rn)
+		}
+		root := cwdRepo(*project)
+		if *detach {
+			p, err := detachConduct(root, fs.Arg(0), os.Args[2:])
+			if err != nil {
+				return err
+			}
+			fmt.Println("conduct started in the background; follow it with: tail -f", p)
+			return nil
+		}
+		c, _, err := policy.Load(root)
+		if err != nil {
+			return err
+		}
+		return conduct.Loop(ctx, e, engine.NextInput{Project: root, Spec: fs.Arg(0)}, conduct.Agy{Dir: root, DeadlineMin: c.Team.DeadlineMin()}, os.Stdout)
+	case "workflow":
+		run := fs.String("run", "", "run id (default: the spec's current run)")
+		if err := fs.Parse(reorder(args)); err != nil || fs.NArg() != 1 {
+			return errors.New("usage: ship workflow PATH [--project DIR] [--run ID]   (experimental)")
+		}
+		line, err := writeWorkflow(cwdRepo(*project), fs.Arg(0), *run)
+		if err != nil {
+			return err
+		}
+		fmt.Println(line)
 		return nil
 	case "status":
 		if err := fs.Parse(args); err != nil {
@@ -265,6 +379,20 @@ func dispatch(ctx context.Context, e *engine.Engine, cmd string, args []string) 
 			return err
 		}
 		out, err := e.Record(ctx, in)
+		if err != nil {
+			return err
+		}
+		fmt.Println(out)
+		return nil
+	case "meter":
+		if err := fs.Parse(reorder(args)); err != nil {
+			return err
+		}
+		n, perr := strconv.Atoi(fs.Arg(1))
+		if fs.NArg() != 2 || fs.Arg(0) != "quota" || perr != nil {
+			return errors.New("usage: ship meter quota N [--project DIR]   (N is the percentage the App shows)")
+		}
+		out, err := e.MeterQuota(ctx, cwdRepo(*project), n)
 		if err != nil {
 			return err
 		}
@@ -501,7 +629,7 @@ func reorder(args []string) []string {
 
 func isBoolFlag(a string) bool {
 	switch strings.TrimLeft(a, "-") {
-	case "dry-run", "undo", "takeover", "no-run", "allow-mcp", "all":
+	case "dry-run", "undo", "takeover", "no-run", "allow-mcp", "all", "detach":
 		return true
 	}
 	return false
@@ -563,5 +691,5 @@ func hook(ctx context.Context, e *engine.Engine, event string) (out []byte) {
 
 // workspaceRoles are the subagent role files `connect --project` writes.
 func workspaceRoles() []connect.Role {
-	return []connect.Role{{Name: "ship-reviewer", Tmpl: assets.Reviewer}, {Name: "ship-builder", Tmpl: assets.Builder}}
+	return []connect.Role{{Name: "ship-reviewer", Tmpl: assets.Reviewer}, {Name: "ship-builder", Tmpl: assets.Builder}, {Name: "ship-builder-lite", Tmpl: assets.BuilderLite}}
 }

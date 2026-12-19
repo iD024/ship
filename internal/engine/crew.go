@@ -21,7 +21,8 @@ type TaskAttempt struct {
 	Worktree string    `json:"worktree"`
 	Branch   string    `json:"branch"`
 	Deadline time.Time `json:"deadline"`
-	Reason   string    `json:"reason,omitempty"` // "", retry, no_tools, conflict, fix
+	Reason   string    `json:"reason,omitempty"` // "", retry, no_tools, conflict, fix, escalate
+	Agent    string    `json:"agent,omitempty"`  // the subagent the attempt was issued to (spec parts); "" = ship-builder
 	Digest   string    `json:"digest"`
 
 	Seq          int               `json:"-"`

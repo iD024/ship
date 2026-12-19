@@ -52,7 +52,9 @@ type specMeta struct {
 	path, role, part, intake string
 	src                      *specSource
 	extra                    []string
-	fresh                    bool // 0.3.5: a replan after the built code was deleted
+	fresh                    bool     // 0.3.5: a replan after the built code was deleted
+	run                      string   // 0.3.6: the run to join; "" starts a new one
+	supersede                []string // part items a new run closes
 }
 
 // resolveSpecFile checks a spec path: inside the project after symlinks, a regular .md
@@ -157,14 +159,14 @@ func (e *Engine) specViewOf(pid, path string) *specView {
 	return v
 }
 
-// dropBeforeFresh forgets part items made before the current plan when that plan is a
-// fresh one (0.3.5): their code was deleted, so they don't count as done for it.
+// dropBeforeFresh forgets part items of other runs when the current plan is a fresh one
+// (0.3.5): their code was deleted, so they don't count as done for it.
 func (v *specView) dropBeforeFresh() {
 	if v.planned == nil || !v.planned.SpecFresh {
 		return
 	}
 	for id, st := range v.parts {
-		if st.Created.Before(v.planned.Created) {
+		if st.run() != v.planned.run() {
 			delete(v.parts, id)
 		}
 	}
@@ -334,7 +336,7 @@ func (v *specView) nextHint(plan spec.Plan) string {
 	next, blocked := v.next(plan)
 	if next != "" {
 		p := plan.Part(next)
-		return fmt.Sprintf("Next part: %s %s. Start it with ship_start(project, spec=%s).", next, clip(p.Title, 60), v.path)
+		return fmt.Sprintf("Next part: %s %s. Call ship_next(project=%s, spec=%s).", next, clip(p.Title, 60), v.root, v.path)
 	}
 	return v.idle(plan, blocked)
 }
@@ -412,12 +414,16 @@ func (e *Engine) staleEmptyIntake(st *State) bool {
 }
 
 func (e *Engine) closeStaleIntake(item string) error {
+	return e.cancelItem(item, "superseded: an empty intake from an earlier conversation; ship_start(spec) started a new one")
+}
+
+func (e *Engine) cancelItem(item, summary string) error {
 	h, err := e.open(item, true, false)
 	if err != nil {
 		return err
 	}
 	defer h.log.Release(h.w)
-	return h.append("status", "", map[string]string{"status": StCancelled, "summary": "superseded: an empty intake from an earlier conversation; ship_start(spec) started a new one"})
+	return h.append("status", "", map[string]string{"status": StCancelled, "summary": summary})
 }
 
 func (e *Engine) startIntake(ctx context.Context, in StartInput, root, pid string, created []string, rel, abs string, v *specView) (string, error) {
@@ -431,12 +437,27 @@ func (e *Engine) startIntake(ctx context.Context, in StartInput, root, pid strin
 	}
 	m := &specMeta{path: rel, role: "intake", src: newSpecSource(rel, o)}
 	if v.planned != nil {
-		if gone, _ := v.goneFiles(ctx, v.planned.SpecPlan); in.Replan && len(gone) > 0 {
-			m.fresh = true
+		// A new run: a replan, or the earlier plan's code is mostly gone. Unfinished parts
+		// of the old run are closed; with the code gone, none of its parts carry over.
+		gone, total := v.goneFiles(ctx, v.planned.SpecPlan)
+		m.fresh = len(gone) > 0 && (in.Replan || len(gone)*2 > total)
+		if in.Replan || m.fresh {
+			for _, s := range v.parts {
+				if k := v.status(s.SpecPart).Classify(); k == spec.Open || k == spec.Stuck {
+					m.supersede = append(m.supersede, s.Item)
+				}
+			}
+		} else {
+			m.run = v.planned.run()
+		}
+		if m.fresh {
 			m.extra = append(m.extra, "Fresh plan: the code the earlier plan built is gone from the checkout, so none of its parts carry over. Number the parts from P1.")
 		} else {
 			m.extra = append(m.extra, previousPlanText(v))
 		}
+	}
+	if l := lessonsBriefing(root, m.src.outline()); l != "" {
+		m.extra = append(m.extra, l)
 	}
 	risk := strings.ToLower(strings.TrimSpace(in.Risk))
 	if risk == "" {
@@ -509,7 +530,7 @@ func (e *Engine) startPart(ctx context.Context, in StartInput, v *specView) (str
 	}
 	req := fmt.Sprintf("Spec %s part %s: %s. %s", v.path, part.ID, part.Title, part.Goal)
 	return e.create(ctx, StartInput{Project: in.Project, Request: req, Mode: "build", Risk: risk, Reason: "spec part " + part.ID,
-		meta: &specMeta{path: v.path, role: "part", part: part.ID, intake: v.planned.Item}}, root, pid, created)
+		meta: &specMeta{path: v.path, role: "part", part: part.ID, intake: v.planned.Item, run: v.planned.run()}}, root, pid, created)
 }
 
 func orNotStarted(s spec.PartState) string {
@@ -626,6 +647,10 @@ func intakeText(st *State) string {
 		}
 		fmt.Fprintf(&b, "Plan so far: parts %s; questions %s; context %s\n", orDash(ids), orDash(qs), orDash(p.Context))
 	}
+	if t := presetText(presetByName(st.SpecPlan.Preset)); t != "" {
+		b.WriteString(t + "\n")
+	}
+	b.WriteString(gapChecklist(st.SpecPlan) + "\n")
 	return strings.TrimRight(b.String(), "\n")
 }
 
@@ -652,7 +677,7 @@ func intakeNext(s *State) string {
 		}
 		return read + ` Record parts with their tasks, one part per call, as valid JSON (quoted keys): ship_record(kind=spec, parts=[{"id":"P1","title":"…","goal":"…","sections":["S3"],"accept":["<spec line>"],"depends_on":[],"risk":"routine","tasks":[{"id":"T1","title":"…","writes":["src/a.ts"],"criteria":[{"id":"AC1","expect":"…","check":"<command>","covers":[1]}]}]}]); and once: context=["S2"], questions=[{"id":"Q1","text":"…","line":8,"assume":"…","blocks":["P2"]}], constraints=["stack, layout, test and lint commands"], done_checks=[{"name":"test","command":"…"}]. Every accept line must be covered by a criterion. context = the few sections every part needs (<=25% of the spec). A section includes its subsections. Give every marker a question (line=N). Then record the design, then ask.`
 	}
-	if probs := planProblems(context.Background(), s.Root, s.SpecPlan, s.SpecSrc.outline()); len(probs) > 0 {
+	if probs := planProblems(context.Background(), s.Root, s.SpecPlan, s.SpecSrc.outline(), s.Notes); len(probs) > 0 {
 		return "The plan can't be finished yet: " + firstWords(probs, 3) + ". Fix with ship_record(kind=spec, …)."
 	}
 	// 0.3.5 fix: the design comes before the questions, so the user sees the proposed
@@ -674,7 +699,7 @@ func intakeNext(s *State) string {
 func openQuestions(s *State) []string {
 	var out []string
 	for _, q := range s.SpecPlan.Questions {
-		if strings.TrimSpace(q.Assume) != "" {
+		if strings.TrimSpace(q.Assume) != "" && !isGapQuestion(s.SpecPlan, q.ID) {
 			continue
 		}
 		answered := false
@@ -695,7 +720,7 @@ func intakeProblems(ctx context.Context, s *State) []string {
 	if s.SpecSrc == nil {
 		return []string{"This intake has no spec outline. Start a new one with ship_start(spec=PATH)."}
 	}
-	probs := planProblems(ctx, s.Root, s.SpecPlan, s.SpecSrc.outline())
+	probs := planProblems(ctx, s.Root, s.SpecPlan, s.SpecSrc.outline(), s.Notes)
 	var out []string
 	for i, p := range probs {
 		if i == 10 {
@@ -746,8 +771,9 @@ func (e *Engine) recordSpec(ctx context.Context, h *handle, in RecordInput) (str
 	}
 	add.Context = in.Context
 	add.Constraints = in.Constraints
-	if len(add.Parts)+len(add.Questions)+len(add.Context)+len(add.Constraints)+len(add.DoneChecks) == 0 {
-		return fail("give parts, context, questions, constraints or done_checks")
+	add.Manual = in.Manual
+	if len(add.Parts)+len(add.Questions)+len(add.Context)+len(add.Constraints)+len(add.DoneChecks)+len(add.Manual) == 0 {
+		return fail("give parts, context, questions, constraints, done_checks or manual")
 	}
 	add.Normalize()
 	o := st.SpecSrc.outline()
@@ -758,11 +784,14 @@ func (e *Engine) recordSpec(ctx context.Context, h *handle, in RecordInput) (str
 	if probs := spec.Validate(merged, o, false); len(probs) > 0 {
 		return fail("nothing recorded:\n- %s", strings.Join(probs, "\n- "))
 	}
+	if err := applyPreset(st.Root, h.charter.Preset, &merged); err != nil {
+		return fail("%v", err)
+	}
 	if err := h.append("spec", "", merged); err != nil {
 		return "", err
 	}
 	out := fmt.Sprintf("Plan now: %d parts, %d questions, %d context sections.", len(merged.Parts), len(merged.Questions), len(merged.Context))
-	if probs := planProblems(ctx, st.Root, merged, o); len(probs) > 0 {
+	if probs := planProblems(ctx, st.Root, merged, o, st.Notes); len(probs) > 0 {
 		out += "\nStill needed before ship_finish:\n- " + firstWordsLines(probs, 8)
 	}
 	return out, nil
@@ -954,6 +983,9 @@ func (e *Engine) partSection(st *State) string {
 		}
 	}
 
+	for _, a := range assumptionLines(plan) {
+		fmt.Fprintf(&b, "Assumed by SHIP %s\n", a)
+	}
 	if f := v.filesFor(st); f != nil {
 		fmt.Fprintf(&b, "Design: %s; plan: %s (read the sections your tasks name).\n", f.Design.Path, f.Plan.Path)
 	}
@@ -1050,6 +1082,26 @@ func (e *Engine) plannedText(st *State) string {
 		}
 		b.WriteString("Done checks proposed (the owner adds them to .ship/charter.json done_checks; SHIP never edits the charter): " + strings.Join(ds, "; ") + ".\n")
 	}
+	for _, x := range plan.Parts {
+		for _, c := range x.Setup {
+			fmt.Fprintf(&b, "Setup %s (runs in the checkout before its first wave; your yes approves it): `%s`\n", x.ID, clip(c.Command, 100))
+		}
+		for _, t := range x.Tasks {
+			for _, c := range t.Pre {
+				fmt.Fprintf(&b, "Pre %s/%s (runs in the task's worktree before its Builder; your yes approves it): `%s`\n", x.ID, t.ID, clip(c.Command, 100))
+			}
+		}
+	}
+	if ifs := interfaceOwners(plan); len(ifs) > 0 {
+		b.WriteString("Interfaces (owner task): " + strings.Join(ifs, "; ") + ".\n")
+	}
+	b.WriteString(healthLine(plan) + "\n")
+	if f := floorSummary(plan); f != "" {
+		b.WriteString("Floor (preset " + plan.Preset + "): " + f + ".\n")
+	}
+	for _, r := range rewriteLines(plan) {
+		b.WriteString(r + "\n")
+	}
 	if f := st.SpecFiles; f != nil {
 		fmt.Fprintf(&b, "Files: %s, %s (to change a part that has no item yet, edit the json block at the end of the plan file).\n", f.Design.Path, f.Plan.Path)
 	}
@@ -1073,14 +1125,10 @@ func (e *Engine) plannedText(st *State) string {
 	}
 	if len(open) > 0 {
 		b.WriteString("Open questions (no assumption, no answer yet):\n- " + strings.Join(open, "\n- ") + "\n")
-		b.WriteString("Next: unless you already asked, ask the user these once, in chat, and end your turn. Record an answer on the part it blocks (ship_start(project, spec=" + st.Spec + ", part=Pn), then ship_record(kind=decision, source=user_chat, ref=Qn, text=<their words>)).")
-		if next, _ := v.next(plan); next != "" {
-			b.WriteString(" Or start the ready part " + next + " with ship_start(project, spec=" + st.Spec + ").")
-		}
-		b.WriteString("\n")
+		b.WriteString("Next: unless you already asked, ask the user these once, in chat, and end your turn. Record an answer on the part it blocks (ship_start(project, spec=" + st.Spec + ", part=Pn), then ship_record(kind=decision, source=user_chat, ref=Qn, text=<their words>)). Then call ship_next(project=" + st.Root + ", spec=" + st.Spec + ").\n")
 		return b.String()
 	}
-	b.WriteString("Next: " + v.nextHint(plan) + "\n")
+	fmt.Fprintf(&b, "Next: call ship_next(project=%s, spec=%s).\n", st.Root, st.Spec)
 	return b.String()
 }
 

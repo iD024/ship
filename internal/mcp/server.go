@@ -261,7 +261,7 @@ func (s *Server) instructions() string {
 	return "SHIP engine. Use ship_start first; run every build/test command with ship_run; only ship_finish can mark work done."
 }
 
-// The Lead's server lists seven tools (M3 added ship_wave). ship_handoff, ship_run_wait and ship_doctor (0.2.0)
+// The Lead's server lists seven tools (0.3.6 swapped ship_wave for ship_next; ship_wave still dispatches). ship_handoff, ship_run_wait and ship_doctor (0.2.0)
 // and the reviewer tools stay callable for older skills and clients, but are not listed:
 // every listed tool costs the agent a schema read.
 func (s *Server) tools() []obj {
@@ -365,7 +365,17 @@ func (s *Server) call(ctx context.Context, name string, args json.RawMessage) (s
 			return errOut(err)
 		}
 		return s.waitRun(ctx, in.RunID, in.WaitS, in.Cancel)
-	case "ship_wave":
+	case "ship_next":
+		var in engine.NextInput
+		if err := decode(args, &in); err != nil {
+			return errOut(err)
+		}
+		res, err := e.Next(ctx, in)
+		if err != nil {
+			return errOut(err)
+		}
+		return nextText(res), false
+	case "ship_wave": // legacy: not listed since 0.3.6, still served for old skills and non-spec crews
 		var in engine.WaveInput
 		if err := decode(args, &in); err != nil {
 			return errOut(err)
@@ -579,4 +589,13 @@ func (s *Server) waitRun(reqCtx context.Context, runID string, waitS int, cancel
 	started := make(chan string, 1)
 	started <- runID
 	return s.await(reqCtx, br, started, clampWait(waitS))
+}
+
+// nextText is ship_next's reply: the compact JSON of the result, nothing else.
+func nextText(r engine.NextResult) string {
+	b, err := json.Marshal(r)
+	if err != nil {
+		return "Error: " + err.Error()
+	}
+	return string(b)
 }

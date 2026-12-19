@@ -13,6 +13,7 @@ import (
 
 	"github.com/iD024/ship/internal/policy"
 	"github.com/iD024/ship/internal/snapshot"
+	"github.com/iD024/ship/internal/spec"
 )
 
 // M3: a task plan. The Lead sends tasks with the criteria (ship_record kind=criteria) or
@@ -48,6 +49,8 @@ type Task struct {
 	// LeadFirst is set by the engine: the task changes a dependency manifest, which
 	// Builders can't install, so the Lead does it solo before wave 1.
 	LeadFirst bool `json:"lead_first,omitempty"`
+	// Pre are commands the engine runs in the task's worktree before its Builder starts (0.3.6).
+	Pre []spec.SetupCmd `json:"pre,omitempty"`
 }
 
 // PlanLayout is how a valid plan runs.
@@ -379,6 +382,41 @@ func Qualify(l PlanLayout, parallel string, roleInstalled bool) (bool, string) {
 	return true, ""
 }
 
+// ParallelPart decides how a spec part's Builders run (0.3.6, conductor mode). "on" forces
+// the layout's waves, "off" is one task at a time. "auto" runs a wave in parallel only
+// when some wave has two or more tasks (their write sets already don't overlap), every
+// interface the tasks consume is produced by a task of the part, and the part writes at
+// least CrewMinFiles files. The reason shows in the plan summary.
+func ParallelPart(l PlanLayout, tasks []Task, mode string) (bool, string) {
+	switch mode {
+	case "off":
+		return false, "team.parallel is off"
+	case "on":
+		return true, ""
+	}
+	two := slices.ContainsFunc(l.Waves, func(w []string) bool { return len(w) >= 2 })
+	if !two {
+		return false, "no wave has two tasks"
+	}
+	owned := map[string]bool{}
+	for _, t := range tasks {
+		for _, n := range t.Produces {
+			owned[n] = true
+		}
+	}
+	for _, t := range tasks {
+		for _, n := range t.Consumes {
+			if !owned[n] {
+				return false, fmt.Sprintf("%s consumes %s, which no task of the part produces", t.ID, n)
+			}
+		}
+	}
+	if l.Files < CrewMinFiles {
+		return false, fmt.Sprintf("the part writes %d files; parallel needs %d or more", l.Files, CrewMinFiles)
+	}
+	return true, ""
+}
+
 // renderLayout describes the plan for the Lead: the waves, why each later task waits,
 // the integration criteria and the crew line.
 func renderLayout(l PlanLayout, tasks []Task, crew bool, why string) string {
@@ -450,6 +488,11 @@ func builderRolePath(root string) string {
 	return filepath.Join(root, ".agents", "agents", "ship-builder.md")
 }
 
+// liteRolePath is where the same install puts the small-task Builder (0.3.6).
+func liteRolePath(root string) string {
+	return filepath.Join(root, ".agents", "agents", "ship-builder-lite.md")
+}
+
 // repoFiles lists the repository's tracked and untracked (not ignored) files.
 func repoFiles(ctx context.Context, root string) ([]string, error) {
 	out, err := snapshot.Git(ctx, root, nil, "ls-files", "-z", "-c", "-o", "--exclude-standard")
@@ -491,7 +534,15 @@ func (h *handle) layoutTasks(ctx context.Context, tasks []Task, criteria []Crite
 		parallel = "off"
 	}
 	crew, why := Qualify(l, parallel, statErr == nil)
-	return &planResult{tasks: norm, layout: l, text: renderLayout(l, norm, crew, why), crew: crew, why: why}, nil
+	text := renderLayout(l, norm, crew, why)
+	if h.st.SpecRole == "part" && crew {
+		if par, why := ParallelPart(l, norm, h.charter.Team.ParallelMode()); par {
+			text += "\nBuilders: in parallel where the waves allow."
+		} else {
+			text += "\nBuilders: one task at a time (" + why + ")."
+		}
+	}
+	return &planResult{tasks: norm, layout: l, text: text, crew: crew, why: why}, nil
 }
 
 // recordTasks appends the plan event: the tasks, and one step per task for readers

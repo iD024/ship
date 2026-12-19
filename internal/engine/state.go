@@ -2,6 +2,7 @@ package engine
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"time"
 
@@ -157,10 +158,75 @@ type State struct {
 	// 0.3.5: the design recorded on an intake, the files the engine wrote when it
 	// finished, and the seq of the newest spec or spec_design event (the "one yes" must
 	// come after it).
-	SpecDesign  *SpecDesign
-	SpecFiles   *SpecFiles
-	SpecEditSeq int
-	SpecFresh   bool // an intake whose plan doesn't carry earlier parts over
+	SpecDesign   *SpecDesign
+	SpecFiles    *SpecFiles
+	SpecEditSeq  int
+	SpecFresh    bool            // an intake whose plan doesn't carry earlier parts over
+	Run          string          // 0.3.6: the run an intake or part belongs to (event spec_run)
+	Issued       map[string]bool // 0.3.6 conductor events: packet ids Next handed out
+	LastStep     *ConductStep
+	SetupRuns    []SetupRun
+	PartSummary  string
+	BranchCommit *BranchCommit
+	Takeovers    []Takeover     // 0.3.6: checkout edits to in-flight tasks' files (event lead_takeover)
+	Quota        []QuotaReading // 0.3.6: the owner's readings of the App's quota indicator (event quota_reading)
+	Did          int            // 0.3.6: tasks the Lead built itself (conduct_step "did")
+}
+
+// QuotaReading is the event quota_reading: a percentage the owner read off the App.
+type QuotaReading struct {
+	Percent int       `json:"percent"`
+	TS      time.Time `json:"-"`
+}
+
+// Takeover is the event lead_takeover: the checkout changed files an in-flight task
+// writes, so the Lead (or the owner) edited them while a Builder held the task.
+type Takeover struct {
+	Task  string   `json:"task"`
+	Wave  int      `json:"wave"`
+	Files []string `json:"files"`
+}
+
+// ConductStep is the event conduct_step.
+type ConductStep struct {
+	Step    int      `json:"step"`
+	Action  string   `json:"action"`
+	Packets []string `json:"packets,omitempty"`
+	Task    string   `json:"task,omitempty"`
+}
+
+// SetupRun is the event setup_run (Task is empty for a part's setup).
+type SetupRun struct {
+	Part    string `json:"part"`
+	Task    string `json:"task,omitempty"`
+	Index   int    `json:"index"`
+	Command string `json:"command"`
+	OK      bool   `json:"ok"`
+}
+
+// BranchCommit is the event branch_commit.
+type BranchCommit struct {
+	Branch string `json:"branch"`
+	Commit string `json:"commit"`
+	Base   string `json:"base"`
+	Part   string `json:"part"`
+	Run    string `json:"run"`
+}
+
+func (s *State) setupDone(part, task string, index int) bool {
+	return slices.ContainsFunc(s.SetupRuns, func(r SetupRun) bool { return r.OK && r.Part == part && r.Task == task && r.Index == index })
+}
+
+// run is the run this spec item belongs to. A 0.3.5 item has no spec_run: an intake is
+// its own run and a part belongs to its intake's.
+func (s *State) run() string {
+	switch {
+	case s.Run != "":
+		return s.Run
+	case s.SpecRole == "intake":
+		return s.Item
+	}
+	return s.SpecIntake
 }
 
 // SpecDesign is the design text of an intake (event spec_design).
@@ -234,7 +300,7 @@ type startedPayload struct {
 
 // Project folds events into State.
 func Project(evs []record.Event) *State {
-	s := &State{CriterionSeq: map[string]int{}, Open: map[string]OpenRun{}, RunSeq: map[string]int{}, Status: StActive, Dismissed: map[string]*Note{}}
+	s := &State{CriterionSeq: map[string]int{}, Open: map[string]OpenRun{}, RunSeq: map[string]int{}, Status: StActive, Dismissed: map[string]*Note{}, Issued: map[string]bool{}}
 	for _, e := range evs {
 		s.Events++
 		s.LastSeq = e.Seq
@@ -274,6 +340,46 @@ func Project(evs []record.Event) *State {
 			s.MapSource, s.Map, s.Skills = p.MapSource, p.Map, p.Skills
 			s.Spec, s.SpecRole, s.SpecPart, s.SpecIntake = p.Spec, p.SpecRole, p.SpecPart, p.SpecIntake
 			s.SpecFresh = p.SpecFresh
+		case "spec_run":
+			var p struct {
+				Run string `json:"run"`
+			}
+			if e.Decode(&p) == nil {
+				s.Run = p.Run
+			}
+		case "quota_reading":
+			var p QuotaReading
+			if e.Decode(&p) == nil {
+				p.TS = e.TS
+				s.Quota = append(s.Quota, p)
+			}
+		case "lead_takeover":
+			var p Takeover
+			if e.Decode(&p) == nil {
+				s.Takeovers = append(s.Takeovers, p)
+			}
+		case "conduct_step":
+			var p ConductStep
+			_ = e.Decode(&p)
+			s.LastStep = &p
+			if p.Action == "did" {
+				s.Did++
+			}
+			for _, id := range p.Packets {
+				s.Issued[id] = true
+			}
+		case "setup_run":
+			var p SetupRun
+			_ = e.Decode(&p)
+			s.SetupRuns = append(s.SetupRuns, p)
+		case "part_summary":
+			var p struct{ Text string }
+			_ = e.Decode(&p)
+			s.PartSummary = p.Text
+		case "branch_commit":
+			var p BranchCommit
+			_ = e.Decode(&p)
+			s.BranchCommit = &p
 		case "spec_source":
 			var p specSource
 			if e.Decode(&p) == nil {

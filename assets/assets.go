@@ -21,6 +21,12 @@ var Reviewer []byte
 //go:embed agents/ship-builder.md
 var Builder []byte
 
+// BuilderLite is the ship-builder-lite subagent: the same Builder on the fast model, for
+// small tasks (0.3.6).
+//
+//go:embed agents/ship-builder-lite.md
+var BuilderLite []byte
+
 // Brief is the builder brief: how to build small, tested changes. The engine puts it in a
 // Builder's task packet and, once, in the Lead's plan result for a solo Build or Debug
 // item (charter "brief": "on"). It is never part of the skill or the briefing, so only an
@@ -36,3 +42,15 @@ var Brief []byte
 //
 //go:embed brief/ui-brief.md
 var UIBrief []byte
+
+// Presets are the stack presets of the spec health check (0.3.6): detection, proposed
+// done checks and the floor of criteria every spec for that stack gets.
+//
+//go:embed presets/presets.json
+var Presets []byte
+
+// Workflow is the experimental Antigravity workflow template written by `ship workflow`
+// (0.3.6 section 5.2); {{PROJECT}}, {{SPEC}} and {{RUN}} are filled in.
+//
+//go:embed workflow/conduct.py
+var Workflow []byte
