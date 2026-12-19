@@ -170,7 +170,7 @@ func renderPlanFile(st *State, designPath string, proven map[string]bool) []byte
 	for _, c := range p.Constraints {
 		b.WriteString("- " + c + "\n")
 	}
-	b.WriteString("\n## Done checks (proposed; add them to .ship/charter.json done_checks)\n")
+	b.WriteString("\n## Done checks (gate every part of this run once the yes is given; the charter's own checks still apply)\n")
 	if len(p.DoneChecks) == 0 {
 		b.WriteString("- (none)\n")
 	}

@@ -52,9 +52,10 @@ type specMeta struct {
 	path, role, part, intake string
 	src                      *specSource
 	extra                    []string
-	fresh                    bool     // 0.3.5: a replan after the built code was deleted
-	run                      string   // 0.3.6: the run to join; "" starts a new one
-	supersede                []string // part items a new run closes
+	fresh                    bool             // 0.3.5: a replan after the built code was deleted
+	run                      string           // 0.3.6: the run to join; "" starts a new one
+	supersede                []string         // part items a new run closes
+	runChecks                []spec.DoneCheck // 0.3.7: the approved plan's done checks
 }
 
 // resolveSpecFile checks a spec path: inside the project after symlinks, a regular .md
@@ -530,7 +531,7 @@ func (e *Engine) startPart(ctx context.Context, in StartInput, v *specView) (str
 	}
 	req := fmt.Sprintf("Spec %s part %s: %s. %s", v.path, part.ID, part.Title, part.Goal)
 	return e.create(ctx, StartInput{Project: in.Project, Request: req, Mode: "build", Risk: risk, Reason: "spec part " + part.ID,
-		meta: &specMeta{path: v.path, role: "part", part: part.ID, intake: v.planned.Item, run: v.planned.run()}}, root, pid, created)
+		meta: &specMeta{path: v.path, role: "part", part: part.ID, intake: v.planned.Item, run: v.planned.run(), runChecks: plan.DoneChecks}}, root, pid, created)
 }
 
 func orNotStarted(s spec.PartState) string {
@@ -1080,7 +1081,7 @@ func (e *Engine) plannedText(st *State) string {
 		for _, d := range plan.DoneChecks {
 			ds = append(ds, fmt.Sprintf("%s `%s`", d.Name, clip(d.Command, 60)))
 		}
-		b.WriteString("Done checks proposed (the owner adds them to .ship/charter.json done_checks; SHIP never edits the charter): " + strings.Join(ds, "; ") + ".\n")
+		b.WriteString("Done checks (after the yes they gate every part of this run, once their stack exists; SHIP never edits the charter): " + strings.Join(ds, "; ") + ".\n")
 	}
 	for _, x := range plan.Parts {
 		for _, c := range x.Setup {

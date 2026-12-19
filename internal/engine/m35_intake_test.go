@@ -280,9 +280,9 @@ func TestIntakeFinishWritesDesignAndPlanFiles(t *testing.T) {
 		"- P1 Cart [routine]",
 		"1 task",
 		"Constraints: 2",
-		"Done checks proposed",
+		"Done checks (after the yes they gate every part",
 		"test `go test ./...`",
-		".ship/charter.json done_checks",
+		"SHIP never edits the charter",
 		"docs/ship/shop-design.md",
 		"docs/ship/shop-plan.md",
 	} {

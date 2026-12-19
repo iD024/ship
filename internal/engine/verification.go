@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"time"
 
@@ -17,6 +18,7 @@ import (
 	"github.com/iD024/ship/internal/policy"
 	"github.com/iD024/ship/internal/secrets"
 	"github.com/iD024/ship/internal/snapshot"
+	"github.com/iD024/ship/internal/spec"
 )
 
 func policyMessage(item string) string {
@@ -46,7 +48,49 @@ func checks(s *State, c policy.Charter) []requiredCheck {
 	for _, dc := range c.DoneChecks {
 		all = append(all, requiredCheck{criterion: Criterion{Check: dc.Command, Cwd: dc.Cwd}, label: "done check " + dc.Name, timeout: dc.TimeoutS})
 	}
+	// 0.3.7: the approved plan's done checks gate every part of the run, once the stack
+	// they need exists. The charter's checks come first and win on the same command.
+	for _, rc := range s.RunChecks {
+		if slices.ContainsFunc(c.DoneChecks, func(d policy.Check) bool { return d.Command == rc.Command }) || !runCheckApplies(s.Root, rc) {
+			continue
+		}
+		all = append(all, requiredCheck{criterion: Criterion{Check: rc.Command, Cwd: rc.Cwd}, label: "done check " + rc.Name})
+	}
 	return all
+}
+
+// runCheckApplies reports whether the file a check's tool needs exists yet (pubspec.yaml
+// for flutter or dart, package.json for npm and friends, go.mod, Cargo.toml, a ./script);
+// a check whose tool needs no marker always applies.
+func runCheckApplies(root string, dc spec.DoneCheck) bool {
+	dir := filepath.Join(root, dc.Cwd)
+	tool := snapshot.FirstWord(dc.Command)
+	var markers []string
+	switch tool {
+	case "flutter", "dart":
+		markers = []string{"pubspec.yaml"}
+	case "npm", "npx", "yarn", "pnpm", "bun", "node":
+		markers = []string{"package.json"}
+	case "go":
+		markers = []string{"go.mod"}
+	case "cargo":
+		markers = []string{"Cargo.toml"}
+	case "mvn":
+		markers = []string{"pom.xml"}
+	default:
+		if strings.HasPrefix(tool, "./") {
+			markers = []string{tool}
+		}
+	}
+	if len(markers) == 0 {
+		return true
+	}
+	for _, m := range markers {
+		if _, err := os.Stat(filepath.Join(dir, m)); err == nil {
+			return true
+		}
+	}
+	return false
 }
 
 type critStatus struct {

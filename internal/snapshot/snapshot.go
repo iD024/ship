@@ -395,6 +395,9 @@ func EnvFor(command, dir string, env []string, keys []string) Env {
 	return Env{ID: "en_" + hex.EncodeToString(h.Sum(nil))[:20], Desc: d}
 }
 
+// FirstWord is the tool a command runs (VAR=value prefixes and env/time/exec skipped).
+func FirstWord(cmd string) string { return firstWord(cmd) }
+
 func firstWord(cmd string) string {
 	for _, w := range strings.Fields(cmd) {
 		if strings.Contains(w, "=") && !strings.HasPrefix(w, "=") && !strings.ContainsAny(w[:strings.Index(w, "=")], "/.") {

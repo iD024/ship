@@ -188,6 +188,11 @@ func (e *Engine) create(ctx context.Context, in StartInput, root, pid string, cr
 		if err := h.append("spec_run", "", map[string]string{"run": m.run}); err != nil {
 			return "", err
 		}
+		if m.role == "part" && len(m.runChecks) > 0 {
+			if err := h.append("run_checks", "", map[string]any{"checks": m.runChecks}); err != nil {
+				return "", err
+			}
+		}
 		for _, old := range m.supersede {
 			if err := e.cancelItem(old, "superseded by run "+m.run); err != nil {
 				return "", err

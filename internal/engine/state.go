@@ -218,10 +218,11 @@ type State struct {
 	SetupRuns    []SetupRun
 	PartSummary  string
 	BranchCommit *BranchCommit
-	Takeovers    []Takeover     // 0.3.6: checkout edits to in-flight tasks' files (event lead_takeover)
-	FixGrants    []FixGrant     // 0.3.7: the owner's "fix it" after the fix steps ran out (event fix_grant)
-	Quota        []QuotaReading // 0.3.6: the owner's readings of the App's quota indicator (event quota_reading)
-	Did          int            // 0.3.6: tasks the Lead built itself (conduct_step "did")
+	Takeovers    []Takeover       // 0.3.6: checkout edits to in-flight tasks' files (event lead_takeover)
+	FixGrants    []FixGrant       // 0.3.7: the owner's "fix it" after the fix steps ran out (event fix_grant)
+	RunChecks    []spec.DoneCheck // 0.3.7: the approved plan's done checks, gating this part (event run_checks)
+	Quota        []QuotaReading   // 0.3.6: the owner's readings of the App's quota indicator (event quota_reading)
+	Did          int              // 0.3.6: tasks the Lead built itself (conduct_step "did")
 }
 
 // QuotaReading is the event quota_reading: a percentage the owner read off the App.
@@ -394,6 +395,13 @@ func Project(evs []record.Event) *State {
 			s.MapSource, s.Map, s.Skills = p.MapSource, p.Map, p.Skills
 			s.Spec, s.SpecRole, s.SpecPart, s.SpecIntake = p.Spec, p.SpecRole, p.SpecPart, p.SpecIntake
 			s.SpecFresh = p.SpecFresh
+		case "run_checks":
+			var p struct {
+				Checks []spec.DoneCheck `json:"checks"`
+			}
+			if e.Decode(&p) == nil {
+				s.RunChecks = p.Checks
+			}
 		case "spec_run":
 			var p struct {
 				Run string `json:"run"`
