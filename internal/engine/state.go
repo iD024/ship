@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"github.com/iD024/ship/internal/fsx"
 	"encoding/json"
 	"slices"
 	"strings"
@@ -68,6 +69,36 @@ type OpenRun struct {
 	PIDStart string `json:"pid_start"`
 	Session  string `json:"session"`
 	Seq      int    `json:"seq"`
+	// ServerPID and ServerStart (0.3.7) identify the SHIP process that started the run,
+	// so a run whose server died is recognised and cleaned up without a manual resume.
+	ServerPID   int    `json:"server_pid,omitempty"`
+	ServerStart string `json:"server_start,omitempty"`
+}
+
+// cutOff reports whether the process that started an open run is gone, so nothing will
+// ever record its result (0.3.7). Runs from before 0.3.7 carry no server pid: they count
+// as cut off once the command itself has ended.
+func (o OpenRun) cutOff(session string) bool {
+	if o.Session == session {
+		return false
+	}
+	if o.ServerPID > 0 {
+		return !fsx.Alive(o.ServerPID, o.ServerStart)
+	}
+	return !fsx.Alive(o.PID, o.PIDStart)
+}
+
+// allCutOff reports whether every open run of s is cut off (and there is at least one).
+func allCutOff(s *State, session string) bool {
+	if len(s.Open) == 0 {
+		return false
+	}
+	for _, o := range s.Open {
+		if !o.cutOff(session) {
+			return false
+		}
+	}
+	return true
 }
 
 // FinishResult is the outcome of a finish attempt.

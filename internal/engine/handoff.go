@@ -60,6 +60,8 @@ func nextAction(s *State, c policy.Charter, snap string) string {
 		return next
 	case s.PolicyPending && !readOnly(s.Mode):
 		return policyMessage(s.Item)
+	case allCutOff(s, ""):
+		return "A command was cut off when its SHIP server stopped. SHIP cleans it up on the next ship_finish or ship_next; rerun the command if you still need its result."
 	case len(s.Open) > 0:
 		return "A command is unresolved. Wait for it or resume after interruption."
 	case reviewCurrent(s, c, snap):

@@ -250,6 +250,9 @@ func (n *conductor) drivePart(ctx context.Context, item string) (*NextResult, er
 	if _, err := h.recoverEffects(ctx); err != nil {
 		return nil, err
 	}
+	if _, err := h.reapCutOff(); err != nil {
+		return nil, err
+	}
 	n.closed = false
 	_, statErr := os.Stat(builderRolePath(n.root))
 	n.lead = statErr != nil || n.charter.SpecRunner() == "lead"

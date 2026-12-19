@@ -997,7 +997,8 @@ func (h *handle) execute(ctx context.Context, cmd, dir, rel string, in RunInput,
 	res := runner.Run(runCtx, runner.Spec{Command: cmd, Dir: dir, Env: env, OutputPath: rawPath, Timeout: timeout, Idle: idle,
 		MaxOutput: int64(b.MaxOutputMB) << 20,
 		OnStart: func(pid, pgid int) {
-			startErr = h.append("run_started", before.ID, OpenRun{RunID: runID, Command: cmd, PID: pid, PGID: pgid, PIDStart: fsx.ProcStart(pid)})
+			startErr = h.append("run_started", before.ID, OpenRun{RunID: runID, Command: cmd, PID: pid, PGID: pgid, PIDStart: fsx.ProcStart(pid),
+				ServerPID: os.Getpid(), ServerStart: fsx.ProcStart(os.Getpid())})
 			if startErr != nil {
 				cancel()
 				return
@@ -1193,6 +1194,9 @@ func (e *Engine) finishLocked(ctx context.Context, h *handle, in FinishInput) (*
 		return res, handoff, nil
 	}
 	runChecks := in.RunChecks == nil || *in.RunChecks
+	if _, err := h.reapCutOff(); err != nil {
+		return nil, "", err
+	}
 	if err := h.recordDisclosures(in.Disclosures); err != nil {
 		return nil, "", err
 	}
@@ -1590,4 +1594,24 @@ func noTestsNote(purpose string, exit int) string {
 		return "Check passed (no tests in this command)."
 	}
 	return "Zero tests were selected, so this proves nothing. Check the test name or path."
+}
+
+// reapCutOff closes the open runs whose SHIP server is gone (0.3.7): a leftover process
+// group is killed, and the run is recorded as abandoned, the way a resume reconciles it.
+// It needs the item's lease. It returns the run ids it closed.
+func (h *handle) reapCutOff() ([]string, error) {
+	var gone []string
+	for _, o := range h.st.Open {
+		if !o.cutOff(h.e.Session) {
+			continue
+		}
+		if o.PGID > 0 && fsx.Alive(o.PID, o.PIDStart) {
+			runner.KillGroup(o.PGID, 2*time.Second)
+		}
+		if err := h.append("run_finished", "", map[string]any{"run_id": o.RunID, "abandoned": true, "reason": "its SHIP server stopped"}); err != nil {
+			return gone, err
+		}
+		gone = append(gone, o.RunID)
+	}
+	return gone, nil
 }

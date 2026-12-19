@@ -89,7 +89,7 @@ func main() {
 		fmt.Print(usage)
 		os.Exit(2)
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 	defer stop()
 	cmd, args := os.Args[1], os.Args[2:]
 	actor, home := "user", ""
@@ -195,7 +195,7 @@ func dispatch(ctx context.Context, e *engine.Engine, cmd string, args []string) 
 	project := fs.String("project", "", "repository path (default: current directory)")
 	switch cmd {
 	case "mcp":
-		return mcp.New(e).Serve(os.Stdin, os.Stdout)
+		return mcp.New(e).ServeContext(ctx, os.Stdin, os.Stdout)
 	case "hook":
 		if len(args) != 1 {
 			return errors.New("usage: ship hook EVENT")

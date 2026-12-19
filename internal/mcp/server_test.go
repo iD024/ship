@@ -136,8 +136,10 @@ func TestCancelAndEOFKillCommands(t *testing.T) {
 }
 
 // listPGIDs finds the "sleep 613" process groups (a number no other test uses) started by this test process tree.
-func listPGIDs(t *testing.T) []int {
-	out, _ := exec.Command("sh", "-c", "ps -eo pgid=,args= | grep 'sleep 613' | grep -v grep | awk '{print $1}'").Output()
+func listPGIDs(t *testing.T) []int { return listPGIDsFor("sleep 613") }
+
+func listPGIDsFor(needle string) []int {
+	out, _ := exec.Command("sh", "-c", "ps -eo pgid=,args= | grep '"+needle+"' | grep -v grep | awk '{print $1}'").Output()
 	var pg []int
 	for _, f := range strings.Fields(string(out)) {
 		var n int

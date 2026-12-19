@@ -63,22 +63,55 @@ func New(e *engine.Engine) *Server {
 
 // Serve reads requests from in until EOF, then cancels running commands and returns.
 func (s *Server) Serve(in io.Reader, out io.Writer) error {
+	return s.ServeContext(context.Background(), in, out)
+}
+
+// ServeContext is Serve that also stops when ctx ends (0.3.7: SIGTERM, SIGINT or SIGHUP
+// from the client): either way every command this server started is stopped and recorded
+// before it returns, so a stop never leaves a run open or a process group behind.
+func (s *Server) ServeContext(ctx context.Context, in io.Reader, out io.Writer) error {
 	s.out = out
-	sc := bufio.NewScanner(in)
-	sc.Buffer(make([]byte, 1<<20), 16<<20)
-	for sc.Scan() {
-		line := strings.TrimSpace(sc.Text())
-		if line == "" {
-			continue
+	lines := make(chan string)
+	scanErr := make(chan error, 1)
+	go func() {
+		sc := bufio.NewScanner(in)
+		sc.Buffer(make([]byte, 1<<20), 16<<20)
+		for sc.Scan() {
+			lines <- sc.Text()
 		}
-		var req request
-		if err := json.Unmarshal([]byte(line), &req); err != nil {
-			s.send(response{JSONRPC: "2.0", ID: json.RawMessage("null"), Error: &rpcError{-32700, "parse error"}})
-			continue
+		scanErr <- sc.Err()
+		close(lines)
+	}()
+	var err error
+loop:
+	for {
+		select {
+		case <-ctx.Done():
+			break loop
+		case line, ok := <-lines:
+			if !ok {
+				err = <-scanErr
+				break loop
+			}
+			line = strings.TrimSpace(line)
+			if line == "" {
+				continue
+			}
+			var req request
+			if err := json.Unmarshal([]byte(line), &req); err != nil {
+				s.send(response{JSONRPC: "2.0", ID: json.RawMessage("null"), Error: &rpcError{-32700, "parse error"}})
+				continue
+			}
+			s.dispatch(req)
 		}
-		s.dispatch(req)
 	}
-	// Client went away: stop every command this server started (no orphans).
+	s.shutdown()
+	return err
+}
+
+// shutdown stops every command this server started (no orphans) and waits a few seconds
+// for their results to be recorded.
+func (s *Server) shutdown() {
 	s.mu.Lock()
 	for _, r := range s.runs {
 		r.cancel()
@@ -91,9 +124,8 @@ func (s *Server) Serve(in io.Reader, out io.Writer) error {
 	go func() { s.wg.Wait(); close(done) }()
 	select {
 	case <-done:
-	case <-time.After(10 * time.Second):
+	case <-time.After(8 * time.Second):
 	}
-	return sc.Err()
 }
 
 func (s *Server) send(r response) {
