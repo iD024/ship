@@ -95,6 +95,13 @@ type FinishResult struct {
 	Regressions []Regression `json:"-"`
 }
 
+// FixGrant is the event fix_grant (0.3.7): the owner's words granting one more Builder
+// fix after the part's fix steps ran out, and the Lead's optional diagnosis for it.
+type FixGrant struct {
+	Text string `json:"text"`
+	Hint string `json:"hint,omitempty"`
+}
+
 // Regression is one earlier part's check that fails on the current tree (0.3.7).
 type Regression struct {
 	Line    string // the Missing line
@@ -181,6 +188,7 @@ type State struct {
 	PartSummary  string
 	BranchCommit *BranchCommit
 	Takeovers    []Takeover     // 0.3.6: checkout edits to in-flight tasks' files (event lead_takeover)
+	FixGrants    []FixGrant     // 0.3.7: the owner's "fix it" after the fix steps ran out (event fix_grant)
 	Quota        []QuotaReading // 0.3.6: the owner's readings of the App's quota indicator (event quota_reading)
 	Did          int            // 0.3.6: tasks the Lead built itself (conduct_step "did")
 }
@@ -197,6 +205,9 @@ type Takeover struct {
 	Task  string   `json:"task"`
 	Wave  int      `json:"wave"`
 	Files []string `json:"files"`
+	// Reason (0.3.7) is "after_ask" for checkout edits between a failed part finish and a
+	// passing one with no Builder fix applied in between; empty for wave takeovers.
+	Reason string `json:"reason,omitempty"`
 }
 
 // ConductStep is the event conduct_step.
@@ -369,6 +380,11 @@ func Project(evs []record.Event) *State {
 			var p Takeover
 			if e.Decode(&p) == nil {
 				s.Takeovers = append(s.Takeovers, p)
+			}
+		case "fix_grant":
+			var p FixGrant
+			if e.Decode(&p) == nil {
+				s.FixGrants = append(s.FixGrants, p)
 			}
 		case "conduct_step":
 			var p ConductStep

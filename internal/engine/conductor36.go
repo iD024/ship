@@ -31,6 +31,10 @@ type NextInput struct {
 	Done    string `json:"done,omitempty"`   // "lead" fallback only: task id the Lead finished itself
 	// Disclosures is the Lead's account for work it built itself; integrity "strict" needs it.
 	Disclosures string `json:"disclosures,omitempty"`
+	// Fix (0.3.7) is the owner's words ("fix it") after an ask that the fix steps ran
+	// out: it grants one more Builder fix. Hint is the Lead's diagnosis for that Builder.
+	Fix  string `json:"fix,omitempty"`
+	Hint string `json:"hint,omitempty"`
 }
 
 type NextResult struct {
@@ -550,10 +554,12 @@ func (n *conductor) disclosures() string {
 func (n *conductor) finishStep(ctx context.Context) (*NextResult, error) {
 	h := n.h
 	step := n.part.ID + " finish"
+	prev, applied := h.st.LastFinish, false
 	if fa := latestFinishFix(h.st.Crew); fa != nil && fa.Report != nil && !n.fixApplied(fa) {
 		if err := n.applyFix(ctx, fa); err != nil {
 			return n.ask(step, err.Error())
 		}
+		applied = true
 	}
 	disc := n.disclosures()
 	if disc == "" && n.charter.Strict() {
@@ -564,6 +570,11 @@ func (n *conductor) finishStep(ctx context.Context) (*NextResult, error) {
 		return nil, err
 	}
 	if len(res.Missing) == 0 && (res.Status == StVerified || res.Status == StChecked) {
+		if !applied {
+			if err := n.noteCheckoutEdits(ctx, prev, res); err != nil {
+				return nil, err
+			}
+		}
 		return n.complete(ctx)
 	}
 	missing := strings.Join(res.Missing, "\n")
@@ -584,17 +595,36 @@ func (n *conductor) finishStep(ctx context.Context) (*NextResult, error) {
 			}
 		}
 	}
-	if len(failing) == 0 || n.lead || used >= h.charter.FixAttempts() {
+	allowed := h.charter.FixAttempts() + len(h.st.FixGrants)
+	if g := strings.TrimSpace(n.in.Fix); g != "" && !n.lead && len(failing) > 0 && used >= allowed &&
+		!slices.ContainsFunc(h.st.FixGrants, func(x FixGrant) bool { return x.Text == g }) {
+		if err := h.append("fix_grant", "", FixGrant{Text: g, Hint: strings.TrimSpace(n.in.Hint)}); err != nil {
+			return nil, err
+		}
+		allowed++
+	}
+	if len(failing) == 0 || n.lead || used >= allowed {
 		if n.lead && len(failing) > 0 {
 			return n.emit(step, NextResult{Action: "do", Do: "The part's checks fail in your checkout:\n" + missing, Next: "Fix it with your own tools, then call ship_next."})
 		}
-		return n.ask(step, fmt.Sprintf("%s is NOT DONE and the fix steps are used up:\n%s", n.part.ID, missing))
+		if len(failing) > 0 {
+			return n.ask(step, fmt.Sprintf("%s is NOT DONE and the fix steps are used up:\n%s", n.part.ID, missing),
+				"Tell the owner what fails, in a few lines. If they say fix it, call ship_next(fix=\"<their words>\", hint=\"<your diagnosis, optional>\"): a Builder makes the fix. Don't edit product files yourself.")
+		}
+		return n.ask(step, fmt.Sprintf("%s is NOT DONE:\n%s", n.part.ID, missing))
 	}
 	snap, err := h.snapshot(ctx)
 	if err != nil {
 		return nil, err
 	}
 	t, text := n.finishFix(ctx, res, failing, snap.Tree)
+	if used >= h.charter.FixAttempts() && len(h.st.FixGrants) > 0 {
+		g := h.st.FixGrants[len(h.st.FixGrants)-1]
+		text += "\nThe owner asked for this fix: " + clip(g.Text, 200) + "\n"
+		if g.Hint != "" {
+			text += "The Lead's diagnosis (check it against the output, don't trust it): " + clip(g.Hint, 1200) + "\n"
+		}
+	}
 	r, ref := h.repo(), fmt.Sprintf("refs/ship/%s/fix%d", h.st.Item, used+1)
 	out, err := h.effect("base", map[string]string{"ref": ref, "tree": snap.Tree}, func() (map[string]string, error) {
 		c, err := r.Base(ctx, snap.Tree, "HEAD", "SHIP finish-fix base for "+h.st.Item)
@@ -611,6 +641,29 @@ func (n *conductor) finishStep(ctx context.Context) (*NextResult, error) {
 }
 
 var reFilePath = regexp.MustCompile(`[A-Za-z0-9_./-]+\.[A-Za-z0-9]+`)
+
+// noteCheckoutEdits records a lead_takeover (reason after_ask) when a part finish passes
+// on a tree that differs from the failed finish before it and no Builder fix was applied
+// in between: someone edited the checkout by hand, and the stats should say so.
+func (n *conductor) noteCheckoutEdits(ctx context.Context, prev, res *FinishResult) error {
+	if prev == nil || prev.Tree == "" || res.Tree == "" || prev.Tree == res.Tree || prev.Status == StVerified || prev.Status == StChecked || len(prev.Missing) == 0 {
+		return nil
+	}
+	paths, err := n.h.repo().ChangedPaths(ctx, prev.Tree, res.Tree)
+	if err != nil {
+		return nil
+	}
+	var files []string
+	for _, p := range paths {
+		if !strings.HasPrefix(p, ".ship/") {
+			files = append(files, p)
+		}
+	}
+	if len(files) == 0 {
+		return nil
+	}
+	return n.h.append("lead_takeover", "", Takeover{Files: files, Reason: "after_ask"})
+}
 
 // finishFix writes the fix packet for a failed part finish (0.3.7: regressions too). It
 // carries every failing check with the last 60 lines of its output: this part's criteria
