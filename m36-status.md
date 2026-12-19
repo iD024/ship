@@ -1,6 +1,8 @@
-# SHIP 0.3.6-new-system: build status
+# SHIP 0.3.6: build status
 
 Branch `m36` from `3.5` (`02cde7c`). Spec: `m36-new-system-build.md` (kept outside the repo).
+
+Released as `0.3.6` (the build was tagged `0.3.6-new-system` while in testing; the release workflow needs the tag to equal `ship version`). Known problems from the first real run (GymApp, 19 Dec 2026) are fixed in 0.3.7.
 
 ## Phase 0 baseline (18 Dec 2026, before any 0.3.6 change except the version string)
 
