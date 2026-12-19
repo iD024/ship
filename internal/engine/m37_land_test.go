@@ -91,3 +91,29 @@ func TestM37LandUnborn(t *testing.T) {
 		t.Fatalf("not clean:\n%s", st)
 	}
 }
+
+// 0.3.7 F7: a committed part leaves no crew branches (one hidden keep ref instead), its
+// commit is titled by the part, and its next action is ship_next.
+func TestM37TidyAndTitles(t *testing.T) {
+	f := newConduct(t, partsCharter, true, twoParts())
+	conductedTwoParts(t, f)
+	if bs := gitOut(t, f.repo, "branch", "--list", "ship/it_*"); bs != "" {
+		t.Fatalf("crew branches left:\n%s", bs)
+	}
+	if refs := gitOut(t, f.repo, "for-each-ref", "--format=%(refname)", "refs/ship/keep/"); strings.Count(refs, "refs/ship/keep/") != 2 {
+		t.Fatalf("keep refs:\n%s", refs)
+	}
+	subjects := gitOut(t, f.repo, "log", "--format=%s", "ship/shop")
+	if !strings.Contains(subjects, "P1: Cart") || !strings.Contains(subjects, "P2: Checkout") || strings.Contains(subjects, "built by the SHIP conductor") {
+		t.Fatalf("subjects:\n%s", subjects)
+	}
+}
+
+func TestM37NextActionAfterAskPointsAtShipNext(t *testing.T) {
+	f := usedUpFix(t)
+	st := stateOf(t, f.e, stateItemOf(t, f, "P1"))
+	n := NextAction(st, policyOf(t, f.repo), "")
+	if !strings.Contains(n, "ship_next(fix=") || strings.Contains(n, "ship_finish") {
+		t.Fatalf("next action after the ask: %s", n)
+	}
+}

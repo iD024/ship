@@ -568,7 +568,7 @@ func (n *conductor) finishStep(ctx context.Context) (*NextResult, error) {
 	if disc == "" && n.charter.Strict() {
 		return n.ask(step, "Integrity is strict: "+n.part.ID+" can't finish without your disclosures (special cases, skipped checks, stubs, tests changed after RED; \"none\" if none).", "Call ship_next(disclosures=\"…\") with your honest account; or tell the owner.")
 	}
-	res, _, err := n.e.finishLocked(ctx, h, FinishInput{Summary: "built by the SHIP conductor", Disclosures: disc})
+	res, _, err := n.e.finishLocked(ctx, h, FinishInput{Summary: n.part.ID + ": " + n.part.Title, Disclosures: disc})
 	if err != nil {
 		return nil, err
 	}
@@ -947,6 +947,9 @@ func (n *conductor) complete(ctx context.Context) (*NextResult, error) {
 			return n.ask(n.part.ID+" commit", "The commit of "+n.part.ID+" to its ship branch failed: "+err.Error()+". Tell the owner; say continue once it is fixed.")
 		}
 	}
+	if h.st.BranchCommit != nil {
+		h.tidyCrew(ctx)
+	}
 	n.e.tickPlanFile(n.pid, n.rel)
 	n.said = append(n.said, h.partSay(ctx))
 	n.closed = true
@@ -1010,4 +1013,24 @@ func (n *conductor) ask(step, text string, next ...string) (*NextResult, error) 
 
 func (n *conductor) wait(step, text string) (*NextResult, error) {
 	return n.emit(step, NextResult{Action: "wait", Next: text + "\nWait for the replies without polling or editing files, then call ship_next again. " + noToolsNext})
+}
+
+// tidyCrew removes a committed part's crew worktrees and branches (0.3.7). One hidden ref,
+// refs/ship/keep/<item>, stays on the integration commit so the Builders' commits named
+// in packets and events remain reachable. Failures are ignored: `ship clean` still works.
+func (h *handle) tidyCrew(ctx context.Context) {
+	r := h.repo()
+	h.removeCrewWorktrees(ctx)
+	if c, _ := r.RefCommit(ctx, "refs/heads/"+integrationBranch(h.st.Item)); c != "" {
+		if err := r.SetRef(ctx, "refs/ship/keep/"+h.st.Item, c); err != nil {
+			return
+		}
+	}
+	bs, err := r.Branches(ctx, "ship/"+h.st.Item+"/")
+	if err != nil {
+		return
+	}
+	for _, b := range bs {
+		_ = r.DeleteBranch(ctx, b)
+	}
 }

@@ -97,6 +97,15 @@ func nextAction(s *State, c policy.Charter, snap string) string {
 		}
 		return "If a design choice is open, show one short proposal in chat and end your turn; don't call ship_status while you wait. When the user agrees, record their exact words with ship_record(kind=decision, source=user_chat, text=…), then the criteria. If the request is already specific (or the user said \"just build it\"), state your assumptions and " + strings.ToLower(record[:1]) + record[1:]
 	}
+	// 0.3.7: a part the Conductor drives (it has conduct steps) moves on only through
+	// ship_next, never a hand-made finish: after an ask the owner's words go there too.
+	if s.SpecRole == "part" && s.LastStep != nil {
+		n := "Call ship_next(project=" + s.Root + ", spec=" + s.Spec + "): the engine runs the part's checks, fixes and commit."
+		if s.LastStep.Action == "ask" {
+			n += " It last asked the owner: pass their answer (after a failed fix, their \"fix it\" goes in ship_next(fix=…)). Don't edit product files yourself."
+		}
+		return n
+	}
 	if n := crewNext(s, c, snap); n != "" {
 		return n
 	}
