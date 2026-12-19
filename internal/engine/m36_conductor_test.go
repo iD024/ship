@@ -140,7 +140,7 @@ func TestM36NextRunsTwoPartsAndIsIdempotent(t *testing.T) {
 	}
 	f.build(t, r2.Invoke[0], true, map[string]string{"b.txt": "beta\n"})
 	d := f.next(t, NextInput{})
-	if d.Action != "done" || !strings.Contains(d.Report, "SPEC VERIFIED") || !strings.Contains(d.Report, "ship/shop") || !strings.Contains(d.Report, "git merge --ff-only ship/shop") {
+	if d.Action != "done" || !strings.Contains(d.Report, "SPEC VERIFIED") || !strings.Contains(d.Report, "ship/shop") || !strings.Contains(d.Report, "ship commit --spec docs/shop.md") {
 		t.Fatalf("final: %+v", d)
 	}
 	if gitOut(t, f.repo, "rev-list", "--count", head+"..ship/shop") != "2" {

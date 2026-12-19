@@ -316,7 +316,7 @@ func partTerminalNext(s *State, c policy.Charter) string {
 	} else {
 		step += fmt.Sprintf("Call ship_next(project=%s, spec=%s) now; don't wait for the user. When it says done, the user commits with `ship commit --spec %s`.", s.Root, s.Spec, s.Spec)
 	}
-	if s.Status == StVerified || s.Status == StChecked {
+	if (s.Status == StVerified || s.Status == StChecked) && c.SpecCommit() != "branch" {
 		step += fmt.Sprintf(" This part alone: the user runs `ship commit %s`. You never commit.", s.Item)
 	}
 	return step

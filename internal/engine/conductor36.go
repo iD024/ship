@@ -975,11 +975,7 @@ func (n *conductor) finalReport(ctx context.Context, v *specView) (NextResult, e
 			rep = rep[:i]
 		}
 		bc := last.BranchCommit
-		merge := "git merge " + bc.Branch
-		if _, err := gitCmd(ctx, n.root, "merge-base", "--is-ancestor", "HEAD", bc.Commit); err == nil {
-			merge = "git merge --ff-only " + bc.Branch
-		}
-		rep += fmt.Sprintf("\nCommitted on branch %s (tip %s). To take it into your branch: %s", bc.Branch, shortID(bc.Commit), merge)
+		rep += fmt.Sprintf("\nCommitted on branch %s (tip %s). To take it into your branch, the owner runs `ship commit --spec %s` (`--dry-run` shows what it would do): it moves the branch to %s when the files match, with no new commits.", bc.Branch, shortID(bc.Commit), n.rel, bc.Branch)
 	}
 	if a := assumptionLines(n.plan); len(a) > 0 {
 		rep += "\nAssumptions SHIP made:\n- " + strings.Join(a, "\n- ")
