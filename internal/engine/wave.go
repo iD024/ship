@@ -258,7 +258,12 @@ func (h *handle) startWave(ctx context.Context, n int, plan [][]string) (string,
 }
 
 func invokeLine(p *TaskPacket, t Task) string {
-	return fmt.Sprintf("- %s: \"SHIP task packet %s for task %s (%s). Fetch it with ship_packet and follow it.\"", t.ID, p.ID, t.ID, clip(t.Title, 80))
+	return fmt.Sprintf("- %s: \"%s\"", t.ID, taskMessage(p.ID, t))
+}
+
+// taskMessage is the exact message a Builder is invoked with.
+func taskMessage(packet string, t Task) string {
+	return fmt.Sprintf("SHIP task packet %s for task %s (%s). Fetch it with ship_packet and follow it.", packet, t.ID, clip(t.Title, 80))
 }
 
 func invokeText(msgs []string) string {
@@ -403,7 +408,16 @@ func (h *handle) retryTask(ctx context.Context, w *WaveState, id, why string) (s
 // automatic attempts used, so only the owner's grant lets it go again.
 func (h *handle) heldTask(id string) bool {
 	c := h.st.Crew
-	return c.attemptsFor(id, "conflict") >= conflictRetry || c.attemptsFor(id, "fix") >= fixAttempts
+	return c.attemptsFor(id, "conflict") >= conflictRetry || c.attemptsFor(id, "fix") >= h.fixLimit()
+}
+
+// fixLimit is the automatic fix attempts per task at integration: the charter's
+// conduct.fix_attempts for spec parts, one elsewhere.
+func (h *handle) fixLimit() int {
+	if h.st.SpecRole == "part" {
+		return h.charter.FixAttempts()
+	}
+	return fixAttempts
 }
 
 // integrationHead is where the integration branch stands, or the wave's base before
@@ -554,7 +568,7 @@ func (h *handle) integrate(ctx context.Context, w *WaveState) (string, error) {
 			if !ok {
 				continue
 			}
-			if c.attemptsFor(id, "fix") >= fixAttempts {
+			if c.attemptsFor(id, "fix") >= h.fixLimit() {
 				decide = append(decide, fmt.Sprintf("%s still fails at integration after its fix attempt", id))
 				continue
 			}

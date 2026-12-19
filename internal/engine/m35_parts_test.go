@@ -84,7 +84,7 @@ func TestM35PartStartsWithTasksAndCrew(t *testing.T) {
 	e := newEngine(t, t.TempDir())
 	plannedWith(t, e, repo, []obj{crewPart()}, []string{"Go stdlib only"}, nil)
 	item, b := startPartItem(t, e, repo)
-	for _, want := range []string{"Plan: 2 task(s) in 1 wave(s).", "Crew: available.", "ship_wave(item=" + item + ")"} {
+	for _, want := range []string{"Plan: 2 task(s) in 1 wave(s).", "Crew: available.", "ship_next(project)"} {
 		if !strings.Contains(b, want) {
 			t.Fatalf("missing %q in:\n%s", want, b)
 		}
@@ -104,7 +104,7 @@ func TestM35PartStartsWithTasksAndCrew(t *testing.T) {
 	}
 	// Resuming does not load or print the plan again.
 	again, err := e.Start(ctx, StartInput{Project: repo, Spec: "docs/shop.md"})
-	if err != nil || strings.Contains(again, "Plan: 2 task(s)") || !strings.Contains(again, "ship_wave(item="+item+")") {
+	if err != nil || strings.Contains(again, "Plan: 2 task(s)") || !strings.Contains(again, "ship_next(project)") {
 		t.Fatalf("resume: %v\n%s", err, again)
 	}
 }
@@ -144,7 +144,7 @@ func TestM35PartLoadsTasksAfterTheQuestionIsAnswered(t *testing.T) {
 		t.Fatal(err)
 	}
 	again, err := e.Start(ctx, StartInput{Project: repo, Spec: "docs/shop.md"})
-	if err != nil || !strings.Contains(again, "Plan: 2 task(s)") || !strings.Contains(again, "ship_wave(item="+item+")") {
+	if err != nil || !strings.Contains(again, "Plan: 2 task(s)") || !strings.Contains(again, "ship_next(project)") {
 		t.Fatalf("after the answer: %v\n%s", err, again)
 	}
 	if st := stateOf(t, e, item); len(st.Criteria) != 2 || len(st.Tasks) != 2 {
