@@ -222,10 +222,8 @@ func (e *Engine) commitItem(ctx context.Context, item, message string, dryRun bo
 	if dryRun {
 		return res, nil
 	}
+	// An unborn branch (no commit yet) gets the item's files as its first commit.
 	before := h.gitOut(ctx, "rev-parse", "--verify", "-q", "HEAD")
-	if before == "" {
-		return nil, errors.New("this repository has no commit yet to build on; make the first commit yourself")
-	}
 	out, err := h.effect("owner_commit", map[string]string{"from": before, "branch": "HEAD", "files": strings.Join(files, "\n")}, func() (map[string]string, error) {
 		c, err := commitFromTree(ctx, s.Root, before, message, files, finish)
 		if err != nil {
@@ -249,6 +247,8 @@ func commitFromTree(ctx context.Context, root, from, message string, files []str
 		return "", err
 	}
 	subject, _, _ := strings.Cut(strings.TrimSpace(message), "\n")
+	// from "" (an unborn branch): the empty old value makes update-ref refuse if a commit
+	// appeared meanwhile.
 	if _, err := gitCmdEnv(ctx, root, nil, "update-ref", "-m", "commit: "+subject, "HEAD", commit, from); err != nil {
 		return "", err
 	}
@@ -265,7 +265,8 @@ func commitFromTree(ctx context.Context, root, from, message string, files []str
 }
 
 // buildCommit writes the commit object (from's tree with the files at their finish-tree
-// versions) in a temporary index. No ref, index or file changes.
+// versions) in a temporary index. No ref, index or file changes. An empty from (a
+// repository with no commit yet) starts from the empty tree and makes a root commit.
 func buildCommit(ctx context.Context, root, from, message string, files []string, finish map[string]string) (string, error) {
 	dir, err := os.MkdirTemp("", "ship-commit-")
 	if err != nil {
@@ -273,7 +274,11 @@ func buildCommit(ctx context.Context, root, from, message string, files []string
 	}
 	defer os.RemoveAll(dir)
 	env := []string{"GIT_INDEX_FILE=" + filepath.Join(dir, "index")}
-	if _, err := gitCmdEnv(ctx, root, env, "read-tree", from); err != nil {
+	readTree := []string{"read-tree", from}
+	if from == "" {
+		readTree = []string{"read-tree", "--empty"}
+	}
+	if _, err := gitCmdEnv(ctx, root, env, readTree...); err != nil {
 		return "", err
 	}
 	var add, del []string
@@ -303,7 +308,11 @@ func buildCommit(ctx context.Context, root, from, message string, files []string
 	if err != nil {
 		return "", err
 	}
-	commit, err := gitCmdEnv(ctx, root, nil, "commit-tree", "-p", from, "-m", message, strings.TrimSpace(tree))
+	args := []string{"commit-tree", "-m", message, strings.TrimSpace(tree)}
+	if from != "" {
+		args = append(args, "-p", from)
+	}
+	commit, err := gitCmdEnv(ctx, root, nil, args...)
 	return strings.TrimSpace(commit), err
 }
 
@@ -346,7 +355,9 @@ func (h *handle) commitToBranch(ctx context.Context, branch, msg string) (string
 	if part == "" || tip != "" && len(mine) == 0 {
 		return "", fmt.Errorf("%s is not a spec part, or %s belongs to another run (use shipBranch)", s.Item, branch)
 	}
-	parent, base := tip, h.gitOut(ctx, "rev-parse", "HEAD")
+	// On a repository with no commit yet, HEAD is "" and the run's first part becomes the
+	// root commit of the branch (Base "").
+	parent, base := tip, h.gitOut(ctx, "rev-parse", "--verify", "-q", "HEAD")
 	if len(mine) > 0 {
 		base = h.gitOut(ctx, "rev-parse", mine[0]+"^")
 	} else {

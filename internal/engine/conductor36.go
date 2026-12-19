@@ -590,11 +590,11 @@ func (n *conductor) finishStep(ctx context.Context) (*NextResult, error) {
 		}
 		return n.ask(step, fmt.Sprintf("%s is NOT DONE and the fix steps are used up:\n%s", n.part.ID, missing))
 	}
-	t, text := n.finishFix(failing)
 	snap, err := h.snapshot(ctx)
 	if err != nil {
 		return nil, err
 	}
+	t, text := n.finishFix(ctx, res, failing, snap.Tree)
 	r, ref := h.repo(), fmt.Sprintf("refs/ship/%s/fix%d", h.st.Item, used+1)
 	out, err := h.effect("base", map[string]string{"ref": ref, "tree": snap.Tree}, func() (map[string]string, error) {
 		c, err := r.Base(ctx, snap.Tree, "HEAD", "SHIP finish-fix base for "+h.st.Item)
@@ -612,16 +612,20 @@ func (n *conductor) finishStep(ctx context.Context) (*NextResult, error) {
 
 var reFilePath = regexp.MustCompile(`[A-Za-z0-9_./-]+\.[A-Za-z0-9]+`)
 
-// finishFix picks the task owning the first failing criterion (the last task when none
-// does) and writes the fix packet: failing checks, the last 60 lines of each output, and
-// the files the fix may write (the task's, plus failing-output files inside the part's).
-func (n *conductor) finishFix(failing []string) (Task, string) {
+// finishFix writes the fix packet for a failed part finish (0.3.7: regressions too). It
+// carries every failing check with the last 60 lines of its output: this part's criteria
+// and done checks, and earlier parts' checks this part broke. The task is the one that
+// owns the first failing criterion, else the one that writes the first source file the
+// output names, else the last. The fix may write every file of this part's tasks, and
+// the non-test files the output names, earlier parts' included; earlier parts' tests stay
+// read-only so a fix can't make a check pass by editing it.
+func (n *conductor) finishFix(ctx context.Context, res *FinishResult, failing []string, tree string) (Task, string) {
 	h := n.h
 	t := h.st.Tasks[len(h.st.Tasks)-1]
 	picked := false
 	var b strings.Builder
 	b.WriteString("The part's finish gate failed on the checkout after the crew's work was applied. Fix only what the output below shows.\n")
-	var named []string
+	var tails []string
 	for _, ck := range checks(h.st, h.charter) {
 		line := ""
 		for _, f := range failing {
@@ -643,19 +647,128 @@ func (n *conductor) finishFix(failing []string) (Task, string) {
 			tail = h.outputTail(*rec, 60)
 		}
 		fmt.Fprintf(&b, "\n%s\nLast lines of its output:\n%s\n", line, indent(tail))
-		for _, f := range reFilePath.FindAllString(tail, -1) {
-			named = append(named, strings.TrimPrefix(f, "./"))
+		tails = append(tails, tail)
+	}
+	if res != nil {
+		for _, r := range res.Regressions {
+			tail := tailLines(r.Tail, 60)
+			fmt.Fprintf(&b, "\n%s\nThis is earlier part %s's check: it passed before this part's change. Last lines of its output:\n%s\n", r.Line, r.Part, indent(tail))
+			tails = append(tails, tail)
 		}
 	}
-	t.Writes = slices.Clone(t.Writes)
-	for _, f := range named {
-		for _, ot := range h.st.Tasks {
-			if slices.ContainsFunc(ot.Writes, func(w string) bool { return w == f || isGlob(w) && policy.MatchGlob(w, f) }) && !slices.Contains(t.Writes, f) {
-				t.Writes = append(t.Writes, f)
+	files := treeFiles(ctx, h.st.Root, tree)
+	var named []string
+	for _, tail := range tails {
+		for _, f := range namedFiles(tail, h.st.Root, files) {
+			if !slices.Contains(named, f) {
+				named = append(named, f)
 			}
 		}
 	}
+	partWrites := func(f string) bool {
+		for _, ot := range h.st.Tasks {
+			if slices.ContainsFunc(ot.Writes, func(w string) bool { return w == f || isGlob(w) && policy.MatchGlob(w, f) }) {
+				return true
+			}
+		}
+		return false
+	}
+	if !picked {
+		for _, f := range named {
+			if isTestPath(f) {
+				continue
+			}
+			if id := writerOf(h.st.Tasks, f); id != "" {
+				t, _ = h.task(id)
+				break
+			}
+		}
+	}
+	t.Writes = slices.Clone(t.Writes)
+	for _, ot := range h.st.Tasks {
+		for _, w := range ot.Writes {
+			if !slices.Contains(t.Writes, w) {
+				t.Writes = append(t.Writes, w)
+			}
+		}
+	}
+	var outside []string
+	for _, f := range named {
+		if isTestPath(f) || partWrites(f) || slices.Contains(t.Writes, f) {
+			continue
+		}
+		t.Writes = append(t.Writes, f)
+		outside = append(outside, f)
+	}
+	if len(outside) > 0 {
+		fmt.Fprintf(&b, "\nYou may also change these files the output names, which are outside this part: %s. Change only what the failure needs. Earlier parts' tests are read-only: make them pass, don't edit them.\n", strings.Join(outside, ", "))
+	}
 	return t, b.String()
+}
+
+// writerOf is the task whose writes cover f, or "".
+func writerOf(tasks []Task, f string) string {
+	for _, ot := range tasks {
+		if slices.ContainsFunc(ot.Writes, func(w string) bool { return w == f || isGlob(w) && policy.MatchGlob(w, f) }) {
+			return ot.ID
+		}
+	}
+	return ""
+}
+
+// treeFiles lists the paths of a tree.
+func treeFiles(ctx context.Context, root, tree string) []string {
+	if tree == "" {
+		return nil
+	}
+	out, err := gitCmd(ctx, root, "ls-tree", "-r", "--name-only", "-z", tree)
+	if err != nil {
+		return nil
+	}
+	return strings.FieldsFunc(out, func(r rune) bool { return r == 0 })
+}
+
+// namedFiles are the repository files an output names, resolved against files (the
+// tree's paths): repository-relative paths, absolute paths under root, and stack-trace
+// forms such as package:app/x.dart (a unique path suffix).
+func namedFiles(tail, root string, files []string) []string {
+	var out []string
+	for _, f := range reFilePath.FindAllString(tail, -1) {
+		f = strings.TrimPrefix(strings.TrimPrefix(f, root+"/"), "./")
+		if slices.Contains(files, f) {
+			out = append(out, f)
+			continue
+		}
+		f = strings.TrimLeft(f, "/")
+		if !strings.Contains(f, "/") {
+			continue // a bare file name is too ambiguous
+		}
+		var hit []string
+		for _, c := range files {
+			if strings.HasSuffix(c, "/"+f) {
+				hit = append(hit, c)
+			}
+		}
+		if len(hit) == 0 { // package:app/x.dart names lib/x.dart; the first segment is the package
+			if _, rest, ok := strings.Cut(f, "/"); ok && strings.Contains(rest, "/") {
+				for _, c := range files {
+					if strings.HasSuffix(c, "/"+rest) || c == rest {
+						hit = append(hit, c)
+					}
+				}
+			}
+		}
+		if len(hit) == 1 {
+			out = append(out, hit[0])
+		}
+	}
+	return out
+}
+
+// tailLines is the last n lines of s.
+func tailLines(s string, n int) string {
+	ls := strings.Split(strings.TrimSpace(s), "\n")
+	return strings.Join(ls[max(0, len(ls)-n):], "\n")
 }
 
 // outputTail is the last n lines of a run's stored output.

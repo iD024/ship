@@ -90,6 +90,18 @@ type FinishResult struct {
 	Seq     int      `json:"-"`
 	// Spec (0.3.4) is spec progress text shown with the result; never stored.
 	Spec string `json:"-"`
+	// Regressions (0.3.7) are the earlier parts' checks this finish broke, with their
+	// output, so a fix packet can carry them. Never stored; Missing has the same lines.
+	Regressions []Regression `json:"-"`
+}
+
+// Regression is one earlier part's check that fails on the current tree (0.3.7).
+type Regression struct {
+	Line    string // the Missing line
+	Part    string
+	Item    string
+	Command string
+	Tail    string
 }
 
 // State is the projection of an item's events. It is never stored; it is recomputed.

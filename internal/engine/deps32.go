@@ -134,7 +134,8 @@ func isTestPath(p string) bool {
 	b := path.Base(l)
 	return strings.Contains(l, "/tests/") || strings.HasPrefix(l, "tests/") || strings.HasPrefix(l, "test/") || strings.Contains(l, "/test/") ||
 		strings.Contains(l, "/__tests__/") || strings.Contains(b, ".test.") || strings.Contains(b, ".spec.") ||
-		strings.HasSuffix(b, "_test.go") || strings.HasPrefix(b, "test_") || strings.HasSuffix(b, "_test.py")
+		strings.Contains(b, "_test.") || strings.HasPrefix(b, "test_") || strings.HasPrefix(l, "integration_test/") ||
+		strings.Contains(l, "/integration_test/")
 }
 
 // diffFigures are the size of a change: lines added and removed, split into tests and

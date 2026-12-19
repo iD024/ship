@@ -198,7 +198,9 @@ func (h *handle) regressionGuard(ctx context.Context, res *FinishResult) {
 			case out.Refused != "":
 				res.Missing = append(res.Missing, label+": "+out.Refused)
 			case !evidence.IsPass(out.Evidence):
-				res.Missing = append(res.Missing, fmt.Sprintf("%s fails now: `%s` – this part broke it. Fix it, then finish again. %s", label, c.Check, failHint(out.Tail)))
+				line := fmt.Sprintf("%s fails now: `%s` – this part broke it. Fix it, then finish again. %s", label, c.Check, failHint(out.Tail))
+				res.Missing = append(res.Missing, line)
+				res.Regressions = append(res.Regressions, Regression{Line: line, Part: p.SpecPart, Item: p.Item, Command: c.Check, Tail: out.Tail})
 			}
 		}
 	}
