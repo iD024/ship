@@ -11,6 +11,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"syscall"
 
@@ -30,6 +31,8 @@ You use the CLI:
   ship log ITEM                              raw event log (one line per event)
   ship stats [ITEM | --all] [--project DIR]  calls, runs, review rounds, packet size and time: the newest
                                              item here, one item, or one line per item
+  ship stats --spec PATH [--project DIR]     per part of a spec run: quota, Builders, fixes, takeovers, minutes
+  ship meter quota N [--project DIR]         record the quota percentage the App shows (0-100) for the current part
   ship stats ITEM --compare OTHER            ITEM's figures beside OTHER's (a crew run vs a solo run)
   ship decide ITEM ACTION [TARGET] --reason "…"
         actions: review-accept | approve-charter | approve-design | dismiss-finding ID
@@ -265,6 +268,20 @@ func dispatch(ctx context.Context, e *engine.Engine, cmd string, args []string) 
 			return err
 		}
 		out, err := e.Record(ctx, in)
+		if err != nil {
+			return err
+		}
+		fmt.Println(out)
+		return nil
+	case "meter":
+		if err := fs.Parse(reorder(args)); err != nil {
+			return err
+		}
+		n, perr := strconv.Atoi(fs.Arg(1))
+		if fs.NArg() != 2 || fs.Arg(0) != "quota" || perr != nil {
+			return errors.New("usage: ship meter quota N [--project DIR]   (N is the percentage the App shows)")
+		}
+		out, err := e.MeterQuota(ctx, cwdRepo(*project), n)
 		if err != nil {
 			return err
 		}

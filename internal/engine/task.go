@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/iD024/ship/assets"
+	"github.com/iD024/ship/internal/codemap"
 	"github.com/iD024/ship/internal/evidence"
 	"github.com/iD024/ship/internal/fsx"
 	"github.com/iD024/ship/internal/ids"
@@ -618,7 +619,7 @@ func (e *Engine) BuilderReport(ctx context.Context, in BuilderReportInput) (stri
 	if strings.TrimSpace(in.Summary) == "" {
 		return "", errors.New("summary is required: two or three sentences on what you changed and how you proved it")
 	}
-	files, problems, err := b.checkReport(ctx)
+	files, problems, err := b.checkReport(ctx, in.Risks)
 	if err != nil {
 		return "", err
 	}
@@ -651,7 +652,7 @@ func (t Task) mayWrite(p string) bool {
 
 // checkReport runs the report checks in order and returns the changed files and every
 // problem found.
-func (b *builderCtx) checkReport(ctx context.Context) (files, problems []string, err error) {
+func (b *builderCtx) checkReport(ctx context.Context, risks string) (files, problems []string, err error) {
 	wt := b.a.Worktree
 	tmp := b.e.tmpDir()
 	if err := fsx.MkdirPrivate(tmp); err != nil {
@@ -704,6 +705,9 @@ func (b *builderCtx) checkReport(ctx context.Context) (files, problems []string,
 	}
 	for _, c := range b.p.Criteria {
 		st := statusOf(b.st, c, "", b.charter.EnvKeys)
+		if b.charter.Strict() {
+			problems = append(problems, b.testsAfterRed(ctx, st.red, c.ID, snap.Tree, risks)...)
+		}
 		if st.needsRed(b.st, c) {
 			problems = append(problems, fmt.Sprintf("%s has no RED: write its test and run ship_run(purpose=red, criterion=%s) before the fix (or, if the fix is already in, show the test fails without it).", c.ID, c.ID))
 			continue
@@ -719,4 +723,23 @@ func (b *builderCtx) checkReport(ctx context.Context) (files, problems []string,
 		}
 	}
 	return files, problems, nil
+}
+
+// testsAfterRed is the strict-integrity check: a test file changed since criterion id's RED
+// run is refused unless the report's Risks names it. A RED tree that is gone can't be compared.
+func (b *builderCtx) testsAfterRed(ctx context.Context, red *evidence.Record, id, tree, risks string) []string {
+	if red == nil || red.Tree == "" || red.Tree == tree {
+		return nil
+	}
+	changes, err := snapshot.NameStatus(ctx, b.st.Root, red.Tree, tree)
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for _, c := range changes {
+		if (codemap.IsTest(c.Path) || c.From != "" && codemap.IsTest(c.From)) && !strings.Contains(risks, c.Path) {
+			out = append(out, fmt.Sprintf("Integrity is strict: %s changed after the RED run for %s. Name it in Risks if the change is intended, or put it back.", c.Path, id))
+		}
+	}
+	return out
 }

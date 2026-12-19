@@ -29,6 +29,8 @@ type NextInput struct {
 	Run     string `json:"run,omitempty"`    // default: the spec's current run
 	WaitS   int    `json:"wait_s,omitempty"` // budget for code steps in this call, default 60, max 300
 	Done    string `json:"done,omitempty"`   // "lead" fallback only: task id the Lead finished itself
+	// Disclosures is the Lead's account for work it built itself; integrity "strict" needs it.
+	Disclosures string `json:"disclosures,omitempty"`
 }
 
 type NextResult struct {
@@ -130,20 +132,21 @@ func (n *conductor) takeover(ctx context.Context, w *WaveState) error {
 }
 
 type conductor struct {
-	e       *Engine
-	in      NextInput
-	root    string
-	run     string
-	charter policy.Charter
-	until   time.Time
-	h       *handle
-	release func()
-	part    spec.Part
-	plan    spec.Plan
-	lead    bool     // the Lead builds the tasks (no Builder role, or spec.runner "lead")
-	closed  bool     // the part is finished, summarized and committed
-	said    []string // finished-part lines for the Lead to show
-	more    bool     // parts remain after this one
+	e        *Engine
+	in       NextInput
+	root     string
+	run      string
+	charter  policy.Charter
+	until    time.Time
+	h        *handle
+	release  func()
+	part     spec.Part
+	plan     spec.Plan
+	lead     bool     // the Lead builds the tasks (no Builder role, or spec.runner "lead")
+	closed   bool     // the part is finished, summarized and committed
+	said     []string // finished-part lines for the Lead to show
+	more     bool     // parts remain after this one
+	pid, rel string   // the project and the spec file, for the plan file's ticks
 }
 
 // Next advances the spec build as far as code steps allow.
@@ -175,7 +178,7 @@ func (e *Engine) Next(ctx context.Context, in NextInput) (NextResult, error) {
 	if wait == 0 {
 		wait = 60
 	}
-	n := &conductor{e: e, in: in, root: root, charter: charter, until: e.Now().Add(time.Duration(wait) * time.Second)}
+	n := &conductor{e: e, pid: pid, rel: rel, in: in, root: root, charter: charter, until: e.Now().Add(time.Duration(wait) * time.Second)}
 	for range 100 {
 		v := e.specViewOf(pid, rel)
 		if v.planned == nil {
@@ -357,6 +360,7 @@ func (n *conductor) crewStep(ctx context.Context) (*NextResult, error) {
 		if err != nil {
 			return nil, err
 		}
+		n.e.tickPlanFile(n.pid, n.rel)
 		if cc := h.st.Crew; cc.Wave(w.N).Integrated == nil && !slices.ContainsFunc(cc.Attempts, func(a *TaskAttempt) bool { return cc.Current(a.Task) == a && a.Report == nil }) {
 			why := clip(text, 800)
 			if _, after, ok := strings.Cut(text, "Needs the user: "); ok {
@@ -449,6 +453,7 @@ func (n *conductor) leadStep(ctx context.Context) (*NextResult, error) {
 		if err := h.append("conduct_step", "", ConductStep{Step: h.nextStep(), Action: "did", Packets: []string{"done:" + d}, Task: d}); err != nil {
 			return nil, err
 		}
+		n.e.tickPlanFile(n.pid, n.rel)
 	}
 	waves, err := h.conductorWaves(ctx)
 	if err != nil {
@@ -526,6 +531,22 @@ func (h *handle) runCrit(ctx context.Context, c Criterion, purpose string) (stri
 
 // ---------- finish, review, commit ----------
 
+// disclosures is what a finish or review request carries: the Builders' reports, or the
+// Lead's own account. Under strict integrity a crew with nothing to report says so.
+func (n *conductor) disclosures() string {
+	h := n.h
+	d := crewDisclosures(h.st.Crew)
+	switch {
+	case d != "":
+		return d
+	case strings.TrimSpace(n.in.Disclosures) != "":
+		return strings.TrimSpace(n.in.Disclosures)
+	case n.charter.Strict() && !n.lead && h.st.Crew != nil && len(h.st.Crew.Attempts) > 0:
+		return "Builders reported nothing skipped and no risks."
+	}
+	return h.st.Disclosures
+}
+
 func (n *conductor) finishStep(ctx context.Context) (*NextResult, error) {
 	h := n.h
 	step := n.part.ID + " finish"
@@ -534,7 +555,11 @@ func (n *conductor) finishStep(ctx context.Context) (*NextResult, error) {
 			return n.ask(step, err.Error())
 		}
 	}
-	res, _, err := n.e.finishLocked(ctx, h, FinishInput{Summary: "built by the SHIP conductor", Disclosures: crewDisclosures(h.st.Crew)})
+	disc := n.disclosures()
+	if disc == "" && n.charter.Strict() {
+		return n.ask(step, "Integrity is strict: "+n.part.ID+" can't finish without your disclosures (special cases, skipped checks, stubs, tests changed after RED; \"none\" if none).", "Call ship_next(disclosures=\"…\") with your honest account; or tell the owner.")
+	}
+	res, _, err := n.e.finishLocked(ctx, h, FinishInput{Summary: "built by the SHIP conductor", Disclosures: disc})
 	if err != nil {
 		return nil, err
 	}
@@ -704,7 +729,7 @@ func (n *conductor) review(ctx context.Context, step string, res *FinishResult) 
 		}
 		return n.reviewer(step, rv.Request.Packet)
 	case "none", "stale", "timed_out":
-		item, disc := h.st.Item, crewDisclosures(h.st.Crew)
+		item, disc := h.st.Item, n.disclosures()
 		txt, err := n.unlocked(func() (string, error) {
 			return n.e.RequestReview(ctx, ReviewRequestInput{Item: item, Disclosures: disc})
 		})
@@ -753,6 +778,7 @@ func (n *conductor) complete(ctx context.Context) (*NextResult, error) {
 			return n.ask(n.part.ID+" commit", "The commit of "+n.part.ID+" to its ship branch failed: "+err.Error()+". Tell the owner; say continue once it is fixed.")
 		}
 	}
+	n.e.tickPlanFile(n.pid, n.rel)
 	n.said = append(n.said, h.partSay(ctx))
 	n.closed = true
 	if n.charter.Spec.PauseBetweenParts && n.more {
@@ -795,7 +821,7 @@ func (n *conductor) finalReport(ctx context.Context, v *specView) (NextResult, e
 	if m := manualLines(n.plan); len(m) > 0 {
 		rep += "\nNeeds your eyes (no check can judge these):\n- " + strings.Join(m, "\n- ")
 	}
-	r, err := n.emit("audit", NextResult{Action: "done", Report: rep, Next: "Tell the owner this report: the verdict, the proof per acceptance line, the assumptions, and the branch to merge."})
+	r, err := n.emit("audit", NextResult{Action: "done", Report: rep, Next: "Tell the owner this report: the verdict, the proof per acceptance line, the assumptions, and the branch to merge. Then record at most 3 lessons for the next spec: ship_record(kind=lesson, item=" + v.planned.Item + ", text=\"cue: <words a later spec will share>\\nlesson: <what to do or avoid>\")."})
 	return *r, err
 }
 

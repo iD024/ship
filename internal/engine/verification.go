@@ -299,6 +299,10 @@ func (h *handle) verify(ctx context.Context, snap snapshot.Snapshot, run bool) F
 		return res
 	}
 
+	if h.charter.Strict() && strings.TrimSpace(h.st.Disclosures) == "" && h.st.SpecRole != "intake" {
+		res.Missing = append(res.Missing, "Integrity is strict: ship_finish needs your disclosures (special cases, skipped checks, stubs, tests changed after RED; \"none\" if none).")
+		return res
+	}
 	if len(h.st.Criteria) == 0 {
 		res.Missing = append(res.Missing, "No acceptance criteria. Record them with ship_record(kind=criteria).")
 	}

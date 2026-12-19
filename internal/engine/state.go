@@ -168,7 +168,15 @@ type State struct {
 	SetupRuns    []SetupRun
 	PartSummary  string
 	BranchCommit *BranchCommit
-	Takeovers    []Takeover // 0.3.6: checkout edits to in-flight tasks' files (event lead_takeover)
+	Takeovers    []Takeover     // 0.3.6: checkout edits to in-flight tasks' files (event lead_takeover)
+	Quota        []QuotaReading // 0.3.6: the owner's readings of the App's quota indicator (event quota_reading)
+	Did          int            // 0.3.6: tasks the Lead built itself (conduct_step "did")
+}
+
+// QuotaReading is the event quota_reading: a percentage the owner read off the App.
+type QuotaReading struct {
+	Percent int       `json:"percent"`
+	TS      time.Time `json:"-"`
 }
 
 // Takeover is the event lead_takeover: the checkout changed files an in-flight task
@@ -339,6 +347,12 @@ func Project(evs []record.Event) *State {
 			if e.Decode(&p) == nil {
 				s.Run = p.Run
 			}
+		case "quota_reading":
+			var p QuotaReading
+			if e.Decode(&p) == nil {
+				p.TS = e.TS
+				s.Quota = append(s.Quota, p)
+			}
 		case "lead_takeover":
 			var p Takeover
 			if e.Decode(&p) == nil {
@@ -348,6 +362,9 @@ func Project(evs []record.Event) *State {
 			var p ConductStep
 			_ = e.Decode(&p)
 			s.LastStep = &p
+			if p.Action == "did" {
+				s.Did++
+			}
 			for _, id := range p.Packets {
 				s.Issued[id] = true
 			}

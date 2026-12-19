@@ -456,6 +456,9 @@ func (e *Engine) startIntake(ctx context.Context, in StartInput, root, pid strin
 			m.extra = append(m.extra, previousPlanText(v))
 		}
 	}
+	if l := lessonsBriefing(root, m.src.outline()); l != "" {
+		m.extra = append(m.extra, l)
+	}
 	risk := strings.ToLower(strings.TrimSpace(in.Risk))
 	if risk == "" {
 		risk = "routine"

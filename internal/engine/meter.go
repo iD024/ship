@@ -2,7 +2,9 @@ package engine
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -364,4 +366,50 @@ func orNone(xs []string) string {
 		return "none"
 	}
 	return strings.Join(xs, ", ")
+}
+
+// MeterQuota records the owner's reading of the App's quota indicator (event
+// quota_reading) on the newest part of the current spec run, or on the run's intake
+// when no part has started.
+func (e *Engine) MeterQuota(ctx context.Context, project string, percent int) (string, error) {
+	if e.Actor != "user" {
+		return "", errors.New("the quota reading is the owner's: run `ship meter quota N` yourself in your own terminal")
+	}
+	if percent < 0 || percent > 100 {
+		return "", fmt.Errorf("quota %d: give the percentage the App shows, 0 to 100", percent)
+	}
+	_, pid, _, err := e.ensureProject(ctx, project, false)
+	if err != nil {
+		return "", err
+	}
+	var run, item string
+	part := false
+	for _, st := range e.projectStates(pid) { // newest first
+		if st.SpecRole == "" {
+			continue
+		}
+		if run == "" {
+			run = st.run()
+		}
+		if st.run() == run && !part && (item == "" || st.SpecRole == "part") {
+			item, part = st.Item, st.SpecRole == "part"
+		}
+	}
+	if item == "" {
+		return "", errors.New("no spec run in this project: start one first")
+	}
+	release, err := e.begin(item, "a quota reading")
+	if err != nil {
+		return "", err
+	}
+	defer release()
+	h, err := e.open(item, true, true)
+	if err != nil {
+		return "", err
+	}
+	defer h.log.Release(h.w)
+	if err := h.append("quota_reading", "", map[string]int{"percent": percent}); err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("Recorded quota %d%% on %s.", percent, item), nil
 }

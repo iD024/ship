@@ -503,7 +503,7 @@ func (e *Engine) Record(ctx context.Context, in RecordInput) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if Terminal(h.st.Status) {
+	if Terminal(h.st.Status) && !(in.Kind == "lesson" && h.st.SpecRole == "intake") { // 0.3.6: lessons follow the final report
 		return "", fmt.Errorf("item is %s; start a new item", h.st.Status)
 	}
 	if in.File != "" {
@@ -610,6 +610,11 @@ func (e *Engine) Record(ctx context.Context, in RecordInput) (string, error) {
 	case "blocker", "lesson", "dead_end", "note":
 		if text == "" {
 			return "", fmt.Errorf("%s: text is required", in.Kind)
+		}
+		if in.Kind == "lesson" && h.st.SpecRole == "intake" {
+			if err = h.keepLesson(text); err != nil {
+				return "", err
+			}
 		}
 		err = h.append(in.Kind, "", map[string]string{"text": text, "source": "lead"})
 	case "unblock":
@@ -1153,7 +1158,7 @@ type FinishInput struct {
 	Summary   string `json:"summary"`
 	RunChecks *bool  `json:"run_checks,omitempty"` // default true: run missing criteria and fresh done checks
 	// Disclosures (M2.7, optional) is the Lead's own account of special cases, skipped
-	// checks, stubs and tests changed after RED. Context for the owner; never a gate.
+	// checks, stubs and tests changed after RED. Context for the owner; never a gate unless the charter says integrity "strict".
 	Disclosures string `json:"disclosures,omitempty"`
 }
 

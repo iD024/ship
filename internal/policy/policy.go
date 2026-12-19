@@ -54,6 +54,10 @@ type Charter struct {
 	Brief string `json:"brief,omitempty"`
 	// UI lists globs of UI files; a task writing one gets the UI brief (0.3.5).
 	UI []string `json:"ui,omitempty"`
+	// Integrity is "normal" (default) or "strict" (0.3.6): strict refuses a Builder report
+	// that changed a test file after its RED (unless Risks names it) and a finish without
+	// disclosures.
+	Integrity string `json:"integrity,omitempty"`
 	// Preset picks the spec health preset (0.3.6): "auto" or absent detects the stack, a
 	// preset name forces it, "none" turns the floor off.
 	Preset string `json:"preset,omitempty"`
@@ -67,6 +71,9 @@ type Charter struct {
 		FixAttempts *int `json:"fix_attempts,omitempty"` // automatic fix steps per failure point, 0-2, default 1
 	} `json:"conduct,omitzero"`
 }
+
+// Strict reports whether integrity is "strict".
+func (c Charter) Strict() bool { return c.Integrity == "strict" }
 
 // SpecCommit is "branch" (default: parts are committed to a ship branch) or "off".
 func (c Charter) SpecCommit() string { return cmp.Or(c.Spec.Commit, "branch") }
@@ -216,6 +223,9 @@ func Parse(b []byte) (Charter, error) {
 		}
 		if m := c.Team.BuilderModel; m != "" && m != "auto" && m != "inherit" && m != "flash" {
 			return c, errors.New(`.ship/charter.json team.builder_model must be "auto", "inherit" or "flash"`)
+		}
+		if c.Integrity != "" && c.Integrity != "normal" && c.Integrity != "strict" {
+			return c, errors.New(`.ship/charter.json "integrity" must be "normal" or "strict"`)
 		}
 		if c.Brief != "" && c.Brief != "on" && c.Brief != "off" {
 			return c, errors.New(`.ship/charter.json "brief" must be "on" or "off"`)
