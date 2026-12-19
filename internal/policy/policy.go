@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -69,6 +70,7 @@ type Charter struct {
 	} `json:"spec,omitzero"`
 	Conduct struct {
 		FixAttempts *int `json:"fix_attempts,omitempty"` // automatic fix steps per failure point, 0-2, default 1
+		MaxParallel *int `json:"max_parallel,omitempty"` // Builders the headless runner starts at once, 1 to team.max_builders, default 1
 	} `json:"conduct,omitzero"`
 }
 
@@ -87,6 +89,14 @@ func (c Charter) FixAttempts() int {
 		return 1
 	}
 	return *c.Conduct.FixAttempts
+}
+
+// MaxParallel is how many agents the headless runner starts at once (default 1).
+func (c Charter) MaxParallel() int {
+	if c.Conduct.MaxParallel == nil {
+		return 1
+	}
+	return *c.Conduct.MaxParallel
 }
 
 // BriefOn reports whether Builders (and a solo Lead's plan result) get the builder brief.
@@ -233,6 +243,9 @@ func Parse(b []byte) (Charter, error) {
 		if v, r, f := c.Spec.Commit, c.Spec.Runner, c.Conduct.FixAttempts; (v != "" && v != "branch" && v != "off") || (r != "" && r != "pump" && r != "lead") || (f != nil && (*f < 0 || *f > 2)) {
 			return c, errors.New(`.ship/charter.json: spec.commit is "branch" or "off", spec.runner is "pump" or "lead", conduct.fix_attempts is 0 to 2`)
 		}
+		if m := c.Conduct.MaxParallel; m != nil && (*m < 1 || *m > c.Team.Builders()) {
+			return c, fmt.Errorf(".ship/charter.json: conduct.max_parallel is 1 to team.max_builders (%d)", c.Team.Builders())
+		}
 	}
 	if c.Sensitive == nil {
 		c.Sensitive = DefaultSensitive
@@ -284,7 +297,7 @@ func (c Charter) RequiresApproval(base Charter) bool {
 		return true
 	}
 	nt, ot := c.Team, base.Team
-	if c.FixAttempts() > base.FixAttempts() || nt.Builders() > ot.Builders() || nt.DeadlineMin() > ot.DeadlineMin() || nt.HeartbeatMinutes() > ot.HeartbeatMinutes() {
+	if c.FixAttempts() > base.FixAttempts() || c.MaxParallel() > base.MaxParallel() || nt.Builders() > ot.Builders() || nt.DeadlineMin() > ot.DeadlineMin() || nt.HeartbeatMinutes() > ot.HeartbeatMinutes() {
 		return true
 	}
 	// A shared directory is linked from the checkout into every Builder worktree, so a

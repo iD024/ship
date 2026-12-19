@@ -26,3 +26,23 @@ func TestM36FixAttemptsRaisedNeedsApproval(t *testing.T) {
 		t.Fatal("only raising fix_attempts above the approved value needs approval")
 	}
 }
+
+func TestM36MaxParallel(t *testing.T) {
+	c, err := Parse(nil)
+	if err != nil || c.MaxParallel() != 1 {
+		t.Fatalf("default: %v %d", err, c.MaxParallel())
+	}
+	two, err := Parse([]byte(`{"schema":"ship.charter/1","conduct":{"max_parallel":2}}`))
+	if err != nil || two.MaxParallel() != 2 {
+		t.Fatalf("two: %v %d", err, two.MaxParallel())
+	}
+	for _, bad := range []string{`"conduct":{"max_parallel":0}`, `"conduct":{"max_parallel":3}`, `"team":{"max_builders":1},"conduct":{"max_parallel":2}`} {
+		if _, err := Parse([]byte(`{"schema":"ship.charter/1",` + bad + `}`)); err == nil {
+			t.Errorf("%s should be refused", bad)
+		}
+	}
+	base, _ := Parse(nil)
+	if !two.RequiresApproval(base) || base.RequiresApproval(two) {
+		t.Fatal("raising max_parallel needs approval; lowering does not")
+	}
+}

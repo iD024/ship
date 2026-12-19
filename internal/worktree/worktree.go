@@ -17,6 +17,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -28,6 +29,10 @@ import (
 
 // ExcludeLine keeps SHIP's worktrees out of the owner's git status and snapshots.
 const ExcludeLine = ".ship/wt/"
+
+// RunsExcludeLine keeps `ship conduct`'s run logs (.ship/runs/<run>/conduct.log) out of
+// snapshots: a log written during a review would otherwise change the code under review.
+const RunsExcludeLine = ".ship/runs/"
 
 // Identity of commits SHIP makes.
 const (
@@ -151,7 +156,7 @@ func (r Repo) git(ctx context.Context, dir string, timeout time.Duration, env []
 	return strings.TrimRight(string(out), "\n"), err
 }
 
-// EnsureExclude adds ExcludeLine to the repository's info/exclude once.
+// EnsureExclude adds ExcludeLine and RunsExcludeLine to the repository's info/exclude once.
 func (r Repo) EnsureExclude(ctx context.Context) error {
 	common, err := r.git(ctx, r.Root, 0, nil, "rev-parse", "--path-format=absolute", "--git-common-dir")
 	if err != nil {
@@ -162,10 +167,15 @@ func (r Repo) EnsureExclude(ctx context.Context) error {
 	if err != nil && !os.IsNotExist(err) {
 		return err
 	}
-	for _, l := range strings.Split(string(b), "\n") {
-		if strings.TrimSpace(l) == ExcludeLine {
-			return nil
+	have := strings.Split(string(b), "\n")
+	var add string
+	for _, want := range []string{ExcludeLine, RunsExcludeLine} {
+		if !slices.ContainsFunc(have, func(l string) bool { return strings.TrimSpace(l) == want }) {
+			add += want + "\n"
 		}
+	}
+	if add == "" {
+		return nil
 	}
 	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 		return err
@@ -178,7 +188,7 @@ func (r Repo) EnsureExclude(ctx context.Context) error {
 	if len(b) > 0 && !bytes.HasSuffix(b, []byte("\n")) {
 		pre = "\n"
 	}
-	_, err = f.WriteString(pre + "# SHIP Builders' worktrees\n" + ExcludeLine + "\n")
+	_, err = f.WriteString(pre + "# SHIP Builders' worktrees and run logs\n" + add)
 	return errors.Join(err, f.Close())
 }
 

@@ -48,3 +48,9 @@ var UIBrief []byte
 //
 //go:embed presets/presets.json
 var Presets []byte
+
+// Workflow is the experimental Antigravity workflow template written by `ship workflow`
+// (0.3.6 section 5.2); {{PROJECT}}, {{SPEC}} and {{RUN}} are filled in.
+//
+//go:embed workflow/conduct.py
+var Workflow []byte
