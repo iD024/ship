@@ -116,18 +116,23 @@ func (e *Engine) Wave(ctx context.Context, in WaveInput) (string, error) {
 
 // crewWaves lays the recorded tasks out again, as at record time.
 func (h *handle) crewWaves(ctx context.Context) ([][]string, error) {
+	l, err := h.crewLayout(ctx)
+	return l.Waves, err
+}
+
+func (h *handle) crewLayout(ctx context.Context) (PlanLayout, error) {
 	files, err := repoFiles(ctx, h.st.Root)
 	if err != nil {
-		return nil, err
+		return PlanLayout{}, err
 	}
 	l, _, err := LayoutPlan(h.st.Tasks, h.st.Criteria, files, h.charter.Team.Builders())
 	if err != nil {
-		return nil, fmt.Errorf("the task plan no longer holds (%v); record it again", err)
+		return l, fmt.Errorf("the task plan no longer holds (%v); record it again", err)
 	}
 	if len(l.Waves) == 0 {
-		return nil, errors.New("the task plan has no wave for Builders")
+		return l, errors.New("the task plan has no wave for Builders")
 	}
-	return l.Waves, nil
+	return l, nil
 }
 
 // wavePlan is the layout fixed when wave 1 started.
@@ -782,18 +787,27 @@ func worktreeThere(ctx context.Context, r worktree.Repo, path string) bool {
 // A Builder could write there with an absolute path; SHIP can't tell who did it, so it
 // says what changed. The apply step decides whether the change collides.
 func (h *handle) checkoutDrift(ctx context.Context, w *WaveState) string {
-	if w.Checkout == "" {
-		return ""
-	}
-	snap, err := h.snapshot(ctx)
-	if err != nil || snap.Tree == w.Checkout {
-		return ""
-	}
-	changed, err := h.repo().ChangedPaths(ctx, w.Checkout, snap.Tree)
-	if err != nil || len(changed) == 0 {
+	changed := h.driftPaths(ctx, w)
+	if len(changed) == 0 {
 		return ""
 	}
 	return fmt.Sprintf("Your checkout changed during wave %d: %s (by you, or a Builder writing outside its worktree; SHIP can't tell which). Overlap with the crew's files holds the apply.\n", w.N, listFiles(changed, 8))
+}
+
+// driftPaths are the files in the owner's checkout that changed since wave w started.
+func (h *handle) driftPaths(ctx context.Context, w *WaveState) []string {
+	if w.Checkout == "" {
+		return nil
+	}
+	snap, err := h.snapshot(ctx)
+	if err != nil || snap.Tree == w.Checkout {
+		return nil
+	}
+	changed, err := h.repo().ChangedPaths(ctx, w.Checkout, snap.Tree)
+	if err != nil {
+		return nil
+	}
+	return changed
 }
 
 // checkScripts refuses a crew whose checks run a script from the repository (./gradlew,

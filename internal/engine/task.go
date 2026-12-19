@@ -147,6 +147,9 @@ func (h *handle) createTaskPacket(t Task, wave, attempt int, from, reason, fix s
 	sum := sha256.Sum256(b)
 	a := TaskAttempt{Packet: p.ID, Task: t.ID, Attempt: attempt, Wave: wave, From: from, Worktree: p.Worktree,
 		Branch: taskBranch(h.st.Item, t.ID), Deadline: deadline, Reason: reason, Digest: hex.EncodeToString(sum[:])}
+	if h.st.SpecRole == "part" {
+		a.Agent = h.builderFor(t, attempt, reason)
+	}
 	return p, h.append("task_packet", "", a)
 }
 

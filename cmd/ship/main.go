@@ -563,5 +563,5 @@ func hook(ctx context.Context, e *engine.Engine, event string) (out []byte) {
 
 // workspaceRoles are the subagent role files `connect --project` writes.
 func workspaceRoles() []connect.Role {
-	return []connect.Role{{Name: "ship-reviewer", Tmpl: assets.Reviewer}, {Name: "ship-builder", Tmpl: assets.Builder}}
+	return []connect.Role{{Name: "ship-reviewer", Tmpl: assets.Reviewer}, {Name: "ship-builder", Tmpl: assets.Builder}, {Name: "ship-builder-lite", Tmpl: assets.BuilderLite}}
 }

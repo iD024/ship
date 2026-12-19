@@ -47,7 +47,7 @@ func (f *conductFx) next(t *testing.T, in NextInput) NextResult {
 func (f *conductFx) build(t *testing.T, inv Invocation, red bool, files map[string]string) {
 	t.Helper()
 	pk := reTk.FindString(inv.Message)
-	if pk == "" || inv.Agent != "ship-builder" {
+	if pk == "" || !strings.HasPrefix(inv.Agent, "ship-builder") {
 		t.Fatalf("invocation %+v", inv)
 	}
 	if _, err := f.b.BuilderPacket(ctx, pk); err != nil {

@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -52,8 +53,81 @@ type Invocation struct {
 
 const noToolsNext = "If a Builder replies NO TOOLS, invoke it once more with the same message."
 
-// builderAgent is the subagent that builds task t (phase 5 adds the lite model).
-func builderAgent(Task) string { return "ship-builder" }
+const (
+	agentBuilder = "ship-builder"
+	agentLite    = "ship-builder-lite"
+)
+
+// builderFor picks the subagent for an attempt at task t (0.3.6 section 4.1). The lite
+// Builder (the fast model) takes a first attempt at a small task: at most 2 files, at
+// most 3 criteria, no sensitive or UI path, no pre commands. It needs its role file, and
+// every later attempt (escalate, retry, fix) goes to ship-builder.
+func (h *handle) builderFor(t Task, attempt int, reason string) string {
+	mode := h.charter.Team.BuilderModelMode()
+	if mode == "inherit" || attempt > 1 || reason != "" {
+		return agentBuilder
+	}
+	if _, err := os.Stat(liteRolePath(h.st.Root)); err != nil {
+		return agentBuilder
+	}
+	if mode == "flash" {
+		return agentLite
+	}
+	sens := append([]string{".ship/**"}, h.charter.Sensitive...)
+	if len(t.Writes) > 2 || len(t.Criteria) > 3 || len(t.Pre) > 0 || len(policy.SensitiveMatches(t.Writes, sens)) > 0 {
+		return agentBuilder
+	}
+	for _, w := range t.Writes {
+		if isGlob(w) || isUIPath(w, h.charter.UI) {
+			return agentBuilder
+		}
+	}
+	return agentLite
+}
+
+// escalateTask retires a lite attempt that failed and issues one attempt on ship-builder.
+// It is an extra attempt (reason "escalate"): the Lead's retries stay untouched.
+func (h *handle) escalateTask(ctx context.Context, w *WaveState, a *TaskAttempt, why string) error {
+	t, _ := h.task(a.Task)
+	if err := h.append("task_superseded", "", map[string]string{"packet": a.Packet, "reason": "escalated to " + agentBuilder}); err != nil {
+		return err
+	}
+	fix := "The first attempt (on the small-task model) " + why + "."
+	if n := len(a.Rejections); n > 0 {
+		fix += " Its last report was refused: " + clip(a.Rejections[n-1], 600)
+	}
+	from, err := h.integrationHead(ctx, w)
+	if err != nil {
+		return err
+	}
+	_, err = h.issueAttempt(ctx, t, w.N, from, "escalate", fix)
+	return err
+}
+
+// takeover records the in-flight tasks whose files the checkout changed since wave w
+// started, once per task and file set, and tells the owner in one line. The apply step
+// holds any edit that collides with the crew's work.
+func (n *conductor) takeover(ctx context.Context, w *WaveState) error {
+	h := n.h
+	changed := h.driftPaths(ctx, w)
+	for _, id := range w.Tasks {
+		t, _ := h.task(id)
+		var files []string
+		for _, f := range changed {
+			if slices.ContainsFunc(t.Writes, func(x string) bool { return x == f || isGlob(x) && policy.MatchGlob(x, f) }) {
+				files = append(files, f)
+			}
+		}
+		if len(files) == 0 || slices.ContainsFunc(h.st.Takeovers, func(k Takeover) bool { return k.Task == id && k.Wave == w.N && slices.Equal(k.Files, files) }) {
+			continue
+		}
+		if err := h.append("lead_takeover", "", Takeover{Task: id, Wave: w.N, Files: files}); err != nil {
+			return err
+		}
+		n.said = append(n.said, fmt.Sprintf("Your checkout changed %s while %s was out; SHIP keeps your edit and holds the Builder's work if they collide.", listFiles(files, 6), id))
+	}
+	return nil
+}
 
 type conductor struct {
 	e       *Engine
@@ -234,6 +308,13 @@ func (n *conductor) crewStep(ctx context.Context) (*NextResult, error) {
 		}
 		if len(out) > 0 {
 			for _, a := range out {
+				if a.Agent == agentLite && a.Reason != "finish_fix" && (n.e.Now().After(a.Deadline) || len(a.Rejections) >= 2) {
+					why := "missed its deadline"
+					if !n.e.Now().After(a.Deadline) {
+						why = "had its report refused twice"
+					}
+					return nil, h.escalateTask(ctx, c.Wave(a.Wave), a, why)
+				}
 				if n.e.Now().After(a.Deadline) && a.Reason != "finish_fix" && c.retriesLeft(a.Task) > 0 {
 					_, err := h.retryTask(ctx, c.Wave(a.Wave), a.Task, "its Builder missed the deadline")
 					return nil, err
@@ -269,6 +350,9 @@ func (n *conductor) crewStep(ctx context.Context) (*NextResult, error) {
 				return nil, nil
 			}
 		}
+		if err := n.takeover(ctx, w); err != nil {
+			return nil, err
+		}
 		text, err := h.integrate(ctx, w)
 		if err != nil {
 			return nil, err
@@ -299,23 +383,24 @@ func (n *conductor) invoke(atts []*TaskAttempt) (*NextResult, error) {
 	}
 	for _, a := range atts {
 		t, _ := h.task(a.Task)
-		r.Invoke = append(r.Invoke, Invocation{Agent: builderAgent(t), Message: taskMessage(a.Packet, t)})
+		r.Invoke = append(r.Invoke, Invocation{Agent: cmp.Or(a.Agent, agentBuilder), Message: taskMessage(a.Packet, t)})
 		r.packets = append(r.packets, a.Packet)
 	}
 	return n.emit(step, r)
 }
 
-// conductorWaves lays the part's tasks out: the plan's layout when team.parallel is "on"
-// and every task is in it, else one task per wave in plan order (dependencies first).
+// conductorWaves lays the part's tasks out: the plan's layout when ParallelPart allows
+// it (team.parallel "on", or "auto" and the part qualifies) and every task is in it, else
+// one task per wave in plan order (dependencies first).
 func (h *handle) conductorWaves(ctx context.Context) ([][]string, error) {
-	if h.charter.Team.Parallel == "on" {
-		if w, err := h.crewWaves(ctx); err == nil {
+	if h.charter.Team.ParallelMode() != "off" {
+		if l, err := h.crewLayout(ctx); err == nil {
 			total := 0
-			for _, x := range w {
+			for _, x := range l.Waves {
 				total += len(x)
 			}
-			if total == len(h.st.Tasks) {
-				return w, nil
+			if par, _ := ParallelPart(l, h.st.Tasks, h.charter.Team.ParallelMode()); par && total == len(h.st.Tasks) {
+				return l.Waves, nil
 			}
 		}
 	}

@@ -168,6 +168,15 @@ type State struct {
 	SetupRuns    []SetupRun
 	PartSummary  string
 	BranchCommit *BranchCommit
+	Takeovers    []Takeover // 0.3.6: checkout edits to in-flight tasks' files (event lead_takeover)
+}
+
+// Takeover is the event lead_takeover: the checkout changed files an in-flight task
+// writes, so the Lead (or the owner) edited them while a Builder held the task.
+type Takeover struct {
+	Task  string   `json:"task"`
+	Wave  int      `json:"wave"`
+	Files []string `json:"files"`
 }
 
 // ConductStep is the event conduct_step.
@@ -329,6 +338,11 @@ func Project(evs []record.Event) *State {
 			}
 			if e.Decode(&p) == nil {
 				s.Run = p.Run
+			}
+		case "lead_takeover":
+			var p Takeover
+			if e.Decode(&p) == nil {
+				s.Takeovers = append(s.Takeovers, p)
 			}
 		case "conduct_step":
 			var p ConductStep

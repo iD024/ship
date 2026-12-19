@@ -90,7 +90,8 @@ func (c Charter) ReviewOn() bool { return c.Review == "on" }
 
 // Team configures parallel Builders. Zero values mean the defaults.
 type Team struct {
-	Parallel           string   `json:"parallel,omitempty"` // "on" (default), "auto" (= on) or "off"
+	Parallel           string   `json:"parallel,omitempty"`      // "auto" (default), "on" or "off" (0.3.6: auto decides per part)
+	BuilderModel       string   `json:"builder_model,omitempty"` // "auto" (default), "inherit" or "flash" (0.3.6)
 	MaxBuilders        int      `json:"max_builders,omitempty"`
 	BuilderDeadlineMin int      `json:"builder_deadline_min,omitempty"`
 	HeartbeatMin       int      `json:"heartbeat_min,omitempty"`
@@ -107,6 +108,22 @@ const (
 
 // DefaultShareDirs are linked into Builder worktrees when they exist in the checkout.
 var DefaultShareDirs = []string{"node_modules", ".venv", "venv"}
+
+// ParallelMode is "auto" (the default), "on" or "off".
+func (t Team) ParallelMode() string {
+	if t.Parallel == "" {
+		return "auto"
+	}
+	return t.Parallel
+}
+
+// BuilderModelMode is "auto" (the default), "inherit" or "flash".
+func (t Team) BuilderModelMode() string {
+	if t.BuilderModel == "" {
+		return "auto"
+	}
+	return t.BuilderModel
+}
 
 // Off reports whether parallel Builders are turned off.
 func (t Team) Off() bool { return t.Parallel == "off" }
@@ -196,6 +213,9 @@ func Parse(b []byte) (Charter, error) {
 		}
 		if p := c.Team.Parallel; p != "" && p != "on" && p != "auto" && p != "off" {
 			return c, errors.New(`.ship/charter.json team.parallel must be "on", "auto" or "off"`)
+		}
+		if m := c.Team.BuilderModel; m != "" && m != "auto" && m != "inherit" && m != "flash" {
+			return c, errors.New(`.ship/charter.json team.builder_model must be "auto", "inherit" or "flash"`)
 		}
 		if c.Brief != "" && c.Brief != "on" && c.Brief != "off" {
 			return c, errors.New(`.ship/charter.json "brief" must be "on" or "off"`)

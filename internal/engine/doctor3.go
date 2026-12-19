@@ -79,6 +79,11 @@ func (e *Engine) doctor3(b *strings.Builder, root string) {
 	case bv != "" && rv != "" && bv != rv:
 		fmt.Fprintf(b, "[WARN] %s: ship-builder runs SHIP %s but ship-reviewer runs %s. Fix (run it yourself): ship connect antigravity --project %s\n", root, bv, rv, root)
 	}
+	if lv := pinnedVersion(liteRolePath(root)); bv != "" && lv == "" {
+		fmt.Fprintf(b, "[WARN] %s: no ship-builder-lite role, so small tasks run on ship-builder. Fix (run it yourself): ship connect antigravity --project %s\n", root, root)
+	} else if lv != "" && bv != "" && lv != bv {
+		fmt.Fprintf(b, "[WARN] %s: ship-builder-lite runs SHIP %s but ship-builder runs %s. Fix (run it yourself): ship connect antigravity --project %s\n", root, lv, bv, root)
+	}
 	wts, branches := e.crewLeftovers(context.Background(), root)
 	if len(wts)+len(branches) == 0 {
 		return
