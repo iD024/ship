@@ -2,6 +2,7 @@ package engine
 
 import (
 	"encoding/json"
+	"github.com/iD024/ship/internal/fsx"
 	"slices"
 	"strings"
 	"time"
@@ -68,6 +69,36 @@ type OpenRun struct {
 	PIDStart string `json:"pid_start"`
 	Session  string `json:"session"`
 	Seq      int    `json:"seq"`
+	// ServerPID and ServerStart (0.3.7) identify the SHIP process that started the run,
+	// so a run whose server died is recognised and cleaned up without a manual resume.
+	ServerPID   int    `json:"server_pid,omitempty"`
+	ServerStart string `json:"server_start,omitempty"`
+}
+
+// cutOff reports whether the process that started an open run is gone, so nothing will
+// ever record its result (0.3.7). Runs from before 0.3.7 carry no server pid: they count
+// as cut off once the command itself has ended.
+func (o OpenRun) cutOff(session string) bool {
+	if o.Session == session {
+		return false
+	}
+	if o.ServerPID > 0 {
+		return !fsx.Alive(o.ServerPID, o.ServerStart)
+	}
+	return !fsx.Alive(o.PID, o.PIDStart)
+}
+
+// allCutOff reports whether every open run of s is cut off (and there is at least one).
+func allCutOff(s *State, session string) bool {
+	if len(s.Open) == 0 {
+		return false
+	}
+	for _, o := range s.Open {
+		if !o.cutOff(session) {
+			return false
+		}
+	}
+	return true
 }
 
 // FinishResult is the outcome of a finish attempt.
@@ -90,6 +121,25 @@ type FinishResult struct {
 	Seq     int      `json:"-"`
 	// Spec (0.3.4) is spec progress text shown with the result; never stored.
 	Spec string `json:"-"`
+	// Regressions (0.3.7) are the earlier parts' checks this finish broke, with their
+	// output, so a fix packet can carry them. Never stored; Missing has the same lines.
+	Regressions []Regression `json:"-"`
+}
+
+// FixGrant is the event fix_grant (0.3.7): the owner's words granting one more Builder
+// fix after the part's fix steps ran out, and the Lead's optional diagnosis for it.
+type FixGrant struct {
+	Text string `json:"text"`
+	Hint string `json:"hint,omitempty"`
+}
+
+// Regression is one earlier part's check that fails on the current tree (0.3.7).
+type Regression struct {
+	Line    string // the Missing line
+	Part    string
+	Item    string
+	Command string
+	Tail    string
 }
 
 // State is the projection of an item's events. It is never stored; it is recomputed.
@@ -168,9 +218,12 @@ type State struct {
 	SetupRuns    []SetupRun
 	PartSummary  string
 	BranchCommit *BranchCommit
-	Takeovers    []Takeover     // 0.3.6: checkout edits to in-flight tasks' files (event lead_takeover)
-	Quota        []QuotaReading // 0.3.6: the owner's readings of the App's quota indicator (event quota_reading)
-	Did          int            // 0.3.6: tasks the Lead built itself (conduct_step "did")
+	Takeovers    []Takeover             // 0.3.6: checkout edits to in-flight tasks' files (event lead_takeover)
+	FixGrants    []FixGrant             // 0.3.7: the owner's "fix it" after the fix steps ran out (event fix_grant)
+	RunChecks    []spec.DoneCheck       // 0.3.7: the approved plan's done checks, gating this part (event run_checks)
+	Reinvoked    map[string][]time.Time // 0.3.7: packet -> when ship_next started its Builder again (event builder_reinvoke)
+	Quota        []QuotaReading         // 0.3.6: the owner's readings of the App's quota indicator (event quota_reading)
+	Did          int                    // 0.3.6: tasks the Lead built itself (conduct_step "did")
 }
 
 // QuotaReading is the event quota_reading: a percentage the owner read off the App.
@@ -185,6 +238,9 @@ type Takeover struct {
 	Task  string   `json:"task"`
 	Wave  int      `json:"wave"`
 	Files []string `json:"files"`
+	// Reason (0.3.7) is "after_ask" for checkout edits between a failed part finish and a
+	// passing one with no Builder fix applied in between; empty for wave takeovers.
+	Reason string `json:"reason,omitempty"`
 }
 
 // ConductStep is the event conduct_step.
@@ -340,6 +396,23 @@ func Project(evs []record.Event) *State {
 			s.MapSource, s.Map, s.Skills = p.MapSource, p.Map, p.Skills
 			s.Spec, s.SpecRole, s.SpecPart, s.SpecIntake = p.Spec, p.SpecRole, p.SpecPart, p.SpecIntake
 			s.SpecFresh = p.SpecFresh
+		case "builder_reinvoke":
+			var p struct {
+				Packet string `json:"packet"`
+			}
+			if e.Decode(&p) == nil && p.Packet != "" {
+				if s.Reinvoked == nil {
+					s.Reinvoked = map[string][]time.Time{}
+				}
+				s.Reinvoked[p.Packet] = append(s.Reinvoked[p.Packet], e.TS)
+			}
+		case "run_checks":
+			var p struct {
+				Checks []spec.DoneCheck `json:"checks"`
+			}
+			if e.Decode(&p) == nil {
+				s.RunChecks = p.Checks
+			}
 		case "spec_run":
 			var p struct {
 				Run string `json:"run"`
@@ -357,6 +430,11 @@ func Project(evs []record.Event) *State {
 			var p Takeover
 			if e.Decode(&p) == nil {
 				s.Takeovers = append(s.Takeovers, p)
+			}
+		case "fix_grant":
+			var p FixGrant
+			if e.Decode(&p) == nil {
+				s.FixGrants = append(s.FixGrants, p)
 			}
 		case "conduct_step":
 			var p ConductStep

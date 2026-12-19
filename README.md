@@ -87,9 +87,11 @@ To restore the previous Antigravity configuration, run `ship connect antigravity
 /ship build from docs/requirements.md
 ```
 
-SHIP outlines the document. The agent asks its questions in one batch, then records a design and a plan with tasks per part, a spec health line and a preset floor of checks, and waits for your one yes. After that the agent only calls `ship_next`. The engine runs setup commands, hands out one Builder per task (several at once when a part splits cleanly), merges their work, runs the checks, gives a failing check one fix step, and commits each part to the branch `ship/<spec>`. Your checkout and HEAD are not touched. The run ends with **SPEC VERIFIED** and a report.
+SHIP outlines the document. The agent asks its questions in one batch, then records a design and a plan with tasks per part, a spec health line and a preset floor of checks, and waits for your one yes. After that the agent only calls `ship_next`. The engine runs setup commands, hands out one Builder per task (several at once when a part splits cleanly), merges their work, runs the checks, gives a failing check one fix step, and commits each part to the branch `ship/<spec>`. Your checkout and HEAD are not touched. The run ends with **SPEC VERIFIED** and a report. To take the work, run `ship commit --spec docs/requirements.md` (add `--dry-run` to preview): when your branch hasn't moved and the files match, it moves your branch to `ship/<spec>` with no new commits.
 
-Use `ship spec docs/requirements.md` to see progress and `ship stats --spec docs/requirements.md` for figures per part. `ship conduct docs/requirements.md --runner agy` runs the same loop with headless agents and no chat.
+If a check still fails after the fix step, the agent asks you. Say "fix it" and the agent passes your words to a Builder through `ship_next`, instead of editing the code itself.
+
+The plan's done checks gate every part after your yes. Use `ship spec docs/requirements.md` to see progress and `ship stats --spec docs/requirements.md` for figures per part. `ship conduct docs/requirements.md --runner agy` runs the same loop with headless agents and no chat.
 
 Optional charter keys: `team.parallel` (`auto`, `on`, `off`), `team.builder_model` (`auto`, `inherit`, `flash`), `spec.commit` (`branch`, `off`), `spec.pause_between_parts` and `conduct.fix_attempts` (0 to 2).
 
@@ -141,7 +143,7 @@ Run `ship` without arguments for the full command list, including `ship start`, 
 
 ## Development
 
-This checkout contains **SHIP 0.3.6**. The project is pre-1.0 and interfaces may change. See [Releases](https://github.com/iD024/ship/releases) for published builds.
+This checkout contains **SHIP 0.3.7**. The project is pre-1.0 and interfaces may change. See [Releases](https://github.com/iD024/ship/releases) for published builds.
 
 With **Go 1.27.5 or newer**, run the following from the repository root.
 
@@ -156,4 +158,4 @@ Run `go test -race ./...` for concurrency, runner, or recovery changes. The loca
 
 The [CLI](cmd/ship) and [MCP server](internal/mcp) share the same [engine](internal/engine). Start with the [skill](assets/skill/SKILL.md) for agent behavior or follow a check through the [runner](internal/runner), [snapshots](internal/snapshot), and [evidence rules](internal/evidence).
 
-[Design](docs/ship-final-design.md) · [Parallel builds](docs/m3-status.md) · [Review policy](docs/m31-status.md) · [Spec intake](docs/m34-status.md) · [Releasing](docs/RELEASING.md) · [MIT license](LICENSE)
+[Design](docs/ship-final-design.md) · [Parallel builds](docs/m3-status.md) · [Review policy](docs/m31-status.md) · [Spec intake](docs/m34-status.md) · [Conductor fixes](docs/m37-status.md) · [Releasing](docs/RELEASING.md) · [MIT license](LICENSE)

@@ -198,7 +198,9 @@ func (h *handle) regressionGuard(ctx context.Context, res *FinishResult) {
 			case out.Refused != "":
 				res.Missing = append(res.Missing, label+": "+out.Refused)
 			case !evidence.IsPass(out.Evidence):
-				res.Missing = append(res.Missing, fmt.Sprintf("%s fails now: `%s` – this part broke it. Fix it, then finish again. %s", label, c.Check, failHint(out.Tail)))
+				line := fmt.Sprintf("%s fails now: `%s` – this part broke it. Fix it, then finish again. %s", label, c.Check, failHint(out.Tail))
+				res.Missing = append(res.Missing, line)
+				res.Regressions = append(res.Regressions, Regression{Line: line, Part: p.SpecPart, Item: p.Item, Command: c.Check, Tail: out.Tail})
 			}
 		}
 	}
@@ -314,7 +316,7 @@ func partTerminalNext(s *State, c policy.Charter) string {
 	} else {
 		step += fmt.Sprintf("Call ship_next(project=%s, spec=%s) now; don't wait for the user. When it says done, the user commits with `ship commit --spec %s`.", s.Root, s.Spec, s.Spec)
 	}
-	if s.Status == StVerified || s.Status == StChecked {
+	if (s.Status == StVerified || s.Status == StChecked) && c.SpecCommit() != "branch" {
 		step += fmt.Sprintf(" This part alone: the user runs `ship commit %s`. You never commit.", s.Item)
 	}
 	return step

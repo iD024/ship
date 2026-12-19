@@ -1,7 +1,8 @@
 [
  {"name":"flutter-app","detect":{"files":["pubspec.yaml"],"match":"flutter:"},
   "done_checks":[{"name":"analyze","command":"flutter analyze"},{"name":"test","command":"flutter test"}],
-  "floor":[{"id":"F-states","text":"every screen that loads data has empty, loading and error states, each with a widget test"},
+  "floor":[{"id":"F-boot","text":"a test starts the app through the same init main() runs (plugins, storage, first screen), so a startup crash fails a check"},
+           {"id":"F-states","text":"every screen that loads data has empty, loading and error states, each with a widget test"},
            {"id":"F-tap","text":"tap targets pass androidTapTargetGuideline in a widget test"},
            {"id":"F-text","text":"user-facing strings defined once"}],
   "specialist_checks":[]},

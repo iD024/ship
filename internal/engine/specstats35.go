@@ -68,7 +68,7 @@ type partFigures struct {
 }
 
 func figuresOf(st *State) partFigures {
-	f := partFigures{quota: st.Quota, builders: map[string]int{}, refused: map[string]int{}, takeovers: len(st.Takeovers), leadBuilt: st.Did, setup: len(st.SetupRuns)}
+	f := partFigures{quota: st.Quota, builders: map[string]int{}, refused: map[string]int{}, takeovers: len(st.Takeovers), leadBuilt: st.Did + afterAsk(st.Takeovers), setup: len(st.SetupRuns)}
 	if st.Crew != nil {
 		for _, a := range st.Crew.Attempts {
 			ag := a.Agent
@@ -129,4 +129,15 @@ func (f partFigures) line() string {
 		q = "quota " + quotaSpan(f.quota)
 	}
 	return fmt.Sprintf("%s; builders %s; fix steps %d; takeovers %d; lead-built %d; setup %d; refused %s", q, countList(f.builders), f.fix, f.takeovers, f.leadBuilt, f.setup, countList(f.refused))
+}
+
+// afterAsk counts the hand edits recorded after a failed part finish (0.3.7).
+func afterAsk(ts []Takeover) int {
+	n := 0
+	for _, t := range ts {
+		if t.Reason == "after_ask" {
+			n++
+		}
+	}
+	return n
 }

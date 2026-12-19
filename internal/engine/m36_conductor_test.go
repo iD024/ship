@@ -21,7 +21,17 @@ type conductFx struct {
 
 func newConduct(t *testing.T, charter string, role bool, parts []obj) *conductFx {
 	t.Helper()
+	return newConductWith(t, charter, role, parts, nil)
+}
+
+// newConductWith is newConduct with extra executable scripts in the repository.
+func newConductWith(t *testing.T, charter string, role bool, parts []obj, scripts map[string]string) *conductFx {
+	t.Helper()
 	repo := partsRepo(t, charter, role)
+	for name, body := range scripts {
+		write(t, repo, name, body)
+		os.Chmod(filepath.Join(repo, name), 0o755)
+	}
 	write(t, repo, "pair.sh", "#!/bin/sh\nok=0\nif grep -q beta b.txt 2>/dev/null; then ok=1; fi\nif grep -q alpha a.txt 2>/dev/null && ! grep -q beta-with-alpha b.txt; then ok=0; fi\nif [ $ok = 1 ]; then printf 'ok 1 - pair\\n# tests 1\\n# pass 1\\n# fail 0\\n# duration_ms 1\\n'; exit 0; fi\nprintf 'not ok 1 - pair\\n# tests 1\\n# pass 0\\n# fail 1\\n# duration_ms 1\\n'; exit 1\n")
 	write(t, repo, "lint.sh", "#!/bin/sh\nif grep -q fixed a.txt 2>/dev/null; then exit 0; fi\necho 'lint: a.txt must say fixed'\nexit 1\n")
 	os.Chmod(filepath.Join(repo, "pair.sh"), 0o755)
@@ -104,7 +114,7 @@ func TestM36NextRunsTwoPartsAndIsIdempotent(t *testing.T) {
 	f := newConduct(t, partsCharter, true, twoParts())
 	head := gitOut(t, f.repo, "rev-parse", "HEAD")
 	r := f.next(t, NextInput{})
-	if r.Action != "invoke" || len(r.Invoke) != 1 || r.Step != "P1 wave 1" || !strings.Contains(r.Next, "If a Builder replies NO TOOLS, invoke it once more with the same message.") {
+	if r.Action != "invoke" || len(r.Invoke) != 1 || r.Step != "P1 wave 1" || !strings.Contains(r.Next, "If a Builder replies NO TOOLS, just call ship_next") {
 		t.Fatalf("first call: %+v", r)
 	}
 	if r.Run == "" || !strings.Contains(r.Invoke[0].Message, "task T1") {
@@ -130,7 +140,7 @@ func TestM36NextRunsTwoPartsAndIsIdempotent(t *testing.T) {
 	}
 	f.build(t, r2.Invoke[0], true, map[string]string{"b.txt": "beta\n"})
 	d := f.next(t, NextInput{})
-	if d.Action != "done" || !strings.Contains(d.Report, "SPEC VERIFIED") || !strings.Contains(d.Report, "ship/shop") || !strings.Contains(d.Report, "git merge --ff-only ship/shop") {
+	if d.Action != "done" || !strings.Contains(d.Report, "SPEC VERIFIED") || !strings.Contains(d.Report, "ship/shop") || !strings.Contains(d.Report, "ship commit --spec docs/shop.md") {
 		t.Fatalf("final: %+v", d)
 	}
 	if gitOut(t, f.repo, "rev-list", "--count", head+"..ship/shop") != "2" {

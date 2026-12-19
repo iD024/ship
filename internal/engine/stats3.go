@@ -97,6 +97,9 @@ func crewStats(st *State, calls map[string]int) string {
 	if claimed > 0 {
 		fmt.Fprintf(&b, "Builder starts: %d of %d claimed their packet more than %s after it was issued (a re-invoke after NO TOOLS looks like this).\n", slow, claimed, slowClaim)
 	}
+	if n := reinvokes(st); n > 0 {
+		fmt.Fprintf(&b, "NO TOOLS re-invokes by ship_next: %d.\n", n)
+	}
 	fmt.Fprintf(&b, "Builders working at the same time: %s in all.\n", overlap(c).Round(time.Second))
 	for _, w := range c.Waves {
 		if w.Integrated == nil {
@@ -256,4 +259,13 @@ func signed(d time.Duration) string {
 		return "+" + d.String()
 	}
 	return d.String()
+}
+
+// reinvokes counts the Builder starts ship_next repeated after NO TOOLS (0.3.7).
+func reinvokes(st *State) int {
+	n := 0
+	for _, r := range st.Reinvoked {
+		n += len(r)
+	}
+	return n
 }

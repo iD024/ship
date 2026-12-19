@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -222,10 +223,8 @@ func (e *Engine) commitItem(ctx context.Context, item, message string, dryRun bo
 	if dryRun {
 		return res, nil
 	}
+	// An unborn branch (no commit yet) gets the item's files as its first commit.
 	before := h.gitOut(ctx, "rev-parse", "--verify", "-q", "HEAD")
-	if before == "" {
-		return nil, errors.New("this repository has no commit yet to build on; make the first commit yourself")
-	}
 	out, err := h.effect("owner_commit", map[string]string{"from": before, "branch": "HEAD", "files": strings.Join(files, "\n")}, func() (map[string]string, error) {
 		c, err := commitFromTree(ctx, s.Root, before, message, files, finish)
 		if err != nil {
@@ -249,6 +248,8 @@ func commitFromTree(ctx context.Context, root, from, message string, files []str
 		return "", err
 	}
 	subject, _, _ := strings.Cut(strings.TrimSpace(message), "\n")
+	// from "" (an unborn branch): the empty old value makes update-ref refuse if a commit
+	// appeared meanwhile.
 	if _, err := gitCmdEnv(ctx, root, nil, "update-ref", "-m", "commit: "+subject, "HEAD", commit, from); err != nil {
 		return "", err
 	}
@@ -265,7 +266,8 @@ func commitFromTree(ctx context.Context, root, from, message string, files []str
 }
 
 // buildCommit writes the commit object (from's tree with the files at their finish-tree
-// versions) in a temporary index. No ref, index or file changes.
+// versions) in a temporary index. No ref, index or file changes. An empty from (a
+// repository with no commit yet) starts from the empty tree and makes a root commit.
 func buildCommit(ctx context.Context, root, from, message string, files []string, finish map[string]string) (string, error) {
 	dir, err := os.MkdirTemp("", "ship-commit-")
 	if err != nil {
@@ -273,7 +275,11 @@ func buildCommit(ctx context.Context, root, from, message string, files []string
 	}
 	defer os.RemoveAll(dir)
 	env := []string{"GIT_INDEX_FILE=" + filepath.Join(dir, "index")}
-	if _, err := gitCmdEnv(ctx, root, env, "read-tree", from); err != nil {
+	readTree := []string{"read-tree", from}
+	if from == "" {
+		readTree = []string{"read-tree", "--empty"}
+	}
+	if _, err := gitCmdEnv(ctx, root, env, readTree...); err != nil {
 		return "", err
 	}
 	var add, del []string
@@ -303,7 +309,11 @@ func buildCommit(ctx context.Context, root, from, message string, files []string
 	if err != nil {
 		return "", err
 	}
-	commit, err := gitCmdEnv(ctx, root, nil, "commit-tree", "-p", from, "-m", message, strings.TrimSpace(tree))
+	args := []string{"commit-tree", "-m", message, strings.TrimSpace(tree)}
+	if from != "" {
+		args = append(args, "-p", from)
+	}
+	commit, err := gitCmdEnv(ctx, root, nil, args...)
 	return strings.TrimSpace(commit), err
 }
 
@@ -346,7 +356,9 @@ func (h *handle) commitToBranch(ctx context.Context, branch, msg string) (string
 	if part == "" || tip != "" && len(mine) == 0 {
 		return "", fmt.Errorf("%s is not a spec part, or %s belongs to another run (use shipBranch)", s.Item, branch)
 	}
-	parent, base := tip, h.gitOut(ctx, "rev-parse", "HEAD")
+	// On a repository with no commit yet, HEAD is "" and the run's first part becomes the
+	// root commit of the branch (Base "").
+	parent, base := tip, h.gitOut(ctx, "rev-parse", "--verify", "-q", "HEAD")
 	if len(mine) > 0 {
 		base = h.gitOut(ctx, "rev-parse", mine[0]+"^")
 	} else {
@@ -404,10 +416,16 @@ type SpecCommitResult struct {
 	Spec   string
 	DryRun bool
 	Parts  []SpecCommitPart
+	// Landed (0.3.7) says the branch was fast-forwarded to the run's ship/<spec> branch
+	// instead of committing the parts anew; Note explains a fallback to new commits.
+	Landed, Note string
 }
 
 // Committed counts the commits made (or that would be made).
 func (r *SpecCommitResult) Committed() int {
+	if r.Landed != "" {
+		return 0
+	}
 	n := 0
 	for _, p := range r.Parts {
 		if p.Result != nil {
@@ -420,6 +438,12 @@ func (r *SpecCommitResult) Committed() int {
 // Render formats one block per part.
 func (r *SpecCommitResult) Render() string {
 	var b strings.Builder
+	if r.Landed != "" {
+		return r.Landed + "\n"
+	}
+	if r.Note != "" {
+		b.WriteString(r.Note + "\n\n")
+	}
 	for _, p := range r.Parts {
 		fmt.Fprintf(&b, "Part %s (%s):\n", p.Part, p.Item)
 		if p.Result != nil {
@@ -460,6 +484,14 @@ func (e *Engine) CommitSpec(ctx context.Context, project, path string, dryRun bo
 		return nil, fmt.Errorf("%s has no finished plan yet; there is nothing to commit", rel)
 	}
 	res := &SpecCommitResult{Spec: rel, DryRun: dryRun}
+	if landed, note, err := e.landBranch(ctx, root, v, dryRun); err != nil {
+		return nil, err
+	} else if landed != "" {
+		res.Landed = landed
+		return res, nil
+	} else {
+		res.Note = note
+	}
 	var pending []*State
 	for _, p := range v.planned.SpecPlan.Parts {
 		st := v.parts[p.ID]
@@ -489,4 +521,95 @@ func (e *Engine) CommitSpec(ctx context.Context, project, path string, dryRun bo
 		res.Parts = append(res.Parts, part)
 	}
 	return res, nil
+}
+
+// ---------- landing a ship/<spec> branch (0.3.7) ----------
+
+// landBranch fast-forwards the checked-out branch to the run's ship/<spec> branch when
+// that is exactly what the owner has: HEAD is still where the run's first part commit
+// started (or the branch has no commit yet), and every file the run committed is on disk
+// as the branch has it. The branch ref moves (old value checked) and the index entries of
+// those files follow; the working tree is never written. It returns "" with a note when
+// the run has no branch or the fast path doesn't apply, so the parts are committed anew.
+func (e *Engine) landBranch(ctx context.Context, root string, v *specView, dryRun bool) (landed, note string, err error) {
+	var bc *BranchCommit
+	base := ""
+	run := v.planned.run()
+	for _, p := range v.planned.SpecPlan.Parts {
+		st := v.parts[p.ID]
+		if st == nil || st.BranchCommit == nil || st.BranchCommit.Run != run {
+			continue
+		}
+		if bc == nil {
+			base = st.BranchCommit.Base
+		}
+		bc = st.BranchCommit
+	}
+	if bc == nil {
+		return "", "", nil
+	}
+	git := func(args ...string) string {
+		out, err := gitCmd(ctx, root, args...)
+		if err != nil {
+			return ""
+		}
+		return strings.TrimSpace(out)
+	}
+	tip := git("rev-parse", "--verify", "-q", "refs/heads/"+bc.Branch)
+	if tip == "" {
+		return "", fmt.Sprintf("The branch %s is gone, so the parts are committed anew.", bc.Branch), nil
+	}
+	headRef := git("symbolic-ref", "-q", "HEAD")
+	head := git("rev-parse", "--verify", "-q", "HEAD")
+	switch {
+	case head == tip:
+		return fmt.Sprintf("Already landed: %s is at %s (%s).", strings.TrimPrefix(headRef, "refs/heads/"), bc.Branch, shortID(tip)), "", nil
+	case headRef == "":
+		return "", "HEAD is detached, so the parts are committed anew instead of moving a branch to " + bc.Branch + ".", nil
+	case head != base:
+		return "", fmt.Sprintf("Your branch moved since the run started (it was %s), so the parts are committed anew on top of it instead of moving it to %s.", cmp.Or(shortID(base), "unborn"), bc.Branch), nil
+	}
+	var files []string
+	if base == "" {
+		files = strings.FieldsFunc(git("ls-tree", "-r", "--name-only", "-z", tip), func(r rune) bool { return r == 0 })
+	} else {
+		files = strings.FieldsFunc(git("diff", "--name-only", "-z", "--no-renames", base, tip), func(r rune) bool { return r == 0 })
+	}
+	want, err := treeEntries(ctx, root, tip, files)
+	if err != nil {
+		return "", "", err
+	}
+	var differ []string
+	for _, f := range files {
+		ent, onDisk := want[f], ""
+		if fi, err := os.Lstat(filepath.Join(root, f)); err == nil && !fi.IsDir() {
+			onDisk = git("hash-object", "--path="+f, "--", f)
+		}
+		_, blob, _ := strings.Cut(ent, " ")
+		if blob != onDisk {
+			differ = append(differ, f)
+		}
+	}
+	if len(differ) > 0 {
+		return "", "", fmt.Errorf("%s differs from %s in %s, so it can't be landed as is. Nothing was changed. Put those files back (or commit them yourself), then run it again", "your checkout", bc.Branch, listFiles(differ, 8))
+	}
+	name := strings.TrimPrefix(headRef, "refs/heads/")
+	n := git("rev-list", "--count", tip)
+	if base != "" {
+		n = git("rev-list", "--count", base+".."+tip)
+	}
+	if dryRun {
+		return fmt.Sprintf("Would move %s to %s (%s, %s commit(s)); your files already match it. Nothing was changed.", name, bc.Branch, shortID(tip), n), "", nil
+	}
+	if _, err := gitCmd(ctx, root, "update-ref", "-m", "ship: land "+bc.Branch, headRef, tip, base); err != nil {
+		return "", "", fmt.Errorf("moving %s to %s failed: %w. Nothing was changed", name, bc.Branch, err)
+	}
+	for len(files) > 0 {
+		k := min(len(files), 200)
+		if _, err := gitCmd(ctx, root, append([]string{"reset", "-q", tip, "--"}, files[:k]...)...); err != nil {
+			break // the ref moved; a stale index entry only shows as a staged change
+		}
+		files = files[k:]
+	}
+	return fmt.Sprintf("Landed: %s now points at %s (%s, %s commit(s)), the same commits as the branch. Your files were not touched.", name, bc.Branch, shortID(tip), n), "", nil
 }

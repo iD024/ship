@@ -31,6 +31,10 @@ type NextInput struct {
 	Done    string `json:"done,omitempty"`   // "lead" fallback only: task id the Lead finished itself
 	// Disclosures is the Lead's account for work it built itself; integrity "strict" needs it.
 	Disclosures string `json:"disclosures,omitempty"`
+	// Fix (0.3.7) is the owner's words ("fix it") after an ask that the fix steps ran
+	// out: it grants one more Builder fix. Hint is the Lead's diagnosis for that Builder.
+	Fix  string `json:"fix,omitempty"`
+	Hint string `json:"hint,omitempty"`
 }
 
 type NextResult struct {
@@ -53,7 +57,15 @@ type Invocation struct {
 	Message string `json:"message"`
 }
 
-const noToolsNext = "If a Builder replies NO TOOLS, invoke it once more with the same message."
+const noToolsNext = "If a Builder replies NO TOOLS, just call ship_next: it starts that Builder again."
+
+// reinvokeAfter is how long an invoked Builder may go without claiming its packet before
+// ship_next treats it as a start that never saw its tools (NO TOOLS) and invokes it again
+// (0.3.7). A Builder's first call is ship_packet, so a running one claims within seconds.
+var reinvokeAfter = 15 * time.Second
+
+// maxReinvokes is how many times ship_next starts the same Builder again before asking.
+const maxReinvokes = 2
 
 const (
 	agentBuilder = "ship-builder"
@@ -246,6 +258,9 @@ func (n *conductor) drivePart(ctx context.Context, item string) (*NextResult, er
 	if _, err := h.recoverEffects(ctx); err != nil {
 		return nil, err
 	}
+	if _, err := h.reapCutOff(); err != nil {
+		return nil, err
+	}
 	n.closed = false
 	_, statErr := os.Stat(builderRolePath(n.root))
 	n.lead = statErr != nil || n.charter.SpecRunner() == "lead"
@@ -310,6 +325,9 @@ func (n *conductor) crewStep(ctx context.Context) (*NextResult, error) {
 			return n.invoke(fresh)
 		}
 		if len(out) > 0 {
+			if r, err := n.unstarted(ctx, out); r != nil || err != nil {
+				return r, err
+			}
 			for _, a := range out {
 				if a.Agent == agentLite && a.Reason != "finish_fix" && (n.e.Now().After(a.Deadline) || len(a.Rejections) >= 2) {
 					why := "missed its deadline"
@@ -376,6 +394,64 @@ func (n *conductor) crewStep(ctx context.Context) (*NextResult, error) {
 		return n.ask(step, h.heldText(c.Apply))
 	}
 	return n.finishStep(ctx)
+}
+
+// unstarted handles invoked Builders that never claimed their packet (0.3.7): ship_next is
+// called once the Builders replied, so an unclaimed packet is a start that never saw its
+// tools. A packet invoked moments ago gets a short wait (inside this call's budget) for
+// its claim; after reinvokeAfter it is invoked again, at most maxReinvokes times, then the
+// owner is asked to restart the App.
+func (n *conductor) unstarted(ctx context.Context, out []*TaskAttempt) (*NextResult, error) {
+	h := n.h
+	for {
+		var again []*TaskAttempt
+		wait := time.Duration(0)
+		for _, a := range out {
+			if !a.Claimed.IsZero() || !h.st.Issued[a.Packet] || n.e.Now().After(a.Deadline) {
+				continue // claimed, not handed out yet, or past its deadline (retry/escalate decide)
+			}
+			since := a.Created
+			if r := h.st.Reinvoked[a.Packet]; len(r) > 0 {
+				since = r[len(r)-1]
+			}
+			if age := n.e.Now().Sub(since); age < reinvokeAfter {
+				wait = max(wait, reinvokeAfter-age)
+				continue
+			}
+			again = append(again, a)
+		}
+		if len(again) > 0 {
+			for _, a := range again {
+				if len(h.st.Reinvoked[a.Packet]) >= maxReinvokes {
+					return n.ask(n.part.ID+" builders", fmt.Sprintf("The Builder for %s started %d times without seeing its SHIP tools (NO TOOLS). Restart the Antigravity App (or reconnect the ship_build server), then say continue.", a.Task, maxReinvokes+1))
+				}
+			}
+			for _, a := range again {
+				if err := h.append("builder_reinvoke", "", map[string]string{"packet": a.Packet, "task": a.Task}); err != nil {
+					return nil, err
+				}
+			}
+			return n.invoke(again)
+		}
+		if wait == 0 || n.e.Now().Add(wait).After(n.until) {
+			return nil, nil
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(wait):
+		}
+		if err := h.reload(); err != nil {
+			return nil, err
+		}
+		c := h.st.Crew
+		out = out[:0]
+		for _, a := range c.Attempts {
+			if c.Current(a.Task) == a && a.Report == nil {
+				out = append(out, a)
+			}
+		}
+	}
 }
 
 func (n *conductor) invoke(atts []*TaskAttempt) (*NextResult, error) {
@@ -550,20 +626,27 @@ func (n *conductor) disclosures() string {
 func (n *conductor) finishStep(ctx context.Context) (*NextResult, error) {
 	h := n.h
 	step := n.part.ID + " finish"
+	prev, applied := h.st.LastFinish, false
 	if fa := latestFinishFix(h.st.Crew); fa != nil && fa.Report != nil && !n.fixApplied(fa) {
 		if err := n.applyFix(ctx, fa); err != nil {
 			return n.ask(step, err.Error())
 		}
+		applied = true
 	}
 	disc := n.disclosures()
 	if disc == "" && n.charter.Strict() {
 		return n.ask(step, "Integrity is strict: "+n.part.ID+" can't finish without your disclosures (special cases, skipped checks, stubs, tests changed after RED; \"none\" if none).", "Call ship_next(disclosures=\"…\") with your honest account; or tell the owner.")
 	}
-	res, _, err := n.e.finishLocked(ctx, h, FinishInput{Summary: "built by the SHIP conductor", Disclosures: disc})
+	res, _, err := n.e.finishLocked(ctx, h, FinishInput{Summary: n.part.ID + ": " + n.part.Title, Disclosures: disc})
 	if err != nil {
 		return nil, err
 	}
 	if len(res.Missing) == 0 && (res.Status == StVerified || res.Status == StChecked) {
+		if !applied {
+			if err := n.noteCheckoutEdits(ctx, prev, res); err != nil {
+				return nil, err
+			}
+		}
 		return n.complete(ctx)
 	}
 	missing := strings.Join(res.Missing, "\n")
@@ -584,16 +667,35 @@ func (n *conductor) finishStep(ctx context.Context) (*NextResult, error) {
 			}
 		}
 	}
-	if len(failing) == 0 || n.lead || used >= h.charter.FixAttempts() {
+	allowed := h.charter.FixAttempts() + len(h.st.FixGrants)
+	if g := strings.TrimSpace(n.in.Fix); g != "" && !n.lead && len(failing) > 0 && used >= allowed &&
+		!slices.ContainsFunc(h.st.FixGrants, func(x FixGrant) bool { return x.Text == g }) {
+		if err := h.append("fix_grant", "", FixGrant{Text: g, Hint: strings.TrimSpace(n.in.Hint)}); err != nil {
+			return nil, err
+		}
+		allowed++
+	}
+	if len(failing) == 0 || n.lead || used >= allowed {
 		if n.lead && len(failing) > 0 {
 			return n.emit(step, NextResult{Action: "do", Do: "The part's checks fail in your checkout:\n" + missing, Next: "Fix it with your own tools, then call ship_next."})
 		}
-		return n.ask(step, fmt.Sprintf("%s is NOT DONE and the fix steps are used up:\n%s", n.part.ID, missing))
+		if len(failing) > 0 {
+			return n.ask(step, fmt.Sprintf("%s is NOT DONE and the fix steps are used up:\n%s", n.part.ID, missing),
+				"Tell the owner what fails, in a few lines. If they say fix it, call ship_next(fix=\"<their words>\", hint=\"<your diagnosis, optional>\"): a Builder makes the fix. Don't edit product files yourself.")
+		}
+		return n.ask(step, fmt.Sprintf("%s is NOT DONE:\n%s", n.part.ID, missing))
 	}
-	t, text := n.finishFix(failing)
 	snap, err := h.snapshot(ctx)
 	if err != nil {
 		return nil, err
+	}
+	t, text := n.finishFix(ctx, res, failing, snap.Tree)
+	if used >= h.charter.FixAttempts() && len(h.st.FixGrants) > 0 {
+		g := h.st.FixGrants[len(h.st.FixGrants)-1]
+		text += "\nThe owner asked for this fix: " + clip(g.Text, 200) + "\n"
+		if g.Hint != "" {
+			text += "The Lead's diagnosis (check it against the output, don't trust it): " + clip(g.Hint, 1200) + "\n"
+		}
 	}
 	r, ref := h.repo(), fmt.Sprintf("refs/ship/%s/fix%d", h.st.Item, used+1)
 	out, err := h.effect("base", map[string]string{"ref": ref, "tree": snap.Tree}, func() (map[string]string, error) {
@@ -612,16 +714,43 @@ func (n *conductor) finishStep(ctx context.Context) (*NextResult, error) {
 
 var reFilePath = regexp.MustCompile(`[A-Za-z0-9_./-]+\.[A-Za-z0-9]+`)
 
-// finishFix picks the task owning the first failing criterion (the last task when none
-// does) and writes the fix packet: failing checks, the last 60 lines of each output, and
-// the files the fix may write (the task's, plus failing-output files inside the part's).
-func (n *conductor) finishFix(failing []string) (Task, string) {
+// noteCheckoutEdits records a lead_takeover (reason after_ask) when a part finish passes
+// on a tree that differs from the failed finish before it and no Builder fix was applied
+// in between: someone edited the checkout by hand, and the stats should say so.
+func (n *conductor) noteCheckoutEdits(ctx context.Context, prev, res *FinishResult) error {
+	if prev == nil || prev.Tree == "" || res.Tree == "" || prev.Tree == res.Tree || prev.Status == StVerified || prev.Status == StChecked || len(prev.Missing) == 0 {
+		return nil
+	}
+	paths, err := n.h.repo().ChangedPaths(ctx, prev.Tree, res.Tree)
+	if err != nil {
+		return nil
+	}
+	var files []string
+	for _, p := range paths {
+		if !strings.HasPrefix(p, ".ship/") {
+			files = append(files, p)
+		}
+	}
+	if len(files) == 0 {
+		return nil
+	}
+	return n.h.append("lead_takeover", "", Takeover{Files: files, Reason: "after_ask"})
+}
+
+// finishFix writes the fix packet for a failed part finish (0.3.7: regressions too). It
+// carries every failing check with the last 60 lines of its output: this part's criteria
+// and done checks, and earlier parts' checks this part broke. The task is the one that
+// owns the first failing criterion, else the one that writes the first source file the
+// output names, else the last. The fix may write every file of this part's tasks, and
+// the non-test files the output names, earlier parts' included; earlier parts' tests stay
+// read-only so a fix can't make a check pass by editing it.
+func (n *conductor) finishFix(ctx context.Context, res *FinishResult, failing []string, tree string) (Task, string) {
 	h := n.h
 	t := h.st.Tasks[len(h.st.Tasks)-1]
 	picked := false
 	var b strings.Builder
 	b.WriteString("The part's finish gate failed on the checkout after the crew's work was applied. Fix only what the output below shows.\n")
-	var named []string
+	var tails []string
 	for _, ck := range checks(h.st, h.charter) {
 		line := ""
 		for _, f := range failing {
@@ -643,19 +772,128 @@ func (n *conductor) finishFix(failing []string) (Task, string) {
 			tail = h.outputTail(*rec, 60)
 		}
 		fmt.Fprintf(&b, "\n%s\nLast lines of its output:\n%s\n", line, indent(tail))
-		for _, f := range reFilePath.FindAllString(tail, -1) {
-			named = append(named, strings.TrimPrefix(f, "./"))
+		tails = append(tails, tail)
+	}
+	if res != nil {
+		for _, r := range res.Regressions {
+			tail := tailLines(r.Tail, 60)
+			fmt.Fprintf(&b, "\n%s\nThis is earlier part %s's check: it passed before this part's change. Last lines of its output:\n%s\n", r.Line, r.Part, indent(tail))
+			tails = append(tails, tail)
 		}
 	}
-	t.Writes = slices.Clone(t.Writes)
-	for _, f := range named {
-		for _, ot := range h.st.Tasks {
-			if slices.ContainsFunc(ot.Writes, func(w string) bool { return w == f || isGlob(w) && policy.MatchGlob(w, f) }) && !slices.Contains(t.Writes, f) {
-				t.Writes = append(t.Writes, f)
+	files := treeFiles(ctx, h.st.Root, tree)
+	var named []string
+	for _, tail := range tails {
+		for _, f := range namedFiles(tail, h.st.Root, files) {
+			if !slices.Contains(named, f) {
+				named = append(named, f)
 			}
 		}
 	}
+	partWrites := func(f string) bool {
+		for _, ot := range h.st.Tasks {
+			if slices.ContainsFunc(ot.Writes, func(w string) bool { return w == f || isGlob(w) && policy.MatchGlob(w, f) }) {
+				return true
+			}
+		}
+		return false
+	}
+	if !picked {
+		for _, f := range named {
+			if isTestPath(f) {
+				continue
+			}
+			if id := writerOf(h.st.Tasks, f); id != "" {
+				t, _ = h.task(id)
+				break
+			}
+		}
+	}
+	t.Writes = slices.Clone(t.Writes)
+	for _, ot := range h.st.Tasks {
+		for _, w := range ot.Writes {
+			if !slices.Contains(t.Writes, w) {
+				t.Writes = append(t.Writes, w)
+			}
+		}
+	}
+	var outside []string
+	for _, f := range named {
+		if isTestPath(f) || partWrites(f) || slices.Contains(t.Writes, f) {
+			continue
+		}
+		t.Writes = append(t.Writes, f)
+		outside = append(outside, f)
+	}
+	if len(outside) > 0 {
+		fmt.Fprintf(&b, "\nYou may also change these files the output names, which are outside this part: %s. Change only what the failure needs. Earlier parts' tests are read-only: make them pass, don't edit them.\n", strings.Join(outside, ", "))
+	}
 	return t, b.String()
+}
+
+// writerOf is the task whose writes cover f, or "".
+func writerOf(tasks []Task, f string) string {
+	for _, ot := range tasks {
+		if slices.ContainsFunc(ot.Writes, func(w string) bool { return w == f || isGlob(w) && policy.MatchGlob(w, f) }) {
+			return ot.ID
+		}
+	}
+	return ""
+}
+
+// treeFiles lists the paths of a tree.
+func treeFiles(ctx context.Context, root, tree string) []string {
+	if tree == "" {
+		return nil
+	}
+	out, err := gitCmd(ctx, root, "ls-tree", "-r", "--name-only", "-z", tree)
+	if err != nil {
+		return nil
+	}
+	return strings.FieldsFunc(out, func(r rune) bool { return r == 0 })
+}
+
+// namedFiles are the repository files an output names, resolved against files (the
+// tree's paths): repository-relative paths, absolute paths under root, and stack-trace
+// forms such as package:app/x.dart (a unique path suffix).
+func namedFiles(tail, root string, files []string) []string {
+	var out []string
+	for _, f := range reFilePath.FindAllString(tail, -1) {
+		f = strings.TrimPrefix(strings.TrimPrefix(f, root+"/"), "./")
+		if slices.Contains(files, f) {
+			out = append(out, f)
+			continue
+		}
+		f = strings.TrimLeft(f, "/")
+		if !strings.Contains(f, "/") {
+			continue // a bare file name is too ambiguous
+		}
+		var hit []string
+		for _, c := range files {
+			if strings.HasSuffix(c, "/"+f) {
+				hit = append(hit, c)
+			}
+		}
+		if len(hit) == 0 { // package:app/x.dart names lib/x.dart; the first segment is the package
+			if _, rest, ok := strings.Cut(f, "/"); ok && strings.Contains(rest, "/") {
+				for _, c := range files {
+					if strings.HasSuffix(c, "/"+rest) || c == rest {
+						hit = append(hit, c)
+					}
+				}
+			}
+		}
+		if len(hit) == 1 {
+			out = append(out, hit[0])
+		}
+	}
+	return out
+}
+
+// tailLines is the last n lines of s.
+func tailLines(s string, n int) string {
+	ls := strings.Split(strings.TrimSpace(s), "\n")
+	return strings.Join(ls[max(0, len(ls)-n):], "\n")
 }
 
 // outputTail is the last n lines of a run's stored output.
@@ -778,6 +1016,9 @@ func (n *conductor) complete(ctx context.Context) (*NextResult, error) {
 			return n.ask(n.part.ID+" commit", "The commit of "+n.part.ID+" to its ship branch failed: "+err.Error()+". Tell the owner; say continue once it is fixed.")
 		}
 	}
+	if h.st.BranchCommit != nil {
+		h.tidyCrew(ctx)
+	}
 	n.e.tickPlanFile(n.pid, n.rel)
 	n.said = append(n.said, h.partSay(ctx))
 	n.closed = true
@@ -809,11 +1050,7 @@ func (n *conductor) finalReport(ctx context.Context, v *specView) (NextResult, e
 			rep = rep[:i]
 		}
 		bc := last.BranchCommit
-		merge := "git merge " + bc.Branch
-		if _, err := gitCmd(ctx, n.root, "merge-base", "--is-ancestor", "HEAD", bc.Commit); err == nil {
-			merge = "git merge --ff-only " + bc.Branch
-		}
-		rep += fmt.Sprintf("\nCommitted on branch %s (tip %s). To take it into your branch: %s", bc.Branch, shortID(bc.Commit), merge)
+		rep += fmt.Sprintf("\nCommitted on branch %s (tip %s). To take it into your branch, the owner runs `ship commit --spec %s` (`--dry-run` shows what it would do): it moves the branch to %s when the files match, with no new commits.", bc.Branch, shortID(bc.Commit), n.rel, bc.Branch)
 	}
 	if a := assumptionLines(n.plan); len(a) > 0 {
 		rep += "\nAssumptions SHIP made:\n- " + strings.Join(a, "\n- ")
@@ -845,4 +1082,24 @@ func (n *conductor) ask(step, text string, next ...string) (*NextResult, error) 
 
 func (n *conductor) wait(step, text string) (*NextResult, error) {
 	return n.emit(step, NextResult{Action: "wait", Next: text + "\nWait for the replies without polling or editing files, then call ship_next again. " + noToolsNext})
+}
+
+// tidyCrew removes a committed part's crew worktrees and branches (0.3.7). One hidden ref,
+// refs/ship/keep/<item>, stays on the integration commit so the Builders' commits named
+// in packets and events remain reachable. Failures are ignored: `ship clean` still works.
+func (h *handle) tidyCrew(ctx context.Context) {
+	r := h.repo()
+	h.removeCrewWorktrees(ctx)
+	if c, _ := r.RefCommit(ctx, "refs/heads/"+integrationBranch(h.st.Item)); c != "" {
+		if err := r.SetRef(ctx, "refs/ship/keep/"+h.st.Item, c); err != nil {
+			return
+		}
+	}
+	bs, err := r.Branches(ctx, "ship/"+h.st.Item+"/")
+	if err != nil {
+		return
+	}
+	for _, b := range bs {
+		_ = r.DeleteBranch(ctx, b)
+	}
 }
