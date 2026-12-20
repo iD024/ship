@@ -28,12 +28,28 @@ type client struct {
 func newClient(t *testing.T) *client { return newClientAs(t, "lead") }
 
 func newClientAs(t *testing.T, actor string) *client {
+	return serveClient(t, New(engine.New(t.TempDir(), actor)))
+}
+
+// serveClient runs s over pipes. At the end of the test it closes the client's side and
+// waits for Serve to return, so work the server does after a reply (the per-item call
+// counter) is finished before t.TempDir removes the data directory.
+func serveClient(t *testing.T, s *Server) *client {
 	inR, inW := io.Pipe()
 	outR, outW := io.Pipe()
-	s := New(engine.New(t.TempDir(), actor))
 	c := &client{t: t, w: inW, r: bufio.NewScanner(outR), srv: make(chan error, 1)}
 	c.r.Buffer(make([]byte, 1<<20), 16<<20)
-	go func() { c.srv <- s.Serve(inR, outW); outW.Close() }()
+	done := make(chan struct{})
+	go func() { c.srv <- s.Serve(inR, outW); outW.Close(); close(done) }()
+	t.Cleanup(func() {
+		inW.Close()
+		outR.Close()
+		select {
+		case <-done:
+		case <-time.After(15 * time.Second):
+			t.Error("server did not stop after the test")
+		}
+	})
 	return c
 }
 
@@ -253,13 +269,8 @@ func TestReviewerRoleServer(t *testing.T) {
 // M2.5: criterion=all, ship_status full, hidden 0.2.0 tools still callable, and every
 // call counted against its item.
 func TestLighterSurfaceAndCallCounting(t *testing.T) {
-	inR, inW := io.Pipe()
-	outR, outW := io.Pipe()
 	e := engine.New(t.TempDir(), "lead")
-	s := New(e)
-	c := &client{t: t, w: inW, r: bufio.NewScanner(outR), srv: make(chan error, 1)}
-	c.r.Buffer(make([]byte, 1<<20), 16<<20)
-	go func() { c.srv <- s.Serve(inR, outW); outW.Close() }()
+	c := serveClient(t, New(e))
 	c.call("initialize", map[string]any{})
 	r := repo(t)
 	b := c.tool("ship_start", map[string]any{"project": r, "request": "x", "mode": "build", "risk": "routine", "reason": "t",
