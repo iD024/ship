@@ -21,8 +21,13 @@ import (
 	"github.com/iD024/ship/internal/spec"
 )
 
-func policyMessage(item string) string {
-	return "The charter changed in a way that weakens the approved rules, or its approved baseline is unavailable. Restore .ship/charter.json, or ask the owner to inspect it and run `ship decide " + item + " approve-charter --reason \"…\"`."
+func policyMessage(s *State) string {
+	msg := "The charter changed in a way that weakens the approved rules, or its approved baseline is unavailable. "
+	cmd := offer(s, policy.Charter{}, "", "approve-charter", "")
+	if cmd == "" {
+		return msg + "Restore a valid .ship/charter.json first; the owner can approve a change to it only once it can be read."
+	}
+	return msg + "Restore .ship/charter.json, or ask the owner to inspect it and run " + cmd + "."
 }
 
 // policyID identifies the effective charter (defaults applied) that a finish attempt used.
@@ -38,6 +43,9 @@ type requiredCheck struct {
 	criterion Criterion
 	label     string
 	timeout   int
+	plan      bool // a plan done check (ratchet)
+	advisory  bool // not gating yet: it hasn't passed in this run
+	seen      bool // an earlier part's run already showed this check's output
 }
 
 func checks(s *State, c policy.Charter) []requiredCheck {
@@ -48,13 +56,13 @@ func checks(s *State, c policy.Charter) []requiredCheck {
 	for _, dc := range c.DoneChecks {
 		all = append(all, requiredCheck{criterion: Criterion{Check: dc.Command, Cwd: dc.Cwd}, label: "done check " + dc.Name, timeout: dc.TimeoutS})
 	}
-	// 0.3.7: the approved plan's done checks gate every part of the run, once the stack
+	// The approved plan's done checks gate every part of the run, once the stack
 	// they need exists. The charter's checks come first and win on the same command.
 	for _, rc := range s.RunChecks {
 		if slices.ContainsFunc(c.DoneChecks, func(d policy.Check) bool { return d.Command == rc.Command }) || !runCheckApplies(s.Root, rc) {
 			continue
 		}
-		all = append(all, requiredCheck{criterion: Criterion{Check: rc.Command, Cwd: rc.Cwd}, label: "done check " + rc.Name})
+		all = append(all, requiredCheck{criterion: Criterion{Check: rc.Command, Cwd: rc.Cwd}, label: "done check " + rc.Name, plan: true})
 	}
 	return all
 }
@@ -65,6 +73,9 @@ func checks(s *State, c policy.Charter) []requiredCheck {
 func runCheckApplies(root string, dc spec.DoneCheck) bool {
 	dir := filepath.Join(root, dc.Cwd)
 	tool := snapshot.FirstWord(dc.Command)
+	if !runCheckNeedsMet(dir, dc.Command) {
+		return false
+	}
 	var markers []string
 	switch tool {
 	case "flutter", "dart":
@@ -98,6 +109,8 @@ type critStatus struct {
 	err                       error
 	red, current, stale, last *evidence.Record
 	lastRed                   bool
+	derived                   *evidence.Record // the engine's run without the part's code
+	base, weak                *evidence.Record // the engine's pre-work run of a check criterion, and whether it passed
 }
 
 // statusOf is the single evidence-selection rule used by finish, status, handoff and
@@ -115,12 +128,30 @@ func statusOf(s *State, c Criterion, snap string, keys []string) critStatus {
 	env := snapshot.EnvFor(c.Check, st.dir, os.Environ(), keys).ID
 	for i := range s.Runs {
 		r := &s.Runs[i]
+		if r.Purpose == "setup" { // generation and install steps never count as proof
+			continue
+		}
 		if r.CommandKey != st.key || s.RunSeq[r.ID] <= s.CriterionSeq[c.ID] {
 			continue
 		}
+		if r.Derived != "" { // about the code before the part: it says nothing on the current tree
+			if r.Criterion == c.ID {
+				st.derived = r
+				if r.Derived == derivedRed && st.red == nil {
+					st.red = r
+				}
+			}
+			continue
+		}
 		st.last = r
-		if r.Criterion == c.ID && evidence.IsValidRed(*r) {
+		if r.Criterion == c.ID && (evidence.IsValidRed(*r) || c.Class == "check" && evidence.IsCheckRed(*r)) {
 			st.red = r
+		}
+		if r.Criterion == c.ID && c.Class == "check" && r.Purpose == "red" && r.Source == "engine" {
+			st.base = r
+			if evidence.IsPass(*r) {
+				st.weak = r
+			}
 		}
 		if evidence.IsPass(*r) {
 			st.stale = r
@@ -140,6 +171,9 @@ func statusOf(s *State, c Criterion, snap string, keys []string) critStatus {
 }
 
 func (st critStatus) needsRed(s *State, c Criterion) bool {
+	if st.derived != nil || c.Class == "check" && st.base != nil {
+		return false // the engine ran it before the work; nothing a Builder could add
+	}
 	return c.ExpectRed && st.red == nil && s.Waived("red:"+c.ID, "") == nil
 }
 
@@ -187,12 +221,16 @@ func reviewProblem(s *State, c policy.Charter, snap string) string {
 			return ch.label + ": " + err.Error()
 		}
 		key := evidence.CommandKey(cr.Check, rel)
+		if f.EvidenceIDs[i] == "" && ch.plan {
+			continue // advisory when it finished: nothing was cited
+		}
 		r := runByID(s, f.EvidenceIDs[i])
-		if r == nil || r.CommandKey != key || s.RunSeq[r.ID] <= s.CriterionSeq[cr.ID] || !evidence.IsPass(*r) || r.Snapshot != snap {
+		if r == nil || r.CommandKey != key || s.RunSeq[r.ID] <= s.CriterionSeq[cr.ID] || !evidence.IsPass(*r) || r.Purpose == "setup" || r.Snapshot != snap {
 			return ch.label + ": the cited evidence no longer proves the current definition"
 		}
 		for _, later := range s.Runs {
-			if later.CommandKey == key && later.Snapshot == snap && s.RunSeq[later.ID] > s.RunSeq[r.ID] {
+			// Running a check once more and passing again takes nothing away.
+			if later.CommandKey == key && later.Snapshot == snap && !evidence.IsPass(later) && s.RunSeq[later.ID] > s.RunSeq[r.ID] {
 				return ch.label + ": a later run superseded the cited evidence"
 			}
 		}
@@ -238,15 +276,16 @@ func reviewEnvChanged(s *State, c policy.Charter) bool {
 }
 
 // runChecks executes, through the same authorization and budget path as ship_run, every
-// criterion check that lacks current proof and every done check (fresh). Shared commands
-// run once per attempt. It returns the labels it already reported as missing.
-func (h *handle) runChecks(ctx context.Context, snap string, all []requiredCheck, res *FinishResult) map[string]bool {
+// criterion check and done check without current proof: one that passed on exactly these
+// files isn't run again, one that failed is. Shared commands run once per attempt:
+// ran keeps each result by command key. It returns the labels it already reported as missing.
+func (h *handle) runChecks(ctx context.Context, snap string, all []requiredCheck, res *FinishResult, ran map[string]*RunOutput) map[string]bool {
 	reported := map[string]bool{}
 	attempted := map[string]bool{}
 	for _, check := range all {
 		c := check.criterion
 		st := statusOf(h.st, c, snap, h.charter.EnvKeys)
-		if st.err != nil || attempted[st.key] || st.needsRed(h.st, c) {
+		if st.err != nil || attempted[st.key] || st.needsRed(h.st, c) && !derives(h.st, h.charter, c) {
 			continue
 		}
 		in := RunInput{Item: h.st.Item, Command: c.Check, Cwd: c.Cwd, Criterion: c.ID, TimeoutS: check.timeout, Purpose: "done"}
@@ -255,6 +294,8 @@ func (h *handle) runChecks(ctx context.Context, snap string, all []requiredCheck
 				continue
 			}
 			in.Purpose = "green"
+		} else if h.passedNow(c, st.dir, st.key, snap) != nil {
+			continue
 		}
 		attempted[st.key] = true
 		out, err := h.execute(ctx, c.Check, st.dir, st.rel, in, nil, nil)
@@ -263,9 +304,14 @@ func (h *handle) runChecks(ctx context.Context, snap string, all []requiredCheck
 			reported[check.label] = true
 			return reported
 		}
+		ran[st.key] = out
 		if out.Refused != "" {
 			res.Missing = append(res.Missing, check.label+": "+out.Refused)
 			reported[check.label] = true
+			continue
+		}
+		if !evidence.IsPass(out.Evidence) && check.advisory {
+			res.Proof = append(res.Proof, h.advisoryLine(check, out.Evidence))
 			continue
 		}
 		if !evidence.IsPass(out.Evidence) {
@@ -301,7 +347,7 @@ func (h *handle) checkBlob(r *evidence.Record) error {
 func (h *handle) verify(ctx context.Context, snap snapshot.Snapshot, run bool) FinishResult {
 	res := FinishResult{Snapshot: snap.ID, Tree: snap.Tree, PolicyID: policyID(h.charter)}
 	if h.policyPending && !readOnly(h.st.Mode) {
-		res.Missing = append(res.Missing, policyMessage(h.st.Item))
+		res.Missing = append(res.Missing, policyMessage(h.st))
 		return res
 	}
 	if len(h.st.Open) > 0 {
@@ -357,9 +403,13 @@ func (h *handle) verify(ctx context.Context, snap snapshot.Snapshot, run bool) F
 		return res
 	}
 	all := checks(h.st, h.charter)
-	reported := map[string]bool{}
+	h.markAdvisory(all)
+	reported, ran := map[string]bool{}, map[string]*RunOutput{}
 	if run {
-		reported = h.runChecks(ctx, snap.ID, all, &res)
+		reported = h.runChecks(ctx, snap.ID, all, &res, ran)
+		if err := h.deriveReds(ctx, snap.ID, snap.Tree); err != nil && ctx.Err() == nil {
+			res.Missing = append(res.Missing, err.Error())
+		}
 	}
 	if ctx.Err() != nil {
 		res.Missing = append(res.Missing, "Finish was cancelled before verification completed.")
@@ -369,10 +419,17 @@ func (h *handle) verify(ctx context.Context, snap snapshot.Snapshot, run bool) F
 		c := check.criterion
 		st := statusOf(h.st, c, snap.ID, h.charter.EnvKeys)
 		switch {
+		case check.advisory && st.current == nil:
+			res.EvidenceIDs = append(res.EvidenceIDs, "") // not gating yet; keeps the positions
+			continue
 		case st.err != nil:
 			res.Missing = append(res.Missing, check.label+": "+st.err.Error())
+		case st.needsRed(h.st, c) && derives(h.st, h.charter, c):
+			if !reported[check.label] {
+				res.Missing = append(res.Missing, fmt.Sprintf("%s: `%s` hasn't been run without this part's code. Call ship_finish with its checks on: SHIP does it.", c.ID, c.Check))
+			}
 		case st.needsRed(h.st, c):
-			res.Missing = append(res.Missing, fmt.Sprintf("%s has no valid RED: write a failing test, then ship_run purpose=red criterion=%s with `%s`. Only the user can waive it.", c.ID, c.ID, c.Check))
+			res.Missing = append(res.Missing, fmt.Sprintf("%s has no valid RED: write a failing test, then ship_run purpose=red criterion=%s with `%s`. Only the owner can waive it: %s.", c.ID, c.ID, c.Check, chatCall(h.st.Item, "waive red:"+c.ID)))
 		case st.current == nil:
 			if reported[check.label] {
 				continue
@@ -398,14 +455,21 @@ func (h *handle) verify(ctx context.Context, snap snapshot.Snapshot, run bool) F
 				continue
 			}
 			res.EvidenceIDs = append(res.EvidenceIDs, st.current.ID)
-			res.Proof = append(res.Proof, fmt.Sprintf("%s: pass on current snapshot (%s, %s).", check.label, st.current.ID, testCount(st.current.Tests)))
+			line := fmt.Sprintf("%s: pass on current snapshot (%s, %s).", check.label, st.current.ID, testCount(st.current.Tests))
+			if n := proofNote(h.st, c, st); n != "" && c.ID != "" && h.st.SpecRole == "part" {
+				line += " " + capitalize(n) + "."
+			}
+			res.Proof = append(res.Proof, line)
 		}
 	}
 	if run && (len(res.Missing) == 0 || len(h.charter.DoneChecks) > 0) {
-		h.regressionGuard(ctx, &res)
+		h.regressionGuard(ctx, &res, ran)
 	}
 	if len(h.charter.DoneChecks) == 0 {
 		res.Proof = append(res.Proof, "Charter has no done_checks (only criteria were checked).")
+	}
+	for _, l := range chatLines(h.st) {
+		res.Proof = append(res.Proof, "Decided by the owner in chat: "+l+".")
 	}
 	h.scanSecrets(ctx, snap, &res)
 	if h.st.Mode == "build" || h.st.Mode == "debug" {
@@ -493,7 +557,10 @@ func crewMissing(s *State) string {
 		return ""
 	}
 	if c.Apply != nil {
-		return fmt.Sprintf("The crew's work is held on branch %s (%s), not in your checkout. The user merges it, or puts the files back and runs `ship decide %s apply-integration`.", c.Apply.Branch, c.Apply.Reason, s.Item)
+		return fmt.Sprintf("The crew's work is held on branch %s (%s), not in your checkout. The user merges it, or puts the files back and runs %s.", c.Apply.Branch, c.Apply.Reason, offer(s, policy.Charter{}, "", "apply-integration", ""))
 	}
-	return fmt.Sprintf("The crew's work isn't in your checkout yet: call ship_wave(item=%s) until it applies, or ship_wave(item=%s, solo=true) to build the rest yourself.", s.Item, s.Item)
+	if s.SpecRole != "part" {
+		return "The Builders' work isn't in your checkout yet: " + takeOverCall(s) + "."
+	}
+	return "The crew's work isn't in your checkout yet: call ship_next until it applies. If Builders can't do it, ask the owner."
 }

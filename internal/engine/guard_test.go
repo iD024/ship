@@ -30,6 +30,7 @@ func decision(t *testing.T, out []byte) (string, string) {
 }
 
 func TestHookPreToolUse(t *testing.T) {
+	t.Parallel()
 	repo, home := shopRepo(t), t.TempDir()
 	e := newEngine(t, home)
 	sub := filepath.Join(repo, "sub")
@@ -129,6 +130,7 @@ func writeHooks(t *testing.T, repo string) {
 }
 
 func TestHookPreInvocationOncePerConversation(t *testing.T) {
+	t.Parallel()
 	repo, home := shopRepo(t), t.TempDir()
 	e := newEngine(t, home)
 	in := func(conv, root string) []byte {
@@ -148,6 +150,7 @@ func TestHookPreInvocationOncePerConversation(t *testing.T) {
 }
 
 func TestHookStopNudgesOnce(t *testing.T) {
+	t.Parallel()
 	repo, home := shopRepo(t), t.TempDir()
 	e := newEngine(t, home)
 	item := start(t, e, repo, "build", "routine")
@@ -175,6 +178,7 @@ func TestHookStopNudgesOnce(t *testing.T) {
 }
 
 func TestHookRecordsReviewerProvenance(t *testing.T) {
+	t.Parallel()
 	e, item, repo := provenStandard(t, "standard")
 	pk := requestReview(t, e, item, "")
 	// A hooked conversation (the Lead or a default subagent) cannot submit the report.

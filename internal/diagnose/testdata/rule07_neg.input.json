@@ -1,0 +1,42 @@
+{
+ "Items": [
+  {
+   "ID": "it_A",
+   "Created": "2026-12-19T10:00:00Z",
+   "Updated": "2026-12-19T10:08:20Z",
+   "Open": false
+  }
+ ],
+ "Failures": [
+  {
+   "Item": "it_A",
+   "RunID": "run_0",
+   "Command": "flutter analyze",
+   "Exit": 1,
+   "TS": "2026-12-19T10:00:00Z",
+   "Tail": "error at lib/a.dart:0:3: undefined name",
+   "Ref": "it_A/events.jsonl#0"
+  },
+  {
+   "Item": "it_A",
+   "RunID": "run_1",
+   "Command": "flutter analyze",
+   "Exit": 1,
+   "TS": "2026-12-19T10:01:00Z",
+   "Tail": "error at lib/a.dart:1:3: undefined name",
+   "Ref": "it_A/events.jsonl#1"
+  }
+ ],
+ "History": [
+  {
+   "Item": "it_B",
+   "RunID": "run_h1",
+   "Command": "gradlew test",
+   "Exit": 1,
+   "TS": "2026-12-19T09:58:20Z",
+   "Tail": "x\nFAILED at 12:01:22 0xdeadbeef task :app:compile 5 errors",
+   "Ref": "it_B/events.jsonl#3"
+  }
+ ],
+ "Now": "2026-12-19T10:16:40Z"
+}

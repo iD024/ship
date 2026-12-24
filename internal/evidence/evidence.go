@@ -60,6 +60,12 @@ type Record struct {
 	Survivors   int       `json:"survivors,omitempty"`
 	Signature   string    `json:"signature,omitempty"` // failure signature for loop detection
 	Source      string    `json:"source"`              // "engine" (only engine runs count)
+	// Derived marks the engine's own run of a spec part's check without the part's
+	// code: red (it fails), weak (it passes anyway) or untried (it can't run there).
+	Derived string `json:"derived,omitempty"`
+	// Reused is the run this result comes from: the same command had already run on
+	// the same files for another criterion.
+	Reused string `json:"reused,omitempty"`
 }
 
 // Only plain argument lists can safely share an identity across spacing changes.
@@ -87,6 +93,13 @@ func IsValidRed(r Record) bool {
 	return r.Source == "engine" && r.Purpose == "red" && r.Criterion != "" &&
 		r.Verdict == Fail && r.Exit != 0 && r.Exit != 126 && r.Exit != 127 &&
 		r.Tests.Parsed && !r.Tests.SetupErr && r.Tests.Selected != 0 && r.Tests.Failed > 0
+}
+
+// IsCheckRed: the RED of a criterion that isn't a test: the engine ran its command before
+// the work and it failed (not for a missing tool, a timeout or a cancel).
+func IsCheckRed(r Record) bool {
+	return r.Source == "engine" && r.Purpose == "red" && r.Criterion != "" &&
+		r.Verdict == Fail && r.Exit != 0 && r.Exit != 126 && r.Exit != 127
 }
 
 // IsPass: a passing run that really exercised tests (when countable).

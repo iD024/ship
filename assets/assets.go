@@ -9,20 +9,20 @@ var Skill []byte
 
 // Reviewer is the ship-reviewer subagent, written to a project's .agents/agents by
 // `ship connect antigravity --project DIR`. Its isolation settings were verified by the
-// M2 probe (docs/m2-probes.md).
+// M2 probe (docs/history/m2-probes.md).
 //
 //go:embed agents/ship-reviewer.md
 var Reviewer []byte
 
 // Builder is the ship-builder subagent, written beside the Reviewer by
 // `ship connect antigravity --project DIR`. Builders write only through the ship_build
-// server's own tools (docs/m3-probes.md).
+// server's own tools (docs/history/m3-probes.md).
 //
 //go:embed agents/ship-builder.md
 var Builder []byte
 
 // BuilderLite is the ship-builder-lite subagent: the same Builder on the fast model, for
-// small tasks (0.3.6).
+// small tasks.
 //
 //go:embed agents/ship-builder-lite.md
 var BuilderLite []byte
@@ -37,20 +37,20 @@ var BuilderLite []byte
 //go:embed brief/builder-brief.md
 var Brief []byte
 
+// Steps are the steps of a Build or Debug item. The engine gives them in the reply of
+// ship_start, so a spec run and a question never carry them.
+//
+//go:embed brief/build-steps.md
+var Steps []byte
+
 // UIBrief is the condensed UI rulebook, added to a Builder's packet only when the task
-// writes UI files (0.3.5).
+// writes UI files.
 //
 //go:embed brief/ui-brief.md
 var UIBrief []byte
 
-// Presets are the stack presets of the spec health check (0.3.6): detection, proposed
+// Presets are the stack presets of the spec health check: detection, proposed
 // done checks and the floor of criteria every spec for that stack gets.
 //
 //go:embed presets/presets.json
 var Presets []byte
-
-// Workflow is the experimental Antigravity workflow template written by `ship workflow`
-// (0.3.6 section 5.2); {{PROJECT}}, {{SPEC}} and {{RUN}} are filled in.
-//
-//go:embed workflow/conduct.py
-var Workflow []byte

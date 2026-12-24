@@ -1,0 +1,217 @@
+.ScopeSeq = "3"
+.Item = "it_01MAJ98TXR6HT6CAQKSC"
+.Project = "pr_BA3A431973E6CEFC"
+.Root = "/tmp/TestMissedCallerBlocksUntilFixedAndReReviewed1883905713/001"
+.Request = "Make Discount return a percentage"
+.Mode = "build"
+.Risk = "standard"
+.Reason = "callers depend on Discount"
+.Status = "verified"
+.Created = 2026-12-23T20:25:20.068862582Z
+.Updated = 2026-12-23T20:25:20.805532632Z
+.BaseCommit = "5588329fbb1d740c30716a042eb88f837d4709a2"
+.BaseTree = "a8b46bd0b7a86f2036b3b57a7b53b536093b1b0a"
+.StartSnapshot = "sn_a09820619652533a843f"
+.StartTree = "a8b46bd0b7a86f2036b3b57a7b53b536093b1b0a"
+.Approved.Schema = "ship.charter/1"
+.Approved.Sensitive[0]
+.Approved.Sensitive[0] = "**/auth/**"
+.Approved.Sensitive[1]
+.Approved.Sensitive[1] = "**/*auth*.*"
+.Approved.Sensitive[2]
+.Approved.Sensitive[2] = "**/*permission*"
+.Approved.Sensitive[3]
+.Approved.Sensitive[3] = "**/*secret*"
+.Approved.Sensitive[4]
+.Approved.Sensitive[4] = "**/payments/**"
+.Approved.Sensitive[5]
+.Approved.Sensitive[5] = "**/billing/**"
+.Approved.Sensitive[6]
+.Approved.Sensitive[6] = "**/migrations/**"
+.Approved.Sensitive[7]
+.Approved.Sensitive[7] = ".github/workflows/**"
+.Approved.Sensitive[8]
+.Approved.Sensitive[8] = ".gitlab-ci.yml"
+.Approved.Sensitive[9]
+.Approved.Sensitive[9] = ".ship/**"
+.Approved.Sensitive[10]
+.Approved.Sensitive[10] = "**/.env*"
+.Approved.Scratch[0]
+.Approved.Scratch[0] = "notes/**"
+.Approved.Scratch[1]
+.Approved.Scratch[1] = "scratch/**"
+.Approved.Scratch[2]
+.Approved.Scratch[2] = "**/*.notes.md"
+.Approved.Budgets.MaxRuns = "80"
+.Approved.Budgets.MaxSameFailure = "3"
+.Approved.Budgets.DefaultTimeoutS = "600"
+.Approved.Budgets.MaxTimeoutS = "3600"
+.Approved.Budgets.IdleTimeoutS = "300"
+.Approved.Budgets.MaxOutputMB = "16"
+.Approved.Review = "on"
+.CriterionSeq[AC1]
+.CriterionSeq[AC1] = "3"
+.Criteria[0]
+.Criteria[0].ID = "AC1"
+.Criteria[0].Expect = "Discount(200) == 15"
+.Criteria[0].Check = "go test -run TestDiscountPercent ./..."
+.Criteria[0].Cwd = "."
+.Criteria[0].ExpectRed = "true"
+.Runs[0]
+.Runs[0].Schema = "ship.evidence/1"
+.Runs[0].ID = "ev_01MAJ98V33R2KRS3FWEV"
+.Runs[0].Item = "it_01MAJ98TXR6HT6CAQKSC"
+.Runs[0].Command = "go test -run TestDiscountPercent ./..."
+.Runs[0].CommandKey = "ck_613b96abd6a0d3d7"
+.Runs[0].Cwd = "."
+.Runs[0].Snapshot = "sn_11810f4f849e36b98bfc"
+.Runs[0].Tree = "d0e9bdd0e5832bcfe50ccfe43d80f86fcaf447d3"
+.Runs[0].Env = "en_fd5c4362aff8201046a4"
+.Runs[0].Purpose = "red"
+.Runs[0].Criterion = "AC1"
+.Runs[0].Exit = "1"
+.Runs[0].Verdict = "fail"
+.Runs[0].Tests.Runner = "go"
+.Runs[0].Tests.Parsed = "true"
+.Runs[0].Tests.Selected = "1"
+.Runs[0].Tests.Failed = "1"
+.Runs[0].Tests.Failing[0]
+.Runs[0].Tests.Failing[0] = "TestDiscountPercent"
+.Runs[0].Started = 2026-12-23T20:25:20.090527204Z
+.Runs[0].DurationMs = "137"
+.Runs[0].OutputBlob = "6ba9897222935ea5baf846c9587e093577120ce68d047c99dc3c3ac502c78ded"
+.Runs[0].OutputBytes = "114"
+.Runs[0].Signature = "fs_15119bd60083"
+.Runs[0].Source = "engine"
+.Runs[1]
+.Runs[1].Schema = "ship.evidence/1"
+.Runs[1].ID = "ev_01MAJ98V8KH9D41VWCV3"
+.Runs[1].Item = "it_01MAJ98TXR6HT6CAQKSC"
+.Runs[1].Command = "go test -run TestDiscountPercent ./..."
+.Runs[1].CommandKey = "ck_613b96abd6a0d3d7"
+.Runs[1].Cwd = "."
+.Runs[1].Snapshot = "sn_a320e135bf993ee986d4"
+.Runs[1].Tree = "cf0e07901a929eec14cfebf5bd36fdadda16477d"
+.Runs[1].Env = "en_fd5c4362aff8201046a4"
+.Runs[1].Purpose = "green"
+.Runs[1].Criterion = "AC1"
+.Runs[1].Verdict = "pass"
+.Runs[1].Tests.Runner = "go"
+.Runs[1].Tests.Parsed = "true"
+.Runs[1].Tests.Selected = "-1"
+.Runs[1].Started = 2026-12-23T20:25:20.251240667Z
+.Runs[1].DurationMs = "152"
+.Runs[1].OutputBlob = "30305f8ecfdf9a308b3141be6c639647ff7529ddd121b99594cb4c10e7ffc529"
+.Runs[1].OutputBytes = "29"
+.Runs[1].Source = "engine"
+.Runs[2]
+.Runs[2].Schema = "ship.evidence/1"
+.Runs[2].ID = "ev_01MAJ98VGY56ERZRSPZD"
+.Runs[2].Item = "it_01MAJ98TXR6HT6CAQKSC"
+.Runs[2].Command = "go test -run TestDiscountPercent ./..."
+.Runs[2].CommandKey = "ck_613b96abd6a0d3d7"
+.Runs[2].Cwd = "."
+.Runs[2].Snapshot = "sn_1659ce62e1fabe63e920"
+.Runs[2].Tree = "f337541c26b7f361159f2689428ff6842115fefe"
+.Runs[2].Env = "en_fd5c4362aff8201046a4"
+.Runs[2].Purpose = "green"
+.Runs[2].Criterion = "AC1"
+.Runs[2].Verdict = "pass"
+.Runs[2].Tests.Runner = "go"
+.Runs[2].Tests.Parsed = "true"
+.Runs[2].Tests.Selected = "-1"
+.Runs[2].Started = 2026-12-23T20:25:20.529202038Z
+.Runs[2].DurationMs = "141"
+.Runs[2].OutputBlob = "3f84f96cabc3a13b2379051c03184ac30ab87563af0992bf00c5f347a16662d4"
+.Runs[2].OutputBytes = "31"
+.Runs[2].Source = "engine"
+.RunSeq[ev_01MAJ98V33R2KRS3FWEV]
+.RunSeq[ev_01MAJ98V33R2KRS3FWEV] = "5"
+.RunSeq[ev_01MAJ98V8KH9D41VWCV3]
+.RunSeq[ev_01MAJ98V8KH9D41VWCV3] = "7"
+.RunSeq[ev_01MAJ98VGY56ERZRSPZD]
+.RunSeq[ev_01MAJ98VGY56ERZRSPZD] = "13"
+.LastFinish.Status = "verified"
+.LastFinish.Proof[0]
+.LastFinish.Proof[0] = "AC1: pass on current snapshot (ev_01MAJ98VGY56ERZRSPZD, go packages ok)."
+.LastFinish.Proof[1]
+.LastFinish.Proof[1] = "Charter has no done_checks (only criteria were checked)."
+.LastFinish.Proof[2]
+.LastFinish.Proof[2] = "Secrets scan: 18 added lines clean (built-in scanner)."
+.LastFinish.Proof[3]
+.LastFinish.Proof[3] = "Independent review pk_01MAJ98VK7VRTTV2QPTY passed (pass) for snapshot sn_1659ce62e1fabe63e920."
+.LastFinish.Snapshot = "sn_1659ce62e1fabe63e920"
+.LastFinish.Tree = "f337541c26b7f361159f2689428ff6842115fefe"
+.LastFinish.EvidenceIDs[0]
+.LastFinish.EvidenceIDs[0] = "ev_01MAJ98VGY56ERZRSPZD"
+.LastFinish.PolicyID = "e2cd340987ce45e3b33cc909f7c70d8434b05cb5a86a54543f573bf7637f0b11"
+.LastFinish.ReviewPacket = "pk_01MAJ98VK7VRTTV2QPTY"
+.LastFinish.Seq = "19"
+.LastFinish.At = 2026-12-23T20:25:20.803537353Z
+.Events = "20"
+.LastSeq = "20"
+.LeaseSession = "ses_01MAJ98TXPF9RBGVGP04"
+.Reviews[0]
+.Reviews[0].Scope = "55f84dbd0408f49ce1a25638f8a33e0e7a3fcd9abe9d71b85edfbffd26e6fb18"
+.Reviews[0].Packet = "pk_01MAJ98V96DEHS7759RQ"
+.Reviews[0].Target = "code"
+.Reviews[0].Round = "1"
+.Reviews[0].Snapshot = "sn_a320e135bf993ee986d4"
+.Reviews[0].Tree = "cf0e07901a929eec14cfebf5bd36fdadda16477d"
+.Reviews[0].BaseTree = "a8b46bd0b7a86f2036b3b57a7b53b536093b1b0a"
+.Reviews[0].Deadline = 2026-12-23T20:40:20.422940156Z
+.Reviews[0].Digest = "f314d4221eac90358d9992de6f743fb0e561c1564cc59fb5cbb3498fa4d0dd67"
+.Reviews[0].Seq = "8"
+.Reviews[1]
+.Reviews[1].Scope = "55f84dbd0408f49ce1a25638f8a33e0e7a3fcd9abe9d71b85edfbffd26e6fb18"
+.Reviews[1].Packet = "pk_01MAJ98VK7VRTTV2QPTY"
+.Reviews[1].Target = "code"
+.Reviews[1].Round = "2"
+.Reviews[1].Snapshot = "sn_1659ce62e1fabe63e920"
+.Reviews[1].Tree = "f337541c26b7f361159f2689428ff6842115fefe"
+.Reviews[1].BaseTree = "a8b46bd0b7a86f2036b3b57a7b53b536093b1b0a"
+.Reviews[1].Deadline = 2026-12-23T20:40:20.743643048Z
+.Reviews[1].Digest = "df9ca173c4106f9f3def4d181b16834b2f4946e65ecd6b191c8bb5dd7111522f"
+.Reviews[1].Delta = "true"
+.Reviews[1].DeltaWide = "true"
+.Reviews[1].Seq = "16"
+.Reviews[1].Fetched = "1"
+.Reports[0]
+.Reports[0].Packet = "pk_01MAJ98V96DEHS7759RQ"
+.Reports[0].Verdict = "fail"
+.Reports[0].Summary = "Caller not updated."
+.Reports[0].Findings[0]
+.Reports[0].Findings[0].ID = "code-pk_01MAJ98V96DEHS7759RQ-R1-F1"
+.Reports[0].Findings[0].Severity = "P1"
+.Reports[0].Findings[0].Title = "Total still subtracts Discount as an amount"
+.Reports[0].Findings[0].Impact = "Total(200) charges 185 instead of 170"
+.Reports[0].Findings[0].File = "total.go"
+.Reports[0].Findings[0].Line = "4"
+.Reports[0].Findings[0].Quote = "return price - Discount(price)"
+.Reports[0].Findings[0].Citation = "ok"
+.Reports[0].Session = "ses_01MAJ98V9JRVAPAXEM0W"
+.Reports[0].Provenance = "not observed (guard not on)"
+.Reports[0].Seq = "9"
+.Reports[0].Actor = "lead"
+.Reports[1]
+.Reports[1].Packet = "pk_01MAJ98VK7VRTTV2QPTY"
+.Reports[1].Verdict = "pass"
+.Reports[1].Summary = "Fixed."
+.Reports[1].Session = "ses_01MAJ98VKVWEFTAHGGK1"
+.Reports[1].Provenance = "not observed (guard not on)"
+.Reports[1].Seq = "18"
+.Reports[1].Actor = "lead"
+.Resolutions[0]
+.Resolutions[0].Seq = "11"
+.Resolutions[0].TS = 2026-12-23T20:25:20.507055661Z
+.Resolutions[0].Actor = "lead"
+.Resolutions[0].Kind = "finding_resolved"
+.Resolutions[0].Text = "fix: Total applies the percentage"
+.Resolutions[0].Source = "lead"
+.Resolutions[0].Ref = "code-pk_01MAJ98V96DEHS7759RQ-R1-F1"
+.MapSource = "builtin"
+.Map[0]
+.Map[0] = "price.go"
+.Skills[0]
+.Skills[0] = "brainstorming"
+after each of 20 events: 0942500ef08728b77c2a607d560845174af35e8ce34fd5561ec97a9a0e10e10a

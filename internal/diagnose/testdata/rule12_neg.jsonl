@@ -1,0 +1,2 @@
+{"ts": "2026-12-19T10:00:00Z", "kind": "call", "role": "lead", "item": "it_A", "mcp.method.name": "tools/call", "gen_ai.tool.name": "ship_status"}
+{"ts": "2026-12-19T10:00:01Z", "kind": "hook", "event": "PreToolUse", "decision": "allow"}

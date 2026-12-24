@@ -10,6 +10,12 @@ import (
 	"testing"
 )
 
+// wire connects an already installed binary: everything InstallAntigravity does except
+// copying the binary and the PATH link.
+func wire(cfgDir, home, pinned string, skill []byte, dry, allowMCP bool) ([]string, error) {
+	return connect(cfgDir, home, pinned, skill, dry, allowMCP, nil, "")
+}
+
 func TestConnectAndUndo(t *testing.T) {
 	root, home, legacy := t.TempDir(), t.TempDir(), t.TempDir()
 	cfg := filepath.Join(root, "config")
@@ -31,17 +37,17 @@ func TestConnectAndUndo(t *testing.T) {
 	os.WriteFile(filepath.Join(cfg, "mcp_config.json"), []byte(mcp), 0o644)
 	os.WriteFile(filepath.Join(cfg, "hooks.json"), []byte(hooks), 0o644)
 
-	if _, err := Antigravity(cfg, home, "/pinned/ship", []byte("new skill"), true, true); err != nil {
+	if _, err := wire(cfg, home, "/pinned/ship", []byte("new skill"), true, true); err != nil {
 		t.Fatal(err)
 	}
 	if b, _ := os.ReadFile(filepath.Join(cfg, "mcp_config.json")); string(b) != mcp {
 		t.Fatal("dry run changed files")
 	}
-	if _, err := Antigravity(cfg, home, "/pinned/ship", []byte("new skill"), false, true); err != nil {
+	if _, err := wire(cfg, home, "/pinned/ship", []byte("new skill"), false, true); err != nil {
 		t.Fatal(err)
 	}
 	// Connecting twice must keep the original backups.
-	if _, err := Antigravity(cfg, home, "/pinned/ship2", []byte("new skill 2"), false, true); err != nil {
+	if _, err := wire(cfg, home, "/pinned/ship2", []byte("new skill 2"), false, true); err != nil {
 		t.Fatal(err)
 	}
 	if st, _ := os.ReadFile(filepath.Join(root, "antigravity-cli", "settings.json")); strings.Count(string(st), "mcp(ship/*)") != 1 || !strings.Contains(string(st), "command(git)") {
@@ -90,7 +96,7 @@ func TestConnectAndUndo(t *testing.T) {
 func TestFreshConnectUndo(t *testing.T) {
 	cfg, home := t.TempDir(), t.TempDir()
 	for _, version := range []string{"v1", "v2"} {
-		if _, err := Antigravity(cfg, home, "/fixture", []byte(version), false, false); err != nil {
+		if _, err := wire(cfg, home, "/fixture", []byte(version), false, false); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -115,13 +121,13 @@ func TestPartialConnectCanRecover(t *testing.T) {
 	if err := os.WriteFile(obstacle, nil, 0600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Antigravity(cfg, home, "/fixture", []byte("skill"), false, false); err == nil {
+	if _, err := wire(cfg, home, "/fixture", []byte("skill"), false, false); err == nil {
 		t.Fatal("expected failed connection")
 	}
 	if err := os.Remove(obstacle); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Antigravity(cfg, home, "/fixture", []byte("skill"), false, false); err != nil {
+	if _, err := wire(cfg, home, "/fixture", []byte("skill"), false, false); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := Undo(home); err != nil {
@@ -179,7 +185,7 @@ func TestUndoRefusesUserFileWithoutChangingAnything(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(skill, "SKILL.md"), []byte("original"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Antigravity(cfg, home, "/fixture", []byte("new"), false, false); err != nil {
+	if _, err := wire(cfg, home, "/fixture", []byte("new"), false, false); err != nil {
 		t.Fatal(err)
 	}
 	extra := filepath.Join(skill, "user-file")

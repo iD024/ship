@@ -1,4 +1,4 @@
-// Package codemap suggests where to start reading for a request (M2.7).
+// Package codemap suggests where to start reading for a request.
 //
 // ship_start attaches up to three repository-relative candidate files, each with one
 // reason, so the Lead reads the right files first instead of the whole project. The
@@ -6,9 +6,9 @@
 // and the Lead may read anything else it needs.
 //
 // Sources: the built-in ranker (paths, declarations and HTML/CSS/JS selectors matched
-// against the request), graphify's graph.json, or codebase-memory's CLI. The project
-// chooses with .ship/project.json {"context":{"provider":"auto|builtin|graphify|
-// codebase-memory|off"}}; absent means builtin. A provider that fails, times out or
+// against the request) or codebase-memory's CLI. The project chooses with
+// .ship/project.json {"context":{"provider":"auto|builtin|codebase-memory|off"}};
+// absent means builtin. A provider that fails, times out or
 // isn't available falls back to builtin with a one-line note. Every path a provider
 // returns is checked against the files in the checkout; others are dropped and counted.
 // Nothing here can block start, resume or the guard.
@@ -28,19 +28,19 @@ import (
 )
 
 // Providers are the accepted values of context.provider.
-var Providers = map[string]bool{"auto": true, "builtin": true, "graphify": true, "codebase-memory": true, "off": true}
+var Providers = map[string]bool{"auto": true, "builtin": true, CBM: true, "off": true}
 
 // Candidate is one suggested file.
 type Candidate struct {
 	Path   string  `json:"path"`
 	Reason string  `json:"reason"`
-	Lines  int     `json:"lines,omitempty"` // M2.8: the file's length, so the Lead reads big files in ranges
+	Lines  int     `json:"lines,omitempty"` // the file's length, so the Lead reads big files in ranges
 	Score  float64 `json:"-"`
 }
 
 // Result is what a map source suggests.
 type Result struct {
-	Source     string      // builtin, graphify, codebase-memory, or "" when off
+	Source     string      // builtin, codebase-memory, or "" when off
 	Candidates []Candidate // best first, at most MaxCandidates
 	Partial    bool        // the scan hit a cap
 	Notes      []string    // fallbacks, staleness, dropped hints
@@ -108,29 +108,16 @@ func find(ctx context.Context, opt Options) Result {
 	}
 	if !Providers[p] {
 		r := Builtin(ctx, opt)
-		r.Notes = append(r.Notes, fmt.Sprintf("context provider %q is not supported (auto, builtin, graphify, codebase-memory or off); using builtin", p))
+		r.Notes = append(r.Notes, fmt.Sprintf("context provider %q is not supported (auto, builtin, codebase-memory or off); using builtin", p))
 		return r
 	}
 	if p == "builtin" {
 		return Builtin(ctx, opt)
 	}
-	wait := opt.Timeout
-	if wait <= 0 {
-		wait = providerWait
-	}
-	pctx, cancel := context.WithTimeout(ctx, wait)
-	defer cancel()
-	var notes []string
-	try := func(name string, f func(context.Context, Options, []string) (Result, error), files []string) (Result, bool) {
-		r, err := f(pctx, opt, files)
-		if err != nil {
-			if errors.Is(pctx.Err(), context.DeadlineExceeded) {
-				err = fmt.Errorf("no answer within %s", wait)
-			}
-			notes = append(notes, name+" map unavailable ("+err.Error()+")")
-			return r, false
-		}
-		return r, len(r.Candidates) > 0 || name == p
+	if p == "auto" && !CBMAvailable() {
+		r := Builtin(ctx, opt)
+		r.Notes = append(r.Notes, "auto: no codebase-memory index for this repo")
+		return r
 	}
 	files, partial, err := listFiles(ctx, opt.Root, opt.Scratch)
 	if err != nil {
@@ -138,36 +125,28 @@ func find(ctx context.Context, opt Options) Result {
 		r.Notes = append(r.Notes, "cannot list files for the "+p+" map: "+err.Error())
 		return r
 	}
-	order := []string{p}
-	if p == "auto" {
-		order = nil
-		if GraphifyPresent(opt.Root) {
-			order = append(order, "graphify")
-		}
-		if CBMAvailable() {
-			order = append(order, "codebase-memory")
-		}
+	wait := opt.Timeout
+	if wait <= 0 {
+		wait = providerWait
 	}
-	for _, name := range order {
-		var r Result
-		var ok bool
-		switch name {
-		case "graphify":
-			r, ok = try(name, graphifyCandidates, files)
-		case "codebase-memory":
-			r, ok = try(name, cbmCandidates, files)
-		}
-		if ok {
-			r.Partial = r.Partial || partial
-			r.Notes = append(notes, r.Notes...)
-			return r
-		}
+	pctx, cancel := context.WithTimeout(ctx, wait)
+	defer cancel()
+	r, err := cbmCandidates(pctx, opt, files)
+	if err == nil && (len(r.Candidates) > 0 || p == CBM) {
+		r.Partial = r.Partial || partial
+		return r
 	}
-	r := Builtin(ctx, opt)
-	if p == "auto" && len(notes) == 0 {
-		notes = append(notes, "auto: no fresh graphify graph or codebase-memory index for this repo")
+	var note string
+	switch {
+	case err == nil:
+		note = "auto: no codebase-memory index for this repo"
+	case errors.Is(pctx.Err(), context.DeadlineExceeded):
+		note = fmt.Sprintf("%s map unavailable (no answer within %s)", CBM, wait)
+	default:
+		note = CBM + " map unavailable (" + err.Error() + ")"
 	}
-	r.Notes = append(notes, r.Notes...)
+	r = Builtin(ctx, opt)
+	r.Notes = append([]string{note}, r.Notes...)
 	return r
 }
 

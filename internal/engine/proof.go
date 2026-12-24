@@ -18,11 +18,16 @@ const AllCriteria = "all"
 // refreshProof runs criterion checks through the same authorization and budget path as
 // ship_run. With red it runs each check still waiting for its intentional failing run;
 // otherwise it runs each check without current proof (purpose green). A command shared by
-// several criteria runs once: its result is proof for all of them. It returns one line
+// several criteria runs once: its result is recorded for each of them. It returns one line
 // per criterion and the criteria that are still not proven.
 func (h *handle) refreshProof(ctx context.Context, snap string, red bool) (lines, unproven []string, err error) {
+	handed := h.handedCriteria()
+	ran := map[string]*RunOutput{}
 	for i := range h.st.Criteria {
 		c := h.st.Criteria[i]
+		if handed != nil && !handed[c.ID] {
+			continue // its task isn't started
+		}
 		st := statusOf(h.st, c, snap, h.charter.EnvKeys)
 		if st.err != nil {
 			return lines, append(unproven, c.ID), st.err
@@ -32,7 +37,7 @@ func (h *handle) refreshProof(ctx context.Context, snap string, red bool) (lines
 		case red && !needsRed:
 			lines = append(lines, fmt.Sprintf("%s: no RED needed (already recorded or not expected).", c.ID))
 			continue
-		case !red && needsRed:
+		case !red && needsRed && !derives(h.st, h.charter, c):
 			lines = append(lines, fmt.Sprintf("%s: still needs its RED. Write the failing test and run ship_run(purpose=red, criterion=%s) first.", c.ID, c.ID))
 			unproven = append(unproven, c.ID)
 			continue
@@ -44,7 +49,7 @@ func (h *handle) refreshProof(ctx context.Context, snap string, red bool) (lines
 		if red {
 			in.Purpose = "red"
 		}
-		out, err := h.execute(ctx, c.Check, st.dir, st.rel, in, &c, nil)
+		out, err := h.checkOnce(ctx, st.dir, st.rel, in, &c, ran, nil)
 		if err != nil {
 			return lines, append(unproven, c.ID), err
 		}
@@ -97,7 +102,7 @@ func (e *Engine) RunCriteria(ctx context.Context, item, purpose string) (string,
 	case len(h.st.Criteria) == 0:
 		return "", errors.New("no acceptance criteria yet: pass them to ship_start or record them with ship_record(kind=criteria)")
 	case h.policyPending:
-		return policyMessage(h.st.Item), nil
+		return policyMessage(h.st), nil
 	case len(h.st.Open) > 0:
 		return "", errors.New("a command is still running; wait for it first")
 	}

@@ -12,9 +12,11 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/iD024/ship/internal/fsx"
+	"github.com/iD024/ship/internal/host"
 	"github.com/iD024/ship/internal/ids"
 	"github.com/iD024/ship/internal/policy"
 	"github.com/iD024/ship/internal/record"
@@ -22,7 +24,7 @@ import (
 )
 
 // Version of the engine.
-const Version = "0.3.7"
+const Version = "0.3.11"
 
 // Engine holds the store location and this process's session identity.
 type Engine struct {
@@ -32,6 +34,16 @@ type Engine struct {
 	PID      int
 	LeaseTTL time.Duration
 	Now      func() time.Time
+	// CLI: a `ship` command, not an MCP server an agent talks to. An agent's terminal looks
+	// the same whoever runs it, so a chat reply can't be passed on from there.
+	CLI bool
+
+	// continued is when ship_start(continue=true) was last called here: the App keeps one
+	// server for several conversations, and /ship continue opens a new one.
+	continued atomic.Pointer[time.Time]
+
+	// knobs let a test shorten waits or fake the host per engine; the zero value is production.
+	knobs knobs
 
 	busy sync.Map // item ID -> operation name, for mutations in progress in this session
 }
@@ -129,7 +141,7 @@ func (e *Engine) ensureProject(ctx context.Context, path string, writable bool) 
 	if path == "" {
 		return "", "", nil, errors.New("project path is required (absolute path of the repository)")
 	}
-	root, err = snapshot.RepoRoot(ctx, path)
+	root, err = e.repoRoot(ctx, path)
 	if err != nil {
 		return "", "", nil, err
 	}
@@ -140,11 +152,10 @@ func (e *Engine) ensureProject(ctx context.Context, path string, writable bool) 
 	}
 	if _, err := os.Stat(pf); writable && errors.Is(err, os.ErrNotExist) {
 		p := projectFile{Schema: "ship.project/1", ID: pid}
-		b, _ := json.MarshalIndent(p, "", "  ")
 		if err := os.MkdirAll(filepath.Join(root, ".ship"), 0o755); err != nil {
 			return "", "", nil, err
 		}
-		if err := fsx.WriteFileAtomic(pf, append(b, '\n'), 0o644); err != nil {
+		if err := fsx.WriteFileAtomic(pf, projectText(pid), 0o644); err != nil {
 			return "", "", nil, err
 		}
 		pid = p.ID
@@ -153,12 +164,11 @@ func (e *Engine) ensureProject(ctx context.Context, path string, writable bool) 
 	if _, exists, err := policy.Load(root); writable && err != nil {
 		return "", "", nil, err
 	} else if !exists && writable {
-		c := policy.Charter{Schema: policy.CharterSchema, DoneChecks: policy.Detect(root), Sensitive: policy.DefaultSensitive, Scratch: policy.DefaultScratch, Budgets: policy.DefaultBudgets}
-		if c.DoneChecks == nil {
-			c.DoneChecks = []policy.Check{}
+		text := charterText(policy.Detect(root))
+		if err := e.noteWritten(pid, ".ship/charter.json", text); err != nil {
+			return "", "", nil, err
 		}
-		b, _ := json.MarshalIndent(c, "", "  ")
-		if err := fsx.WriteFileAtomic(policy.Path(root), append(b, '\n'), 0o644); err != nil {
+		if err := fsx.WriteFileAtomic(policy.Path(root), text, 0o644); err != nil {
 			return "", "", nil, err
 		}
 		created = append(created, ".ship/charter.json")
@@ -200,6 +210,7 @@ type handle struct {
 	took          bool
 	handoffErr    error // last handoff.md write failure in this operation, if not since repaired
 	guard         string
+	closeErr      error // why a finished part could not be closed with its commit
 }
 
 // --- approved charter baseline ---
@@ -307,6 +318,7 @@ func (e *Engine) open(item string, write, takeover bool) (*handle, error) {
 	if err := h.reload(); err != nil {
 		return nil, err
 	}
+	e.useNoGit(h.st.Root)
 	c, exists, err := policy.Load(h.st.Root)
 	base := itemBaseline(context.Background(), h.st)
 	if err != nil {
@@ -354,6 +366,10 @@ func (h *handle) append(kind, snap string, payload any) error {
 		return err
 	}
 	h.writeHandoff()
+	h.traceEvent(kind, payload) // outside the hash chain, best-effort
+	if kind == "status" && Terminal(h.st.Status) && !finished(h.st) {
+		dropTrees(context.Background(), h.st.Root, h.st.Item) // given up or read-only: nothing to rebuild
+	}
 	// A report may also arrive between recording the attempt and reloading
 	// for the status transition. Do not adopt it without re-evaluation.
 	if (kind == "finish_attempt" || kind == "review_accepted") && len(h.st.Reports) > 0 && h.st.Reports[len(h.st.Reports)-1].Seq > ev.Seq {
@@ -386,7 +402,8 @@ func (h *handle) warning() string {
 }
 
 func (h *handle) snapshot(ctx context.Context) (snapshot.Snapshot, error) {
-	return snapshot.Compute(ctx, h.st.Root, h.charter.ExtraInputs, h.charter.Scratch, h.e.tmpDir())
+	c := h.runCharter(ctx)
+	return snapshot.Compute(ctx, h.st.Root, c.ExtraInputs, c.Scratch, h.e.tmpDir())
 }
 
 // ItemSummary is one row of a project listing.
@@ -398,6 +415,8 @@ type ItemSummary struct {
 	Request string    `json:"request"`
 	Updated time.Time `json:"updated"`
 	Holder  string    `json:"lease_holder,omitempty"`
+	// "intake" for a spec intake, which may write its plan file under docs/ship/.
+	SpecRole string `json:"spec_role,omitempty"`
 }
 
 // ListItems returns the project's items, newest first.
@@ -414,7 +433,7 @@ func (e *Engine) ListItems(pid string) ([]ItemSummary, error) {
 			continue
 		}
 		st := Project(evs)
-		row := ItemSummary{Item: st.Item, Status: st.Status, Mode: st.Mode, Risk: st.Risk, Request: clip(st.Request, 100), Updated: st.Updated}
+		row := ItemSummary{Item: st.Item, Status: st.Status, Mode: st.Mode, Risk: st.Risk, Request: clip(st.Request, 100), Updated: st.Updated, SpecRole: st.SpecRole}
 		if le, _ := lg.CurrentLease(); le != nil && le.Live(e.Now()) {
 			row.Holder = le.Session
 		}
@@ -430,4 +449,33 @@ func clip(s string, n int) string {
 		return s
 	}
 	return s[:n] + "…"
+}
+
+// knobs are per-engine test settings. Zero values mean the production defaults.
+type knobs struct {
+	reinvokeAfter *time.Duration // see reinvokeAfter
+	nextPollEvery time.Duration  // see nextPollEvery
+	nextWait      time.Duration  // ship_next budget when wait_s is 0 (default 60 s)
+	hostConv      func(root string, from, to time.Time) ([]host.Conversation, string)
+}
+
+func (e *Engine) reinvokeAfter() time.Duration {
+	if e.knobs.reinvokeAfter != nil {
+		return *e.knobs.reinvokeAfter
+	}
+	return reinvokeAfter
+}
+
+func (e *Engine) nextPollEvery() time.Duration {
+	if e.knobs.nextPollEvery > 0 {
+		return e.knobs.nextPollEvery
+	}
+	return nextPollEvery
+}
+
+func (e *Engine) hostConversations(root string, from, to time.Time) ([]host.Conversation, string) {
+	if e.knobs.hostConv != nil {
+		return e.knobs.hostConv(root, from, to)
+	}
+	return host.Conversations(root, from, to)
 }

@@ -1,0 +1,86 @@
+.Item = "it_01MAJ981RA3Z1FR6NFT5"
+.Project = "pr_88E6C613D2DC087B"
+.Root = "/tmp/TestMutationsDuringBackgroundRun473721623/002"
+.Request = "x"
+.Mode = "build"
+.Risk = "routine"
+.Reason = "fixture"
+.Status = "active"
+.Created = 2026-12-23T20:24:54.290518063Z
+.Updated = 2026-12-23T20:24:55.298553067Z
+.BaseCommit = "c4d30bfdbcf7dbe3088f166010f9d481d8b1f4c0"
+.BaseTree = "57c381b7f5bbc59355ef538b2e21a54dcf82c83b"
+.StartSnapshot = "sn_b638284bf840cc715a15"
+.StartTree = "57c381b7f5bbc59355ef538b2e21a54dcf82c83b"
+.Approved.Schema = "ship.charter/1"
+.Approved.Sensitive[0]
+.Approved.Sensitive[0] = "**/auth/**"
+.Approved.Sensitive[1]
+.Approved.Sensitive[1] = "**/*auth*.*"
+.Approved.Sensitive[2]
+.Approved.Sensitive[2] = "**/*permission*"
+.Approved.Sensitive[3]
+.Approved.Sensitive[3] = "**/*secret*"
+.Approved.Sensitive[4]
+.Approved.Sensitive[4] = "**/payments/**"
+.Approved.Sensitive[5]
+.Approved.Sensitive[5] = "**/billing/**"
+.Approved.Sensitive[6]
+.Approved.Sensitive[6] = "**/migrations/**"
+.Approved.Sensitive[7]
+.Approved.Sensitive[7] = ".github/workflows/**"
+.Approved.Sensitive[8]
+.Approved.Sensitive[8] = ".gitlab-ci.yml"
+.Approved.Sensitive[9]
+.Approved.Sensitive[9] = ".ship/**"
+.Approved.Sensitive[10]
+.Approved.Sensitive[10] = "**/.env*"
+.Approved.Scratch[0]
+.Approved.Scratch[0] = "notes/**"
+.Approved.Scratch[1]
+.Approved.Scratch[1] = "scratch/**"
+.Approved.Scratch[2]
+.Approved.Scratch[2] = "**/*.notes.md"
+.Approved.Budgets.MaxRuns = "80"
+.Approved.Budgets.MaxSameFailure = "3"
+.Approved.Budgets.DefaultTimeoutS = "600"
+.Approved.Budgets.MaxTimeoutS = "3600"
+.Approved.Budgets.IdleTimeoutS = "300"
+.Approved.Budgets.MaxOutputMB = "16"
+.Runs[0]
+.Runs[0].Schema = "ship.evidence/1"
+.Runs[0].ID = "ev_01MAJ982R2MYGTC2PKKK"
+.Runs[0].Item = "it_01MAJ981RA3Z1FR6NFT5"
+.Runs[0].Command = "sleep 30"
+.Runs[0].CommandKey = "ck_c22db2096f652ee3"
+.Runs[0].Cwd = "."
+.Runs[0].Snapshot = "sn_b638284bf840cc715a15"
+.Runs[0].Tree = "57c381b7f5bbc59355ef538b2e21a54dcf82c83b"
+.Runs[0].Env = "en_a8935d5b6dda17d4d3ec"
+.Runs[0].Purpose = "explore"
+.Runs[0].Exit = "143"
+.Runs[0].Verdict = "canceled"
+.Runs[0].Tests.Selected = "-1"
+.Runs[0].Started = 2026-12-23T20:24:54.296667526Z
+.Runs[0].DurationMs = "1001"
+.Runs[0].OutputBlob = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+.Runs[0].Signature = "fs_ccc2af0a2842"
+.Runs[0].Source = "engine"
+.RunSeq[ev_01MAJ982R2MYGTC2PKKK]
+.RunSeq[ev_01MAJ982R2MYGTC2PKKK] = "4"
+.Notes[0]
+.Notes[0].Seq = "5"
+.Notes[0].TS = 2026-12-23T20:24:55.298553067Z
+.Notes[0].Actor = "lead"
+.Notes[0].Kind = "note"
+.Notes[0].Text = "after run"
+.Notes[0].Source = "lead"
+.Events = "5"
+.LastSeq = "5"
+.LeaseSession = "ses_01MAJ981R33Q3QZCE67M"
+.MapSource = "builtin"
+.Skills[0]
+.Skills[0] = "brainstorming"
+.ChangedTree[ev_01MAJ982R2MYGTC2PKKK]
+.ChangedTree[ev_01MAJ982R2MYGTC2PKKK] = "true"
+after each of 5 events: 005b711307dbb4d4a3a9b0b7e5fb3bf6ffcf354e9de908c0a517feceffe53081

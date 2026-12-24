@@ -2,7 +2,7 @@ package policy
 
 import "testing"
 
-// M3: raising the crew's limits or sharing more directories is a relaxation that needs
+// Raising the crew's limits or sharing more directories is a relaxation that needs
 // approve-charter; lowering them, or turning parallel off, is not.
 func TestTeamRelaxation(t *testing.T) {
 	base := Charter{}

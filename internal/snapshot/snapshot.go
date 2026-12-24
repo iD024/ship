@@ -19,14 +19,17 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"time"
 
+	"github.com/iD024/ship/internal/fsx"
 	"github.com/iD024/ship/internal/policy"
 )
 
@@ -41,9 +44,9 @@ type Snapshot struct {
 func Git(ctx context.Context, dir string, env []string, args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
-	c := exec.CommandContext(ctx, "git", args...)
+	c := exec.CommandContext(ctx, "git", slices.Concat(fsx.GitDurable, args)...)
 	c.Dir = dir
-	c.Env = append(append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_EDITOR=true", "GIT_PAGER=cat", "LC_ALL=C"), env...)
+	c.Env = slices.Concat(os.Environ(), []string{"GIT_TERMINAL_PROMPT=0", "GIT_EDITOR=true", "GIT_PAGER=cat", "LC_ALL=C"}, fsx.GitEnv(dir), env)
 	c.WaitDelay = 2 * time.Second
 	var out, errb bytes.Buffer
 	c.Stdout, c.Stderr = &out, &errb
@@ -121,24 +124,22 @@ func Compute(ctx context.Context, root string, extras, scratch []string, tmpDir 
 	}
 	env := []string{"GIT_INDEX_FILE=" + tmpName}
 	// Untracked as the real index sees it: a scratch file someone staged is tracked work.
-	// 0.3.5: untracked tool output (.dart_tool/, node_modules/, a Flutter build/) is left
+	// Untracked tool output (.dart_tool/, node_modules/, a Flutter build/) is left
 	// out too, so a check's own caches never void its proof.
-	out, err := Git(ctx, root, nil, "ls-files", "-z", "--others", "--exclude-standard")
+	// Only the kept untracked files are ever hashed into .git. A whole untracked
+	// directory of tool output (node_modules/) is dropped by its path without being listed.
+	keep, err := keptUntracked(ctx, root, scratch)
 	if err != nil {
 		return Snapshot{}, err
 	}
-	untracked := strings.Split(out, "\x00")
-	skip := append(ScratchFiles(untracked, scratch), policy.ToolArtifacts(root, untracked)...)
-	if _, err := Git(ctx, root, env, "add", "-A", "--", "."); err != nil {
+	// Tracked files: modifications and deletions, exactly as `add -A` recorded them.
+	if _, err := Git(ctx, root, env, "add", "-u"); err != nil {
 		return Snapshot{}, err
 	}
-	for len(skip) > 0 {
-		n := min(len(skip), 200)
-		args := append([]string{"update-index", "--force-remove", "--"}, skip[:n]...)
-		if _, err := Git(ctx, root, env, args...); err != nil {
+	if len(keep) > 0 {
+		if err := gitStdin(ctx, root, env, strings.Join(keep, "\x00")+"\x00", "update-index", "--add", "-z", "--stdin"); err != nil {
 			return Snapshot{}, err
 		}
-		skip = skip[n:]
 	}
 	tree, err := Git(ctx, root, env, "write-tree")
 	if err != nil {
@@ -234,6 +235,9 @@ func fileDigest(p string) (string, error) {
 		return "", err
 	}
 	defer f.Close()
+	if fi, err := f.Stat(); err == nil && fi.IsDir() {
+		return dirDigest(p)
+	}
 	h := sha256.New()
 	if _, err := io.Copy(h, f); err != nil {
 		return "", err
@@ -518,4 +522,96 @@ func Grep(ctx context.Context, root, tree, pattern string, words, fixed bool, pa
 		lines = append(lines, l)
 	}
 	return lines, false, nil
+}
+
+// keptUntracked lists the untracked, non-ignored files that count toward a snapshot: not
+// scratch notes, not tool output. Directories that are untracked as a whole come back
+// collapsed from git; one that is tool output is dropped unlisted, any other is expanded.
+func keptUntracked(ctx context.Context, root string, scratch []string) ([]string, error) {
+	out, err := Git(ctx, root, nil, "ls-files", "-z", "--others", "--exclude-standard", "--directory")
+	if err != nil {
+		return nil, err
+	}
+	var files []string
+	for _, e := range strings.Split(out, "\x00") {
+		switch {
+		case e == "":
+		case !strings.HasSuffix(e, "/"):
+			files = append(files, e)
+		case len(policy.ToolArtifacts(root, []string{e + "x"})) > 0:
+			// Whole directory is tool output (the probe name is no artifact file name).
+		default:
+			sub, err := Git(ctx, root, nil, "ls-files", "-z", "--others", "--exclude-standard", "--", e)
+			if err != nil {
+				return nil, err
+			}
+			for _, f := range strings.Split(sub, "\x00") {
+				if f == "" {
+					continue
+				}
+				// A nested repository is listed as its directory; add records it as a gitlink.
+				files = append(files, strings.TrimSuffix(f, "/"))
+			}
+		}
+	}
+	skip := map[string]bool{}
+	for _, f := range ScratchFiles(files, scratch) {
+		skip[f] = true
+	}
+	for _, f := range policy.ToolArtifacts(root, files) {
+		skip[f] = true
+	}
+	keep := files[:0:0]
+	for _, f := range files {
+		if !skip[f] {
+			keep = append(keep, f)
+		}
+	}
+	return keep, nil
+}
+
+// gitStdin runs git with input on stdin, with the same deadline and environment as Git.
+func gitStdin(ctx context.Context, dir string, env []string, input string, args ...string) error {
+	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
+	defer cancel()
+	c := exec.CommandContext(ctx, "git", slices.Concat(fsx.GitDurable, args)...)
+	c.Dir = dir
+	c.Env = slices.Concat(os.Environ(), []string{"GIT_TERMINAL_PROMPT=0", "GIT_EDITOR=true", "GIT_PAGER=cat", "LC_ALL=C"}, fsx.GitEnv(dir), env)
+	c.WaitDelay = 2 * time.Second
+	c.Stdin = strings.NewReader(input)
+	var errb bytes.Buffer
+	c.Stderr = &errb
+	if err := c.Run(); err != nil {
+		return fmt.Errorf("git %s: %v: %s", strings.Join(args, " "), err, strings.TrimSpace(errb.String()))
+	}
+	return nil
+}
+
+// dirDigest digests a directory (an asset folder named in a plan) by each file's path,
+// size and modification time, so a changed or replaced file changes the digest without
+// reading every byte at each snapshot.
+func dirDigest(dir string) (string, error) {
+	h := sha256.New()
+	if real, err := filepath.EvalSymlinks(dir); err == nil {
+		dir = real // a worktree links the folder in
+	}
+	err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			return nil
+		}
+		fi, err := d.Info()
+		if err != nil {
+			return err
+		}
+		rel, _ := filepath.Rel(dir, p)
+		fmt.Fprintf(h, "%s\x00%d\x00%d\n", filepath.ToSlash(rel), fi.Size(), fi.ModTime().UnixNano())
+		return nil
+	})
+	if err != nil {
+		return "", err
+	}
+	return "dir:" + hex.EncodeToString(h.Sum(nil))[:16], nil
 }

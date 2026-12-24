@@ -2,12 +2,13 @@ package main
 
 import (
 	"os"
-	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/iD024/ship/internal/engine"
 )
 
-// 0.3.5 fix: a CLI started by ship_run takes the session that ran it, so it writes as
+// A CLI started by ship_run takes the session that ran it, so it writes as
 // the lease holder; nothing else may name a session.
 func TestM35SessionFromEnv(t *testing.T) {
 	env := func(m map[string]string) func(string) string { return func(k string) string { return m[k] } }
@@ -47,35 +48,37 @@ func TestM35RecordFlagsCoverSpecFields(t *testing.T) {
 	}
 }
 
-// 0.3.6 phase 8: `ship workflow` writes the template with the project, spec and run
-// filled in and prints the line to paste.
-func TestM36WorkflowWritesTemplateAndPrintsRunLine(t *testing.T) {
-	root := t.TempDir()
-	line, err := writeWorkflow(root, "docs/Gym Widget.md", "run_01ABC")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.HasSuffix(line, "/run-workflow Run .ship/workflows/gym-widget.py") {
-		t.Fatalf("line %q", line)
-	}
-	b, err := os.ReadFile(filepath.Join(root, ".ship", "workflows", "gym-widget.py"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	src := string(b)
-	for _, want := range []string{`PROJECT = "` + root + `"`, `SPEC = "docs/Gym Widget.md"`, `RUN = "run_01ABC"`, "EXPERIMENTAL", "unverified", "ship_next", "parallel(", "log(r)"} {
-		if !strings.Contains(strings.ToLower(src), strings.ToLower(want)) {
-			t.Errorf("workflow lacks %q", want)
+// The headless runner and the workflow template are gone; each command says so in
+// one line, whatever its arguments, and does nothing else.
+func TestRemovedCommandsSaySo(t *testing.T) {
+	for _, c := range [][]string{
+		{"conduct"}, {"conduct", "docs/spec.md", "--runner", "agy", "--detach"},
+		{"workflow", "docs/spec.md"}, {"doctor", "--runner", "agy"},
+	} {
+		root := t.TempDir()
+		t.Chdir(root)
+		err := dispatch(t.Context(), engine.New(t.TempDir(), "user"), c[0], c[1:])
+		if err == nil {
+			t.Fatalf("%v: no error", c)
+		}
+		msg := err.Error()
+		if !strings.Contains(msg, "was removed in 0.3.11") || !strings.Contains(msg, "/ship") || strings.Contains(msg, "\n") {
+			t.Errorf("%v: %q", c, msg)
+		}
+		if ents, _ := os.ReadDir(root); len(ents) != 0 {
+			t.Errorf("%v wrote %v", c, ents)
 		}
 	}
-	if strings.Contains(src, "{{") {
-		t.Fatal("placeholder left in the workflow")
+	for _, gone := range []string{"ship conduct", "ship workflow", "--runner"} {
+		if strings.Contains(usage, gone) {
+			t.Errorf("the help still lists %q", gone)
+		}
 	}
 }
 
-func TestM36ConductFlagsReorder(t *testing.T) {
-	got := reorder([]string{"docs/spec.md", "--detach", "--runner", "agy"})
-	if strings.Join(got, " ") != "--detach --runner agy docs/spec.md" {
+func TestReorderPutsFlagsFirst(t *testing.T) {
+	got := reorder([]string{"docs/spec.md", "--dry-run", "--project", "x"})
+	if strings.Join(got, " ") != "--dry-run --project x docs/spec.md" {
 		t.Fatalf("%v", got)
 	}
 }

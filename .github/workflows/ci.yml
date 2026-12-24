@@ -18,3 +18,12 @@ jobs:
           go-version-file: go.mod
       - run: go vet ./...
       - run: go test -race ./...
+      - name: No function that nothing reaches
+        # deadcode only prints what it finds, so any output fails the step.
+        run: |
+          dead="$(go run golang.org/x/tools/cmd/deadcode@v0.54.0 ./...)"
+          if [ -n "$dead" ]; then echo "$dead" >&2; exit 1; fi
+      - name: No function harder to read than the worst one today
+        # The limit is today's highest cognitive complexity (LayoutPlan). Lower it when that
+        # function is split; never raise it.
+        run: go run github.com/uudashr/gocognit/cmd/gocognit@v1.3.0 -over 117 .

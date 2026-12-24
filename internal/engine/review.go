@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/iD024/ship/internal/trace"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -24,7 +25,7 @@ import (
 	"github.com/iD024/ship/internal/snapshot"
 )
 
-// Independent review (M2).
+// Independent review.
 //
 // The Lead asks for a review with ship_review_request. The engine freezes a packet for
 // the current snapshot (goal, criteria, diff, references, standards) and records the
@@ -132,7 +133,7 @@ type ReviewReport struct {
 	Summary    string    `json:"summary"`
 	Findings   []Finding `json:"findings"`
 	Correction bool      `json:"correction,omitempty"`
-	// M3: the Reviewer's optional per-criterion marks.
+	// The Reviewer's optional per-criterion marks.
 	Acceptance []AcceptanceMark `json:"acceptance,omitempty"`
 	Session    string           `json:"session"`
 	Provenance string           `json:"provenance,omitempty"`
@@ -179,7 +180,7 @@ func (s *State) reportFor(p string) *ReviewReport {
 }
 
 // roundsUsed is the review budget used for target: full rounds count 1, a narrow delta
-// round 0.5 (M2.7). It also returns the actual rounds and requests.
+// round 0.5. It also returns the actual rounds and requests.
 func (s *State) roundsUsed(target string) (used float64, rounds, requests int) {
 	for _, r := range s.Reviews {
 		if r.Target != target {
@@ -348,7 +349,7 @@ func reviewAt(s *State, target, snap string, now time.Time) reviewState {
 	return st
 }
 
-// ownerQuestions (M2.7): at standard risk, when every open blocking finding of a code
+// ownerQuestions: at standard risk, when every open blocking finding of a code
 // review is a cited P1 the Reviewer marked low confidence, the findings go to the owner
 // as questions instead of starting a fix round. The item can then only reach READY FOR
 // REVIEW, never VERIFIED. P0, sensitive work, design and Review mode, and findings
@@ -473,10 +474,10 @@ type PacketCriterion struct {
 	Expect string `json:"expect"`
 	Check  string `json:"check"`
 	Proof  string `json:"proof"`
-	Task   string `json:"task,omitempty"` // M3: the crew task that owns it
+	Task   string `json:"task,omitempty"` // the crew task that owns it
 }
 
-// PacketTask is one crew task as the Reviewer sees it (M3): who changed what, from
+// PacketTask is one crew task as the Reviewer sees it: who changed what, from
 // which branch, and the Builder's own account, which is a claim to check.
 type PacketTask struct {
 	ID      string   `json:"id"`
@@ -564,6 +565,14 @@ type ReviewRequestInput struct {
 
 // RequestReview freezes a review packet for the current snapshot and records the request.
 func (e *Engine) RequestReview(ctx context.Context, in ReviewRequestInput) (string, error) {
+	out, err := e.requestReview(ctx, in)
+	if err == nil && strings.HasPrefix(out, "Refused") {
+		e.TraceItem(in.Item, trace.Line{Kind: trace.KindGate, Event: "review", Decision: "refused", Text: trace.Text(out)})
+	}
+	return out, err
+}
+
+func (e *Engine) requestReview(ctx context.Context, in ReviewRequestInput) (string, error) {
 	release, err := e.begin(in.Item, "ship_review_request")
 	if err != nil {
 		return "", err
@@ -591,7 +600,7 @@ func (e *Engine) RequestReview(ctx context.Context, in ReviewRequestInput) (stri
 	case target == "design" && h.st.Design == "":
 		return "", errors.New("record the design document first: ship_record(kind=design, text=<path of the design doc>)")
 	case h.policyPending && h.st.Mode != "review":
-		return policyMessage(h.st.Item), nil
+		return policyMessage(h.st), nil
 	case len(h.st.Open) > 0:
 		return "", errors.New("a command is still running; wait for it before requesting a review")
 	}
@@ -600,7 +609,7 @@ func (e *Engine) RequestReview(ctx context.Context, in ReviewRequestInput) (stri
 	// round counts half (see roundsUsed); MaxReviewRounds actual rounds stay a hard stop.
 	used, rounds, requests := h.st.roundsUsed(target)
 	if used >= float64(h.st.reviewLimit()) || rounds >= h.st.hardRoundLimit() || requests >= 2*h.st.reviewLimit() {
-		return fmt.Sprintf("Refused: %s review rounds already used for this item. Ask the owner whether to continue (`ship decide %s extend-budget --reason \"…\"`), or let the owner review it.", roundFigure(used, h.st.reviewLimit()), h.st.Item), nil
+		return fmt.Sprintf("Refused: %s review rounds already used for this item. Ask the owner whether to continue (%s), or let the owner review it.", roundFigure(used, h.st.reviewLimit()), offer(h.st, h.charter, "", "extend-budget", "")), nil
 	}
 	snap, err := h.reviewSnapshot(ctx)
 	if err != nil {
@@ -668,7 +677,7 @@ func (e *Engine) RequestReview(ctx context.Context, in ReviewRequestInput) (stri
 }
 
 func invokeHint(packet string) string {
-	return fmt.Sprintf("Next: invoke the subagent `ship-reviewer` with exactly this message: \"Review SHIP packet %s.\" Pass nothing else: no summary, no opinions, no conversation. Wait for its message (don't poll or edit files meanwhile), then call ship_finish: it reports the review result. If it replies NO PACKET, its tools hadn't loaded yet (common on its first start in a conversation): invoke it once more with the same message.", packet)
+	return fmt.Sprintf("Next: invoke the subagent `ship-reviewer` with exactly this message: \"Review SHIP packet %s.\" Pass nothing else: no summary, no opinions, no conversation. Wait for its message (don't poll or edit files meanwhile), then call ship_finish: it reports the review result. If it replies NO PACKET, its tools hadn't loaded yet (common on its first start in a conversation): invoke it once more with the same message. If the App says it is not found: ask the user to open a new conversation in this folder and send /ship continue; don't review it yourself.", packet)
 }
 
 func (h *handle) buildPacket(ctx context.Context, snap snapshot.Snapshot, target string, round int) (*Packet, error) {
@@ -690,7 +699,13 @@ func (h *handle) buildPacket(ctx context.Context, snap snapshot.Snapshot, target
 			proof = "passed on an earlier tree only"
 		}
 		if cr.ExpectRed && st.red != nil {
-			proof += "; failing test recorded before the fix (" + st.red.ID + ")"
+			if st.red.Derived != "" {
+				proof += "; fails without this part's code (derived, " + st.red.ID + ")"
+			} else {
+				proof += "; failing test recorded before the fix (" + st.red.ID + ")"
+			}
+		} else if n := proofNote(s, cr, st); n != "" {
+			proof += "; " + n
 		}
 		p.Criteria = append(p.Criteria, PacketCriterion{ID: cr.ID, Expect: cr.Expect, Check: cr.Check, Proof: proof, Task: h.owned()[cr.ID]})
 	}
@@ -797,8 +812,8 @@ func diffPath(header string) string {
 // point for the Reviewer, not proof, and an empty list never proves there are no
 // callers. M2.7: unchanged lines inside a changed file count too (a caller in the same
 // file is as easy to miss as one elsewhere); the definition and the changed lines don't.
-// When the project's map source is graphify or codebase-memory and its map is fresh,
-// its callers are added, each re-checked against the frozen tree and labelled.
+// When the project's map source is codebase-memory and its index is ready, its callers are
+// added, each re-checked against the frozen tree and labelled.
 func references(ctx context.Context, root, tree, diff string, changed []string) []string {
 	syms := map[string]bool{}
 	added := addedLines(diff)
@@ -879,7 +894,7 @@ func references(ctx context.Context, root, tree, diff string, changed []string) 
 			break
 		}
 	}
-	out = append(out, providerCallers(ctx, root, tree, names, seen)...)
+	out = append(out, providerCallers(ctx, root, tree, names)...)
 	if incomplete {
 		out = append(out, "… lookup incomplete (more symbols, or a search failed); use ship_search")
 	}
@@ -916,7 +931,7 @@ func deltaIsWide(ctx context.Context, s *State, p *Packet, diff string) bool {
 // diff. A RED tree whose objects are gone shows as unknown. Context for the Reviewer,
 // not a gate.
 func (h *handle) testsChangedAfterRed(ctx context.Context, snap snapshot.Snapshot) ([]string, string) {
-	var out, paths []string
+	var out []string
 	byTree := map[string][]string{}
 	var trees []string
 	for _, cr := range h.st.Criteria {
@@ -959,7 +974,6 @@ func (h *handle) testsChangedAfterRed(ctx context.Context, snap snapshot.Snapsho
 			if d, err := snapshot.DiffPaths(ctx, h.st.Root, tree, snap.Tree, mine); err == nil {
 				diff.WriteString(d + "\n")
 			}
-			paths = append(paths, mine...)
 		}
 	}
 	d, omitted, cut := capDiff(secrets.Redact(strings.TrimRight(diff.String(), "\n")), 8<<10)
@@ -1029,86 +1043,38 @@ func isDefinition(text, name string) bool {
 	return false
 }
 
-// providerCallers adds call sites from a fresh graphify graph or codebase-memory index,
-// when the project names one. Each site is re-located in the frozen tree by the
-// symbol's name; sites that don't match are dropped and counted.
-func providerCallers(ctx context.Context, root, tree string, names []string, seen map[string]bool) []string {
+// providerCallers adds the callers codebase-memory's index knows, when the project names it
+// as its map source. The index gives names only: one that isn't in the frozen tree is
+// dropped and counted.
+func providerCallers(ctx context.Context, root, tree string, names []string) []string {
 	provider := readProjectSettings(root).Context.Provider
-	if provider != "graphify" && provider != "codebase-memory" && provider != "auto" || len(names) == 0 {
+	if len(names) == 0 || provider != codemap.CBM && (provider != "auto" || !codemap.CBMAvailable()) {
 		return nil
 	}
 	pctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	useGraph := provider == "graphify" || provider == "auto" && codemap.GraphifyPresent(root)
-	useCBM := provider == "codebase-memory" || provider == "auto" && !useGraph && codemap.CBMAvailable()
 	var out []string
 	dropped := 0
 	for i, n := range names {
 		if i == 5 || pctx.Err() != nil {
 			break
 		}
-		var sites []codemap.Site
-		var err error
-		switch {
-		case useGraph:
-			sites, err = codemap.GraphifyCallers(pctx, root, n, 10)
-		case useCBM:
-			sites, err = codemap.CBMCallers(pctx, root, n, 10)
-		}
+		callers, err := codemap.CBMCallers(pctx, root, n, 10)
 		if err != nil {
 			return append(out, "("+provider+" callers not used: "+clip(err.Error(), 100)+")")
 		}
-		for _, site := range sites {
-			if site.Path == "" {
-				// A name only: keep it when the frozen tree has it.
-				if hits, _, err := snapshot.Grep(pctx, root, tree, site.Caller, true, true, nil, 1); err == nil && len(hits) > 0 {
-					out = append(out, fmt.Sprintf("%s ← called by %s (%s; no location given, use ship_search)", n, site.Caller, site.Source))
-				} else {
-					dropped++
-				}
-				continue
-			}
-			text, err := snapshot.ShowFile(pctx, root, tree, site.Path)
-			if err != nil {
+		for _, c := range callers {
+			if hits, _, err := snapshot.Grep(pctx, root, tree, c, true, true, nil, 1); err != nil || len(hits) == 0 {
 				dropped++
 				continue
 			}
-			ln := relocate(strings.Split(text, "\n"), n, site.Line)
-			if ln == 0 {
-				dropped++
-				continue
-			}
-			key := fmt.Sprintf("%s:%d", site.Path, ln)
-			if seen[n+key] {
-				continue
-			}
-			seen[n+key] = true
-			line := strings.Split(text, "\n")[ln-1]
-			out = append(out, fmt.Sprintf("%s → %s:%s (%s)", n, key, clip(secrets.Redact(strings.TrimSpace(line)), 160), site.Source))
+			out = append(out, fmt.Sprintf("%s ← called by %s (%s; no location given, use ship_search)", n, c, codemap.CBM))
 		}
 	}
 	if dropped > 0 {
 		out = append(out, fmt.Sprintf("(%s hints dropped: %d did not match the frozen tree)", provider, dropped))
 	}
 	return out
-}
-
-// relocate finds the line (1-based) nearest to near that mentions name, or 0.
-func relocate(lines []string, name string, near int) int {
-	best, dist := 0, 1<<30
-	for i, l := range lines {
-		if !strings.Contains(l, name) || isDefinition(l, name) {
-			continue
-		}
-		d := i + 1 - near
-		if d < 0 {
-			d = -d
-		}
-		if d < dist {
-			best, dist = i+1, d
-		}
-	}
-	return best
 }
 
 var commonWord = map[string]bool{"main": true, "init": true, "test": true, "new": true, "get": true, "set": true, "run": true, "self": true, "this": true, "build": true, "String": true, "Error": true}
@@ -1257,7 +1223,7 @@ Be terse: a two-sentence summary and one-sentence impacts. A delta packet covers
 Submit once: ship_report(packet, verdict, summary, findings=[{severity, title, impact, file, line, quote, reproduction?, confidence?}]). Then stop. Don't edit files, don't run commands, and don't ask the Lead for its opinion.`
 
 // SearchInput is a Reviewer's search of the reviewed tree: a pattern (git grep), or
-// (M2.7) a line range of one file.
+// a line range of one file.
 type SearchInput struct {
 	Packet  string     `json:"packet"`
 	Pattern string     `json:"pattern,omitempty"`
@@ -1310,7 +1276,7 @@ func (e *Engine) Search(ctx context.Context, in SearchInput) (string, error) {
 	if err := checkSearchShape(in); err != nil {
 		return "", err
 	}
-	// M2.6: a Reviewer made 56 searches over three rounds for a 4-file change. Each packet
+	// A Reviewer made 56 searches over three rounds for a 4-file change. Each packet
 	// gets maxSearches; then the Reviewer reports with what it has.
 	_, dir, err := e.findItem(p.Item)
 	if err != nil {
@@ -1606,12 +1572,12 @@ func (h *handle) reviewGate(snap string, res *FinishResult) {
 	s := h.st
 	r := reviewAt(s, "code", snap, h.e.Now())
 	if r.Status == "fail" || r.Status == "disputed" {
-		res.Missing = append(res.Missing, capitalize(r.describe())+fmt.Sprintf(". Fix them and request a new review, or ask the owner to dismiss a finding (`ship decide %s dismiss-finding <ID> --reason \"…\"`).", s.Item))
+		res.Missing = append(res.Missing, capitalize(r.describe())+fmt.Sprintf(". Fix them and request a new review, or ask the owner to dismiss a finding (%s).", dismissOffer(s, r)))
 		return
 	}
 	if r.Status == "owner_question" {
 		res.Status = StReadyForReview
-		res.Proof = append(res.Proof, capitalize(r.describe())+fmt.Sprintf(". The owner decides each one: dismiss it (`ship decide %s dismiss-finding <ID> --reason \"…\"`), accept the work (`ship decide %s review-accept`), or ask for a fix.", s.Item, s.Item))
+		res.Proof = append(res.Proof, capitalize(r.describe())+fmt.Sprintf(". The owner decides each one: dismiss it (%s), accept the work (`ship decide %s review-accept`), or ask for a fix.", dismissOffer(s, r), s.Item))
 		return
 	}
 	if r.Report != nil {
@@ -1640,17 +1606,17 @@ func (h *handle) reviewGate(snap string, res *FinishResult) {
 			return
 		}
 		if !h.charter.ReviewOn() && r.Status == "none" {
-			// The owner turned the Reviewer off: everything else passed, but no
-			// independent review happened, so this must not read as VERIFIED.
+			// Everything else passed, but no independent review happened, so this must
+			// not read as VERIFIED.
 			res.Status = StChecked
-			res.Proof = append(res.Proof, "Independent review is off (charter \"review\": \"off\"): not reviewed.")
+			res.Proof = append(res.Proof, "Not reviewed independently: "+notReviewedWhy(h.charter)+".")
 			return
 		}
 		res.Status = StReadyForReview
 		res.Proof = append(res.Proof, "Risk is standard: "+r.describe()+". Request one (ship_review_request), or the owner reviews and accepts.")
 	case "sensitive":
 		if r.Status != "pass" && waived == nil {
-			res.Missing = append(res.Missing, fmt.Sprintf("Sensitive work needs an independent review of this snapshot (%s). Call ship_review_request and invoke the ship-reviewer subagent; if no subagent is available the owner can waive it (`ship decide %s waive review --reason \"…\"`).", r.describe(), s.Item))
+			res.Missing = append(res.Missing, fmt.Sprintf("Sensitive work needs an independent review of this snapshot (%s). Call ship_review_request and invoke the ship-reviewer subagent; if no subagent is available the owner can waive it (%s).", r.describe(), offer(s, h.charter, snap, "waive", "review")))
 			return
 		}
 		if waived != nil {

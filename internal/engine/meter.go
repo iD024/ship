@@ -1,7 +1,6 @@
 package engine
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -16,7 +15,7 @@ import (
 	"github.com/iD024/ship/internal/record"
 )
 
-// Meter (M2.7): in an opted-in workspace the guard hook (PreToolUse, matcher *) sees
+// Meter: in an opted-in workspace the guard hook (PreToolUse, matcher *) sees
 // every tool call of the Lead and of hooked subagents. It appends one line per call to
 // the project's meter.jsonl in the SHIP store: the tool name, a class, a repo-relative
 // path and a line range when the call names them. It never stores file contents,
@@ -181,19 +180,12 @@ func lineRange(args map[string]any) []int {
 func (e *Engine) readMeter(pid string) []meterLine {
 	var out []meterLine
 	for _, p := range []string{e.meterPath(pid) + ".1", e.meterPath(pid)} {
-		f, err := os.Open(p)
-		if err != nil {
-			continue
-		}
-		sc := bufio.NewScanner(f)
-		sc.Buffer(make([]byte, 64<<10), 1<<20)
-		for sc.Scan() {
+		fsx.JSONLines(p, func(b []byte) {
 			var l meterLine
-			if json.Unmarshal(sc.Bytes(), &l) == nil && l.Class != "" {
+			if json.Unmarshal(b, &l) == nil && l.Class != "" {
 				out = append(out, l)
 			}
-		}
-		f.Close()
+		})
 	}
 	return out
 }

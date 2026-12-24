@@ -6,111 +6,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 )
-
-// ---------- graphify ----------
-
-const graphPath = "graphify-out/graph.json"
-
-// GraphifyPresent reports whether the checkout has a graphify graph.
-func GraphifyPresent(root string) bool {
-	fi, err := os.Stat(filepath.Join(root, graphPath))
-	return err == nil && fi.Mode().IsRegular()
-}
-
-type graphNode struct {
-	ID         string `json:"id"`
-	Label      string `json:"label"`
-	SourceFile string `json:"source_file"`
-	Location   string `json:"source_location"`
-}
-
-type graphEdge struct {
-	Source   string `json:"source"`
-	Target   string `json:"target"`
-	Relation string `json:"relation"`
-	Location string `json:"source_location"`
-}
-
-type graph struct {
-	Nodes []graphNode `json:"nodes"`
-	Links []graphEdge `json:"links"`
-	Edges []graphEdge `json:"edges"`
-}
-
-const maxGraphBytes = 64 << 20
-
-func loadGraph(root string) (*graph, error) {
-	p := filepath.Join(root, graphPath)
-	fi, err := os.Stat(p)
-	if err != nil {
-		return nil, errors.New("no " + graphPath)
-	}
-	if fi.Size() > maxGraphBytes {
-		return nil, fmt.Errorf("%s is over %d MB", graphPath, maxGraphBytes>>20)
-	}
-	b, err := os.ReadFile(p)
-	if err != nil {
-		return nil, err
-	}
-	var g graph
-	if err := json.Unmarshal(b, &g); err != nil {
-		return nil, fmt.Errorf("%s is not valid JSON: %v", graphPath, err)
-	}
-	if len(g.Nodes) == 0 {
-		return nil, errors.New(graphPath + " has no nodes")
-	}
-	if len(g.Links) == 0 {
-		g.Links = g.Edges
-	}
-	return &g, nil
-}
-
-// GraphifyFresh reports whether graph.json is newer than HEAD's commit and than every
-// tracked file changed since HEAD. A stale graph may suggest files (labelled stale) but
-// never supplies callers.
-func GraphifyFresh(ctx context.Context, root string) bool {
-	fi, err := os.Stat(filepath.Join(root, graphPath))
-	if err != nil {
-		return false
-	}
-	out, err := gitOut(ctx, root, "log", "-1", "--format=%ct")
-	if err != nil {
-		return false
-	}
-	if ct, err := strconv.ParseInt(strings.TrimSpace(out), 10, 64); err != nil || fi.ModTime().Before(time.Unix(ct, 0)) {
-		return false
-	}
-	changed, err := gitOut(ctx, root, "diff", "--name-only", "-z", "HEAD")
-	if err != nil {
-		return false
-	}
-	for _, f := range strings.Split(changed, "\x00") {
-		if f == "" {
-			continue
-		}
-		if cf, err := os.Lstat(filepath.Join(root, f)); err == nil && cf.ModTime().After(fi.ModTime()) {
-			return false
-		}
-	}
-	return true
-}
-
-func gitOut(ctx context.Context, root string, args ...string) (string, error) {
-	c := exec.CommandContext(ctx, "git", args...)
-	c.Dir = root
-	c.Env = append(os.Environ(), "LC_ALL=C", "GIT_TERMINAL_PROMPT=0")
-	b, err := c.Output()
-	return string(b), err
-}
 
 // relPath turns a provider path into a checkout-relative one, or "".
 func relPath(root, p string) string {
@@ -131,111 +33,8 @@ func relPath(root, p string) string {
 	return p
 }
 
-func graphifyCandidates(ctx context.Context, opt Options, files []string) (Result, error) {
-	g, err := loadGraph(opt.Root)
-	if err != nil {
-		return Result{}, err
-	}
-	res := Result{Source: "graphify"}
-	if !GraphifyFresh(ctx, opt.Root) {
-		res.Notes = append(res.Notes, "stale map: graphify-out/graph.json is older than the latest commit or a changed file")
-	}
-	terms := Terms(opt.Request)
-	byFile := map[string]*Candidate{}
-	labels := map[string][]string{}
-	for _, n := range g.Nodes {
-		path := relPath(opt.Root, n.SourceFile)
-		hit := false
-		for _, t := range terms {
-			if slices.ContainsFunc(words(n.Label+" "+n.ID), func(w string) bool { return match(t, w) }) {
-				hit = true
-				break
-			}
-		}
-		if !hit {
-			continue
-		}
-		if path == "" || !slices.Contains(files, path) {
-			res.Dropped++
-			continue
-		}
-		c := byFile[path]
-		if c == nil {
-			c = &Candidate{Path: path}
-			byFile[path] = c
-		}
-		c.Score++
-		if len(labels[path]) < 3 && !slices.Contains(labels[path], n.Label) {
-			labels[path] = append(labels[path], clip(n.Label, 48))
-		}
-	}
-	var cs []Candidate
-	for p, c := range byFile {
-		c.Reason = "graph nodes " + quoteList(labels[p])
-		if slices.Contains(opt.Changed, p) {
-			c.Score += 2
-			c.Reason += "; changed in the working tree"
-		}
-		cs = append(cs, *c)
-	}
-	res.Candidates = top(cs)
-	return res, nil
-}
-
-var reLine = regexp.MustCompile(`\d+`)
-
-// GraphifyCallers returns "path:line" call sites of symbol from a fresh graph, as the
-// graph recorded them (the caller of the review packet re-checks each one against the
-// frozen tree).
-func GraphifyCallers(ctx context.Context, root, symbol string, limit int) ([]Site, error) {
-	if !GraphifyFresh(ctx, root) {
-		return nil, errors.New("graphify map is stale")
-	}
-	g, err := loadGraph(root)
-	if err != nil {
-		return nil, err
-	}
-	targets := map[string]bool{}
-	nodes := map[string]graphNode{}
-	for _, n := range g.Nodes {
-		nodes[n.ID] = n
-		if n.Label == symbol || n.Label == symbol+"()" || strings.HasSuffix(n.ID, "."+symbol) || strings.HasSuffix(n.ID, "_"+strings.ToLower(symbol)) {
-			targets[n.ID] = true
-		}
-	}
-	var out []Site
-	for _, e := range g.Links {
-		if !targets[e.Target] || (e.Relation != "calls" && e.Relation != "uses" && e.Relation != "references") {
-			continue
-		}
-		src := nodes[e.Source]
-		path := relPath(root, src.SourceFile)
-		if path == "" {
-			continue
-		}
-		loc := e.Location
-		if loc == "" {
-			loc = src.Location
-		}
-		line, _ := strconv.Atoi(reLine.FindString(loc))
-		out = append(out, Site{Path: path, Line: line, Symbol: symbol, Source: "graphify"})
-		if len(out) >= limit {
-			break
-		}
-	}
-	return out, nil
-}
-
-// Site is one provider-reported call site.
-type Site struct {
-	Path   string // repository-relative; "" when the provider gives only a name
-	Line   int
-	Caller string // the calling function's name, when known
-	Symbol string
-	Source string
-}
-
-// ---------- codebase-memory ----------
+// CBM is the provider name of codebase-memory, the one outside map source.
+const CBM = "codebase-memory"
 
 const cbmBinary = "codebase-memory-mcp"
 
@@ -338,7 +137,7 @@ func cbmCandidates(ctx context.Context, opt Options, files []string) (Result, er
 	if err != nil {
 		return Result{}, err
 	}
-	res := Result{Source: "codebase-memory"}
+	res := Result{Source: CBM}
 	if status != "ready" {
 		res.Notes = append(res.Notes, "codebase-memory index status: "+status)
 	}
@@ -383,10 +182,10 @@ func cbmCandidates(ctx context.Context, opt Options, files []string) (Result, er
 	return res, nil
 }
 
-// CBMCallers returns the names of functions that call symbol, from codebase-memory's
+// CBMCallers returns the names of up to limit functions that call symbol, from codebase-memory's
 // index (an inbound trace, depth 1). The trace gives no file or line: the review packet
 // keeps a name only when it appears in the frozen tree.
-func CBMCallers(ctx context.Context, root, symbol string, limit int) ([]Site, error) {
+func CBMCallers(ctx context.Context, root, symbol string, limit int) ([]string, error) {
 	if status, err := cbmReady(ctx, root); err != nil {
 		return nil, err
 	} else if status != "ready" {
@@ -396,7 +195,7 @@ func CBMCallers(ctx context.Context, root, symbol string, limit int) ([]Site, er
 	if err != nil {
 		return nil, err
 	}
-	var out []Site
+	var out []string
 	for _, l := range strings.Split(txt, "\n") {
 		if !strings.HasPrefix(l, "  ") {
 			continue
@@ -405,7 +204,7 @@ func CBMCallers(ctx context.Context, root, symbol string, limit int) ([]Site, er
 		if len(f) == 0 || f[0] == symbol {
 			continue
 		}
-		out = append(out, Site{Caller: f[0], Symbol: symbol, Source: "codebase-memory"})
+		out = append(out, f[0])
 		if len(out) >= limit {
 			break
 		}

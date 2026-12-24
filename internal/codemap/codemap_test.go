@@ -172,50 +172,18 @@ func TestBuiltinLargeRepoIsPartial(t *testing.T) {
 	}
 }
 
-func graphJSON(nodes, links string) string {
-	return `{"directed":true,"nodes":[` + nodes + `],"links":[` + links + `]}`
-}
-
-func TestGraphifyProvider(t *testing.T) {
+// graphify was a map source until 0.3.11. A project.json that still names it gets the
+// built-in map and one line that says so, even when a graph file is there.
+func TestGraphifyFallsBackToBuiltin(t *testing.T) {
 	d := todoApp(t)
-	g := graphJSON(`{"id":"todostore_savetodos","label":"saveTodos","source_file":"src/todoStore.js","source_location":"L3"},
-		{"id":"todostore_loadtodos","label":"loadTodos","source_file":"src/todoStore.js","source_location":"L2"},
-		{"id":"app_inittodos","label":"initTodos","source_file":"src/gone.js","source_location":"L1"},
-		{"id":"app_initapp","label":"initApp","source_file":"src/app.js","source_location":"L1"}`,
-		`{"source":"app_initapp","target":"todostore_savetodos","relation":"calls","source_location":"L6"}`)
-	write(t, d, graphPath, g)
-	future := time.Now().Add(time.Minute)
-	os.Chtimes(filepath.Join(d, graphPath), future, future)
-	r := Find(ctx, Options{Root: d, Request: "where are todos saved", Provider: "graphify"})
-	if r.Source != "graphify" || len(r.Candidates) == 0 || r.Candidates[0].Path != "src/todoStore.js" || r.Dropped != 1 {
-		t.Fatalf("graphify: %+v\n%s", r, r.Render())
+	write(t, d, "graphify-out/graph.json", `{"nodes":[{"id":"x","label":"saveTodos","source_file":"src/app.js"}]}`)
+	r := Find(ctx, Options{Root: d, Request: "where do todos persist", Provider: "graphify"})
+	if r.Source != "builtin" || len(r.Candidates) == 0 || len(r.Notes) != 1 || !strings.Contains(r.Notes[0], `"graphify" is not supported`) || !strings.Contains(r.Notes[0], "using builtin") {
+		t.Fatalf("graphify: %+v", r)
 	}
-	if !strings.Contains(r.Render(), "dropped: 1") || strings.Contains(r.Render(), "stale") {
-		t.Fatalf("render: %s", r.Render())
-	}
-	sites, err := GraphifyCallers(ctx, d, "saveTodos", 10)
-	if err != nil || len(sites) != 1 || sites[0].Path != "src/app.js" || sites[0].Line != 6 {
-		t.Fatalf("callers: %v %+v", err, sites)
-	}
-	// Auto prefers graphify when it is present.
-	if r := Find(ctx, Options{Root: d, Request: "todos saved", Provider: "auto"}); r.Source != "graphify" {
+	t.Setenv("PATH", t.TempDir()) // no codebase-memory either
+	if r := Find(ctx, Options{Root: d, Request: "where do todos persist", Provider: "auto"}); r.Source != "builtin" || strings.Contains(r.Render(), "graphify") {
 		t.Fatalf("auto: %+v", r)
-	}
-	// A file edited after the graph makes it stale: still suggests, never supplies callers.
-	later := future.Add(time.Minute)
-	write(t, d, "src/app.js", "// edited\n")
-	os.Chtimes(filepath.Join(d, "src/app.js"), later, later)
-	if r := Find(ctx, Options{Root: d, Request: "todos saved", Provider: "graphify"}); !strings.Contains(r.Render(), "stale map") {
-		t.Fatalf("stale: %s", r.Render())
-	}
-	if _, err := GraphifyCallers(ctx, d, "saveTodos", 10); err == nil {
-		t.Fatal("a stale graph must not supply callers")
-	}
-	// A malformed graph falls back to builtin with a note.
-	write(t, d, graphPath, "{not json")
-	r = Find(ctx, Options{Root: d, Request: "where do todos persist", Provider: "graphify"})
-	if r.Source != "builtin" || !strings.Contains(r.Render(), "graphify map unavailable") || len(r.Candidates) == 0 {
-		t.Fatalf("malformed: %s", r.Render())
 	}
 }
 
@@ -260,10 +228,10 @@ esac
 		t.Fatalf("cbm: %+v\n%s", r, r.Render())
 	}
 	sites, err := CBMCallers(ctx, d, "saveTodos", 5)
-	if err != nil || len(sites) != 1 || sites[0].Caller != "initApp" {
+	if err != nil || len(sites) != 1 || sites[0] != "initApp" {
 		t.Fatalf("cbm callers: %v %+v", err, sites)
 	}
-	// Auto without a graph uses codebase-memory.
+	// Auto uses codebase-memory when it is there.
 	if r := Find(ctx, Options{Root: d, Request: "todos persist", Provider: "auto"}); r.Source != "codebase-memory" {
 		t.Fatalf("auto: %+v", r)
 	}
@@ -308,7 +276,7 @@ func TestTermsKeepNamedStopwords(t *testing.T) {
 	}
 }
 
-// M2.8: candidates carry their length and the line of each matched name, and a big file
+// Candidates carry their length and the line of each matched name, and a big file
 // gets the ranged-read line.
 func TestRenderLinesAndAnchors(t *testing.T) {
 	d := t.TempDir()

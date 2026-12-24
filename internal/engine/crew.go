@@ -4,10 +4,9 @@ import (
 	"time"
 
 	"github.com/iD024/ship/internal/evidence"
-	"github.com/iD024/ship/internal/record"
 )
 
-// M3: the crew's state, projected from wave, packet and Builder events like the rest of
+// The crew's state, projected from wave, packet and Builder events like the rest of
 // State. Builders append side events (claims, writes, runs, reports) without the lease;
 // the Lead appends everything else.
 
@@ -20,7 +19,7 @@ type TaskAttempt struct {
 	From     string    `json:"from"` // the commit the worktree started from
 	Worktree string    `json:"worktree"`
 	Branch   string    `json:"branch"`
-	Deadline time.Time `json:"deadline"`
+	Deadline time.Time `json:"deadline"`         // set again when the Builder fetches the packet
 	Reason   string    `json:"reason,omitempty"` // "", retry, no_tools, conflict, fix, escalate
 	Agent    string    `json:"agent,omitempty"`  // the subagent the attempt was issued to (spec parts); "" = ship-builder
 	Digest   string    `json:"digest"`
@@ -34,7 +33,17 @@ type TaskAttempt struct {
 	Runs         []evidence.Record `json:"-"`
 	Report       *TaskReport       `json:"-"`
 	Rejections   []string          `json:"-"`
+	HandIn       *FailedHandIn     `json:"-"` // its report, when SHIP couldn't take it
 	Superseded   string            `json:"-"` // why, when a later attempt or the Lead replaced it
+	Made         string            `json:"-"` // the worktree's tree after its run commands last passed
+	Saved        *SavedWork        `json:"-"` // 0.3.10: its files, when the worktree went before they were merged
+}
+
+// late reports whether the attempt ran out of time. The time runs from the moment its
+// Builder fetched the packet; one that never did is ship_next's to start again. An attempt
+// whose report SHIP couldn't take was in time.
+func (a *TaskAttempt) late(now time.Time) bool {
+	return !a.Claimed.IsZero() && a.HandIn == nil && now.After(a.Deadline)
 }
 
 // TaskReport is a Builder's accepted report.
@@ -55,7 +64,9 @@ type WaveState struct {
 	N     int        `json:"wave"`
 	Base  string     `json:"base"` // commit every task worktree of this wave starts from
 	Tasks []string   `json:"tasks"`
-	Plan  [][]string `json:"plan,omitempty"` // wave 1 only: the layout every wave follows
+	Plan  [][]string `json:"plan,omitempty"` // the crew's first wave only: the layout every wave follows
+	// Fresh: the wave starts from the checkout, where the earlier waves already are.
+	Fresh bool `json:"fresh,omitempty"`
 	// Checkout is the owner's checkout tree when the wave started.
 	Checkout string    `json:"checkout,omitempty"`
 	Started  time.Time `json:"-"`
@@ -90,13 +101,14 @@ type ApplyResult struct {
 
 // Crew is the state of an item's crew, nil when it never started one.
 type Crew struct {
-	Base     string // the base commit of wave 1
+	Base     string // the commit the waves since the last fresh start build on
 	Waves    []*WaveState
 	Attempts []*TaskAttempt
 	Apply    *ApplyResult
 	Solo     string         // why the Lead turned the plan into solo steps, if it did
-	Polls    int            // ship_wave calls that found a wave still running
+	Keeps    bool           // going solo keeps the files of unfinished tasks
 	Grants   map[string]int // task -> extra attempts the owner granted (ship decide retry-task)
+	Granted  map[string]Grant
 }
 
 func (c *Crew) attempt(packet string) *TaskAttempt {
@@ -144,12 +156,14 @@ func (c *Crew) AttemptsOf(task string) (all, retries int) {
 	return all, retries
 }
 
-// Wave returns wave n (1-based), or nil.
+// Wave returns the wave numbered n in the part's layout, or nil when it wasn't started.
 func (c *Crew) Wave(n int) *WaveState {
-	if n < 1 || n > len(c.Waves) {
-		return nil
+	for _, w := range c.Waves {
+		if w.N == n {
+			return w
+		}
 	}
-	return c.Waves[n-1]
+	return nil
 }
 
 // Head is the commit the next wave starts from: the last integration, else the base.
@@ -158,125 +172,11 @@ func (c *Crew) Head() string {
 		if in := c.Waves[i].Integrated; in != nil && in.Commit != "" && len(in.Conflict) == 0 {
 			return in.Commit
 		}
+		if c.Waves[i].Fresh {
+			break
+		}
 	}
 	return c.Base
-}
-
-// foldCrew applies one crew event to the state.
-func (s *State) foldCrew(e record.Event) {
-	kind, seq, ts, decode := e.Kind, e.Seq, e.TS, e.Decode
-	if s.Crew == nil {
-		s.Crew = &Crew{}
-	}
-	c := s.Crew
-	side := func(packet string) *TaskAttempt {
-		a := c.attempt(packet)
-		if a != nil {
-			a.LastSide = ts
-		}
-		return a
-	}
-	switch kind {
-	case "wave_started":
-		var w WaveState
-		_ = decode(&w)
-		w.Seq, w.Started = seq, ts
-		if len(c.Waves) == 0 {
-			c.Base = w.Base
-		}
-		c.Waves = append(c.Waves, &w)
-	case "task_packet":
-		var a TaskAttempt
-		_ = decode(&a)
-		a.Seq, a.Created = seq, ts
-		for _, o := range c.Attempts {
-			if o.Task == a.Task && o.Superseded == "" {
-				o.Superseded = "attempt " + itoaInt(a.Attempt) + " replaced it"
-			}
-		}
-		c.Attempts = append(c.Attempts, &a)
-	case "task_superseded":
-		var p struct{ Packet, Reason string }
-		_ = decode(&p)
-		if a := c.attempt(p.Packet); a != nil && a.Superseded == "" {
-			a.Superseded = p.Reason
-		}
-	case "task_claimed":
-		var p struct {
-			Packet string `json:"packet"`
-		}
-		_ = decode(&p)
-		if a := side(p.Packet); a != nil && a.ClaimSession == "" {
-			a.Claimed, a.ClaimSession = ts, e.Session
-		}
-	case "task_write":
-		var p struct {
-			Packet string `json:"packet"`
-		}
-		_ = decode(&p)
-		if a := side(p.Packet); a != nil {
-			a.Writes++
-		}
-	case "task_run":
-		var p struct {
-			Packet   string          `json:"packet"`
-			Evidence evidence.Record `json:"evidence"`
-		}
-		_ = decode(&p)
-		if a := side(p.Packet); a != nil {
-			a.Runs = append(a.Runs, p.Evidence)
-			// A Builder's RED is the criterion's historical RED (it failed before the
-			// fix, whichever worktree it ran in). Its GREEN never proves your checkout.
-			if evidence.IsValidRed(p.Evidence) {
-				s.Runs = append(s.Runs, p.Evidence)
-				s.RunSeq[p.Evidence.ID] = seq
-			}
-		}
-	case "task_reported":
-		var r TaskReport
-		_ = decode(&r)
-		r.Seq, r.TS = seq, ts
-		if a := side(r.Packet); a != nil {
-			a.Report = &r
-		}
-	case "task_rejected":
-		var p struct{ Packet, Text string }
-		_ = decode(&p)
-		if a := side(p.Packet); a != nil {
-			a.Rejections = append(a.Rejections, p.Text)
-		}
-	case "wave_integrated":
-		var in Integration
-		_ = decode(&in)
-		in.Seq, in.TS = seq, ts
-		if w := c.Wave(in.Wave); w != nil {
-			w.Integrated = &in
-		}
-	case "integration_applied", "integration_held":
-		var r ApplyResult
-		_ = decode(&r)
-		r.Seq = seq
-		r.Applied = kind == "integration_applied"
-		c.Apply = &r
-	case "crew_solo":
-		var p struct{ Reason string }
-		_ = decode(&p)
-		c.Solo = p.Reason
-		for _, a := range c.Attempts {
-			if a.Superseded == "" && a.Report == nil {
-				a.Superseded = "the Lead went solo"
-			}
-		}
-	case "crew_poll":
-		c.Polls++
-	case "crew_grant":
-		var p struct{ Task string }
-		_ = decode(&p)
-		if c.Grants == nil {
-			c.Grants = map[string]int{}
-		}
-		c.Grants[p.Task]++
-	}
 }
 
 func itoaInt(n int) string {
@@ -296,11 +196,4 @@ func itoaInt(n int) string {
 		b = append([]byte{'-'}, b...)
 	}
 	return string(b)
-}
-
-// crewKinds are the events foldCrew handles.
-var crewKinds = map[string]bool{
-	"wave_started": true, "task_packet": true, "task_superseded": true, "task_claimed": true, "task_write": true,
-	"task_run": true, "task_reported": true, "task_rejected": true, "wave_integrated": true,
-	"integration_applied": true, "integration_held": true, "crew_solo": true, "crew_poll": true, "crew_grant": true,
 }

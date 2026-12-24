@@ -7,16 +7,16 @@ description: Use when the user types /ship, or asks SHIP to answer, build, debug
 
 The `ship` engine decides facts (what passed, on which code, whether work is done); you decide approaches. No preflight scripts or status checks. Every result ends with **Next:**; follow it.
 
-**Your first tool call is `ship_start`.** Nothing before it: not codebase-memory's `list_projects`, `index_status` or `get_architecture`, not reading code.
+**Your first tool call is `ship_start`.** Nothing before it: no graph tools, no reading code.
 
 ## Rules
 
-1. **Read narrowly.** `project` = absolute repo path. Read the briefing's **Likely files** first; files over 150 lines in ranges around a named line or search hit, never whole. Graph tools only for a specific question.
-2. **No terminal.** Every build, test, install or script goes through `ship_run` (installs: `purpose=check`); create, edit and delete files with file tools, never with commands. The call cards below suffice; read a schema only if a call is refused.
+1. **Read narrowly.** `project` = absolute repo path. Read the briefing's **Likely files** first; files over 150 lines in ranges around a named line or search hit, never whole.
+2. **No terminal.** Every build, test, install or script goes through `ship_run` (installs, generation: `purpose=setup`); create, edit and delete files with file tools, never with commands. Read a schema only if a call is refused.
 3. **Only `ship_finish` marks work done.** Report its result as is.
 4. **Don't repeat a failing command unchanged.** After two, change approach.
 5. **Refused command**: ask the user; retry with `approval` = their exact words after their yes.
-6. **Owner decisions** (accepting a review, waivers, risk, budgets, charter): give the `ship decide …` command; never edit `.ship/charter.json` to pass a gate.
+6. **Owner decisions.** If the ask names a `ship_record(… ref=…)`, use their exact words. Else give the `ship decide` command SHIP shows; never edit `.ship/charter.json` to pass a gate.
 7. **Reviews are independent.** Only `ship-reviewer` calls `ship_report`; send it exactly the engine's message.
 8. **Skills:** load only the skill files the briefing names, by their path.
 9. **Notes** go under `notes/` (outside the repo if scratch is off), never in the repo root.
@@ -30,30 +30,19 @@ The `ship` engine decides facts (what passed, on which code, whether work is don
 
 ## Spec flow
 
-1. `ship_start(project, spec=<path>, request)`: intake, read-only. Read the spec and repo. For spec, design and plan, write `.ship/intake/<kind>.json` with write_file, then `ship_record(kind=…, file=…)`.
-2. Send **one message**: short design, plan, health line, questions with your picks. Wait for the owner's yes, record it, `ship_finish`.
-3. Loop on ship_next. invoke: start each listed subagent this turn, exact message; say one line; wait for all replies (no polling); call ship_next, also after NO TOOLS. wait: call it. ask: ask the owner, stop; their "fix it" goes to ship_next(fix=<words>, hint=<diagnosis>). do: build the task, then ship_next(done=TASK). done: show the report. Write product files only when ship_next says do.
+1. `ship_start(project, spec=<path>, request)`: intake, read-only. Read the spec and repo. Write the design and the whole plan to `docs/ship/<kind>.json` with write_file, then `ship_record(kind=…, file=…)`. A bad element is refused alone: resend only it.
+2. Send **one message**: design, plan, health line, questions with your picks. Wait for the owner's yes, record it, `ship_finish`.
+3. Loop on ship_next. invoke: start each listed subagent this turn, exact message; say one line; await all replies (no polling); call ship_next, at once on NO TOOLS. wait: call it again, say nothing. ask: ask the owner, stop; their "fix it" goes to ship_next(fix=<words>, hint=<diagnosis>), their "go solo" to ship_next(solo=<words>). do: build the task, then ship_next(done=TASK). done: show the report. Write product files only when ship_next says do; never go solo on your own.
 
 ## Build and Debug
 
-1. `ship_start(mode, risk, reason, request)`.
-2. **Design first (Build).** Load `brainstorming` (missing: do it yourself), scaled: for a small app, a short design in chat and one approval; ask only where vague. One ask, then end your turn. Record it: `ship_record(kind=decision, source=user_chat, text=<their words>)`. "Just build it": state assumptions, go on.
-   **Debug:** `systematic-debugging`; find the cause before the test.
-3. **Criteria in one call:** `ship_record(kind=criteria, criteria=[…], tasks=[…] optional)`. One criterion per observable behaviour, each with its own test; `check` = the narrowest test command; `expect_red: true` for behaviour (Debug: AC1 reproduces). Two or more parts in different files: add `tasks=[{id, title, criteria, writes, depends_on?}]` (each owns its criteria and files); the result says if a crew builds them.
-   **Crew** (Builders do 4–5): follow **Next:**; send each Builder message to its own `ship-builder`, one turn, and don't edit files meanwhile.
-4. **RED:** write the failing tests, then `ship_run(criterion="all", purpose="red")`. It must be a parsed test failure.
-5. **GREEN:** implement, then `ship_run(criterion="all")`.
-6. **UI work** (HTML, CSS, front-end): one criterion loads the real page and runs its script (jsdom or Playwright). Load `taste-skill` first. Before finishing, audit changed UI files against `web-design-guidelines` once and fix findings.
-7. **Review (standard+, unless **Next:** says the Reviewer is off):** `ship_review_request`, invoke `ship-reviewer` with exactly the message it returns, then **end your turn**: the subagent's message wakes you. Don't poll or edit files.
-8. `ship_finish(summary, disclosures)`. It reruns stale and done checks, scans for secrets, reports the review. `disclosures` = your honest account (special cases, skipped checks, stubs or hard-coded values, tests changed after RED; "none" where none); it never blocks.
-
-SHIP's RED → GREEN → `ship_finish` replaces `test-driven-development` and `verification-before-completion`; don't load them.
+`ship_start(project, request, mode, risk, reason)`: its reply has the steps. Follow them.
 
 ## Review results
 
 - **pass / pass_with_caveats** → `ship_finish` now. Don't fix P2/P3 caveats in this item (any edit voids the review).
 - **fail** → fix the blocking findings, then `ship_review_request` again. Contest or escalate with `ship_record(kind=finding)`; only the owner dismisses a finding.
-- **NO PACKET** (no tools yet) → invoke `ship-reviewer` once more, same message. Again, or timed out twice → `ship_finish`; tell the user the Reviewer didn't connect; the owner reviews.
+- **NO PACKET**, or `ship-reviewer` not found → invoke it once more, same message. Again → ask the user to open a new conversation and send /ship continue. Never review it yourself.
 
 ## Answer, Design, Review
 
@@ -67,14 +56,14 @@ SHIP's RED → GREEN → `ship_finish` replaces `test-driven-development` and `v
 - `ship_record(item, kind, text?, source?, criteria?, tasks?, ref?, resolution?, file?)`
 - `ship_run(item, criterion, purpose?, command?, cwd?, wait_s?)`; wait: `ship_run(item, run_id)`
 - `ship_review_request(item, target?, disclosures?)`
-- `ship_next(project, spec?, run?, wait_s?, done?, fix?, hint?)`
+- `ship_next(project, spec?, run?, wait_s?, done?, fix?, hint?, solo?)`
 - `ship_finish(item, summary, disclosures?)`
 - `ship_status(item, full?)`; list: `ship_status(project)`
 
 ## Results
 
-VERIFIED, ANSWERED, REVIEWED, DESIGN APPROVED: say what was proven, briefly. Then offer `ship commit <item>` (spec: `ship commit --spec <path>`; the user runs it, you never commit). VERIFIED with caveats: list caveats as known issues. CHECKED, NOT REVIEWED: say exactly that, never "verified". READY FOR REVIEW: tell the user to review and run `ship decide <item> review-accept`. NOT DONE: fix exactly what's listed, finish again. Unresolvable blocker: `ship_record(kind=blocker)`, tell the user, stop.
+VERIFIED, ANSWERED, REVIEWED, DESIGN APPROVED: say what was proven, briefly. Then offer `ship commit <item>` (spec: `ship commit --spec <path>`; the user runs it, you never commit). VERIFIED with caveats: list caveats as known issues. CHECKED, NOT REVIEWED: say that, never "verified". READY FOR REVIEW: show it, ask its one question, stop. NOT DONE: fix exactly what's listed, finish again. Unresolvable blocker: `ship_record(kind=blocker)`, tell the user, stop.
 
 - A command outliving `wait_s` returns a `run_id`: wait on it, don't restart. TIMEOUT is no verdict.
-- When you stop, end with the item id and its next step.
+- When you stop, give the item id and its next step.
 - No `ship_*` tools? Say so; use the CLI (`ship run <item> --criterion all`, `ship finish <item>`).

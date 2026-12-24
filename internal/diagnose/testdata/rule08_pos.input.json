@@ -1,0 +1,14 @@
+{
+ "Items": [
+  {
+   "ID": "it_A",
+   "Created": "2026-12-19T10:00:00Z",
+   "Updated": "2026-12-19T10:08:20Z",
+   "Open": false
+  }
+ ],
+ "PlanDoneChecks": [
+  "flutter analyze",
+  "flutter test"
+ ]
+}

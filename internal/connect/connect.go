@@ -67,12 +67,6 @@ func InstallAntigravity(home, version string, skill []byte, dry, allowMCP bool) 
 	return connect(cfg, home, pinned, skill, dry, allowMCP, src, filepath.Join(user, ".local", "bin", "ship"))
 }
 
-// Antigravity wires an already installed binary into cfgDir (~/.gemini/config).
-// It returns the list of actions; with dry it changes nothing.
-func Antigravity(cfgDir, home, pinned string, skill []byte, dry, allowMCP bool) ([]string, error) {
-	return connect(cfgDir, home, pinned, skill, dry, allowMCP, nil, "")
-}
-
 func digest(data []byte) string {
 	sum := sha256.Sum256(data)
 	return hex.EncodeToString(sum[:])
@@ -224,6 +218,16 @@ func (m *Manifest) init() {
 	}
 }
 
+// installer is one run of connect. With dry it only says what it would do.
+type installer struct {
+	cfgDir, home string
+	pinned       string // the binary Antigravity runs
+	skillDir     string // skills/ship
+	dry          bool
+	man          *Manifest
+	acts         []string // what was done, for the owner
+}
+
 func connect(cfgDir, home, pinned string, skill []byte, dry, allowMCP bool, binary []byte, link string) ([]string, error) {
 	if !dry {
 		lock, err := fsx.LockFile(filepath.Join(home, ".connect.lock"))
@@ -232,206 +236,248 @@ func connect(cfgDir, home, pinned string, skill []byte, dry, allowMCP bool, bina
 		}
 		defer lock.Unlock()
 	}
-	var acts []string
-	man, exists, err := loadManifest(home)
-	if err != nil {
+	in := &installer{cfgDir: cfgDir, home: home, pinned: pinned, skillDir: filepath.Join(cfgDir, "skills", "ship"), dry: dry}
+	if err := in.openManifest(); err != nil {
 		return nil, err
+	}
+	for _, stage := range []func() error{
+		func() error { return in.binary(binary, link) },
+		in.server,
+		func() error { return in.permission(allowMCP) },
+		in.moveOldSkill,
+		func() error { return in.writeSkill(skill) },
+		in.moveShadowingSkills,
+		in.moveLegacyAgents,
+		in.hooks,
+	} {
+		if err := stage(); err != nil {
+			return in.acts, err
+		}
+	}
+	return in.acts, nil
+}
+
+func (in *installer) say(format string, args ...any) {
+	in.acts = append(in.acts, fmt.Sprintf(format, args...))
+}
+
+func (in *installer) openManifest() error {
+	man, exists, err := loadManifest(in.home)
+	if err != nil {
+		return err
 	}
 	if !exists {
 		now := time.Now()
-		man = &Manifest{When: now, BackupDir: filepath.Join(home, "connect-backups", now.Format("20060102_150405.000000000"))}
+		man = &Manifest{When: now, BackupDir: filepath.Join(in.home, "connect-backups", now.Format("20060102_150405.000000000"))}
 		man.init()
 	}
 	if man.Undoing {
-		return nil, errors.New("an earlier undo was interrupted: run `ship connect antigravity --undo` again first")
+		return errors.New("an earlier undo was interrupted: run `ship connect antigravity --undo` again first")
 	}
-	mcpPath := filepath.Join(cfgDir, "mcp_config.json")
-	hooksPath := filepath.Join(cfgDir, "hooks.json")
-	settingsPath := filepath.Join(filepath.Dir(cfgDir), "antigravity-cli", "settings.json")
-	skillsShip := filepath.Join(cfgDir, "skills", "ship")
-	if man.SkillDir != "" && man.SkillDir != skillsShip {
-		return nil, errors.New("the existing install manifest belongs to a different configuration directory; undo it first")
+	if man.SkillDir != "" && man.SkillDir != in.skillDir {
+		return errors.New("the existing install manifest belongs to a different configuration directory; undo it first")
 	}
+	in.man = man
+	return nil
+}
 
-	// 0. Pinned binary and the ~/.local/bin/ship link.
+// binary writes the pinned binary and points the ~/.local/bin/ship link at it.
+func (in *installer) binary(binary []byte, link string) error {
+	man := in.man
 	if binary != nil {
-		acts = append(acts, "install "+pinned+" and link "+link)
 		previous, err := os.Readlink(link)
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
-			return nil, fmt.Errorf("cannot replace %s (not a symlink SHIP can manage): %w", link, err)
+			return fmt.Errorf("cannot replace %s (not a symlink SHIP can manage): %w", link, err)
 		}
 		if man.Link == "" {
 			man.Link, man.PreviousLink = link, previous
 		}
 		if link != man.Link {
-			return nil, errors.New("the existing install manifest belongs to a different user home; undo it first")
+			return errors.New("the existing install manifest belongs to a different user home; undo it first")
 		}
-		if !dry {
-			if prior, err := os.ReadFile(pinned); errors.Is(err, os.ErrNotExist) {
-				if err := man.write(home, pinned, "binary", binary, 0o755); err != nil {
-					return acts, err
-				}
-			} else if err != nil || digest(prior) != digest(binary) {
-				return acts, fmt.Errorf("cannot reuse %s: it exists with different content", pinned)
-			}
-			if !slices.Contains(man.Written[link], pinned) {
-				man.Written[link] = append(man.Written[link], pinned)
-			}
-			if err := man.save(home); err != nil {
-				return acts, err
-			}
-			if err := mutate("link " + link); err != nil {
-				return acts, err
-			}
-			if err := replaceLink(link, pinned); err != nil {
-				return acts, err
+		in.say("install %s and link %s", in.pinned, link)
+		if !in.dry {
+			if err := in.writeBinary(binary, link); err != nil {
+				return err
 			}
 		}
 	}
-	man.Pinned = pinned
+	man.Pinned = in.pinned
+	return nil
+}
 
-	// 1. MCP server entry.
-	mcp, perm, _, err := readJSON(mcpPath)
+func (in *installer) writeBinary(binary []byte, link string) error {
+	man := in.man
+	if prior, err := os.ReadFile(in.pinned); errors.Is(err, os.ErrNotExist) {
+		if err := man.write(in.home, in.pinned, "binary", binary, 0o755); err != nil {
+			return err
+		}
+	} else if err != nil || digest(prior) != digest(binary) {
+		return fmt.Errorf("cannot reuse %s: it exists with different content", in.pinned)
+	}
+	if !slices.Contains(man.Written[link], in.pinned) {
+		man.Written[link] = append(man.Written[link], in.pinned)
+	}
+	if err := man.save(in.home); err != nil {
+		return err
+	}
+	if err := mutate("link " + link); err != nil {
+		return err
+	}
+	return replaceLink(link, in.pinned)
+}
+
+// server adds the MCP server entry.
+func (in *installer) server() error {
+	path := filepath.Join(in.cfgDir, "mcp_config.json")
+	mcp, perm, _, err := readJSON(path)
 	if err != nil {
-		return acts, err
+		return err
 	}
 	servers, _ := mcp["mcpServers"].(map[string]any)
 	if servers == nil {
 		servers = map[string]any{}
 	}
-	servers["ship"] = map[string]any{"command": pinned, "args": []string{"mcp"}, "env": map[string]string{"PATH": os.Getenv("PATH"), "SHIP_HOME": home}}
+	servers["ship"] = map[string]any{"command": in.pinned, "args": []string{"mcp"}, "env": map[string]string{"PATH": os.Getenv("PATH"), "SHIP_HOME": in.home}}
 	mcp["mcpServers"] = servers
-	acts = append(acts, "add MCP server \"ship\" ("+pinned+" mcp) to "+mcpPath)
-	if !dry {
-		if err := man.write(home, mcpPath, "mcp", marshal(mcp), perm); err != nil {
-			return acts, err
-		}
+	in.say("add MCP server \"ship\" (%s mcp) to %s", in.pinned, path)
+	if in.dry {
+		return nil
 	}
+	return in.man.write(in.home, path, "mcp", marshal(mcp), perm)
+}
 
-	// 1b. Only when the user asks (--allow-mcp): allow the ship MCP tools without per-call
-	// prompts (agy print mode soft-denies anything not allowed). SHIP's own command policy
-	// still refuses destructive/external commands without the user's words.
-	if _, err := os.Stat(settingsPath); err == nil && allowMCP {
-		st, sperm, _, err := readJSON(settingsPath)
-		if err != nil {
-			return acts, err
-		}
-		perms, _ := st["permissions"].(map[string]any)
-		if perms == nil {
-			perms = map[string]any{}
-		}
-		allow, _ := perms["allow"].([]any)
-		if !slices.Contains(allow, any("mcp(ship/*)")) {
-			perms["allow"] = append(allow, "mcp(ship/*)")
-			st["permissions"] = perms
-			acts = append(acts, "allow mcp(ship/*) in "+settingsPath)
-			if !dry {
-				if err := man.write(home, settingsPath, "settings", marshal(st), sperm); err != nil {
-					return acts, err
-				}
-			}
-		}
+// permission allows the ship MCP tools without per-call prompts, only when the user asks
+// (--allow-mcp): agy print mode soft-denies anything not allowed. SHIP's own command policy
+// still refuses destructive/external commands without the user's words.
+func (in *installer) permission(allowMCP bool) error {
+	path := filepath.Join(filepath.Dir(in.cfgDir), "antigravity-cli", "settings.json")
+	if _, err := os.Stat(path); err != nil || !allowMCP {
+		return nil
 	}
+	st, perm, _, err := readJSON(path)
+	if err != nil {
+		return err
+	}
+	perms, _ := st["permissions"].(map[string]any)
+	if perms == nil {
+		perms = map[string]any{}
+	}
+	allow, _ := perms["allow"].([]any)
+	if slices.Contains(allow, any("mcp(ship/*)")) {
+		return nil
+	}
+	perms["allow"] = append(allow, "mcp(ship/*)")
+	st["permissions"] = perms
+	in.say("allow mcp(ship/*) in %s", path)
+	if in.dry {
+		return nil
+	}
+	return in.man.write(in.home, path, "settings", marshal(st), perm)
+}
 
-	// 2. Skill: move the old skills/ship entry aside, install the new skill.
+// moveOldSkill moves the skills/ship entry from before SHIP managed it aside.
+func (in *installer) moveOldSkill() error {
+	man := in.man
 	if man.SkillDir == "" {
-		man.SkillDir = skillsShip
-		if fi, err := os.Lstat(skillsShip); err == nil {
-			if fi.Mode()&os.ModeSymlink != 0 {
-				if man.LegacyTarget, err = os.Readlink(skillsShip); err != nil {
-					return acts, err
-				}
-			} else {
-				man.LegacyTarget = skillsShip
-			}
-			man.MovedSkill = filepath.Join(man.BackupDir, "skills-ship")
-		} else if errors.Is(err, os.ErrNotExist) {
-			man.Created[skillsShip] = true
-		} else {
-			return acts, err
+		man.SkillDir = in.skillDir
+		if err := in.findOldSkill(); err != nil {
+			return err
 		}
 	}
-	if man.MovedSkill != "" {
-		if _, err := os.Lstat(man.MovedSkill); errors.Is(err, os.ErrNotExist) {
-			acts = append(acts, "move old "+skillsShip+" to "+man.MovedSkill)
-			if !dry {
-				if err := man.save(home); err != nil {
-					return acts, err
-				}
-				if err := fsx.MkdirPrivate(man.BackupDir); err != nil {
-					return acts, err
-				}
-				if err := mutate("move " + skillsShip); err != nil {
-					return acts, err
-				}
-				if err := os.Rename(skillsShip, man.MovedSkill); err != nil {
-					return acts, err
-				}
-			}
-		} else if err != nil {
-			return acts, err
-		}
+	if man.MovedSkill == "" {
+		return nil
 	}
-	acts = append(acts, "write "+filepath.Join(skillsShip, "SKILL.md"))
-	if !dry {
-		if err := man.save(home); err != nil {
-			return acts, err
-		}
-		if err := mutate("create " + skillsShip); err != nil {
-			return acts, err
-		}
-		if err := os.MkdirAll(skillsShip, 0o755); err != nil {
-			return acts, err
-		}
-		if fi, err := os.Lstat(skillsShip); err != nil || !fi.IsDir() {
-			return acts, fmt.Errorf("expected skill directory at %s", skillsShip)
-		}
-		if err := man.write(home, filepath.Join(skillsShip, "SKILL.md"), "skill", skill, 0o644); err != nil {
-			return acts, err
-		}
+	if _, err := os.Lstat(man.MovedSkill); !errors.Is(err, os.ErrNotExist) {
+		return err // moved already, or unreadable
 	}
+	in.say("move old %s to %s", in.skillDir, man.MovedSkill)
+	if in.dry {
+		return nil
+	}
+	if err := man.save(in.home); err != nil {
+		return err
+	}
+	if err := fsx.MkdirPrivate(man.BackupDir); err != nil {
+		return err
+	}
+	if err := mutate("move " + in.skillDir); err != nil {
+		return err
+	}
+	return os.Rename(in.skillDir, man.MovedSkill)
+}
 
-	// 2b. Any other skill folder that also declares "name: ship" (e.g. an old
-	// skills/ship.backup.* copy) shadows the new skill: Antigravity picked it for /ship.
-	entries, err := os.ReadDir(filepath.Join(cfgDir, "skills"))
+func (in *installer) findOldSkill() error {
+	man := in.man
+	fi, err := os.Lstat(in.skillDir)
+	if errors.Is(err, os.ErrNotExist) {
+		man.Created[in.skillDir] = true
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	man.LegacyTarget = in.skillDir
+	if fi.Mode()&os.ModeSymlink != 0 {
+		if man.LegacyTarget, err = os.Readlink(in.skillDir); err != nil {
+			return err
+		}
+	}
+	man.MovedSkill = filepath.Join(man.BackupDir, "skills-ship")
+	return nil
+}
+
+func (in *installer) writeSkill(skill []byte) error {
+	path := filepath.Join(in.skillDir, "SKILL.md")
+	in.say("write %s", path)
+	if in.dry {
+		return nil
+	}
+	if err := in.man.save(in.home); err != nil {
+		return err
+	}
+	if err := mutate("create " + in.skillDir); err != nil {
+		return err
+	}
+	if err := os.MkdirAll(in.skillDir, 0o755); err != nil {
+		return err
+	}
+	if fi, err := os.Lstat(in.skillDir); err != nil || !fi.IsDir() {
+		return fmt.Errorf("expected skill directory at %s", in.skillDir)
+	}
+	return in.man.write(in.home, path, "skill", skill, 0o644)
+}
+
+// moveShadowingSkills moves any other skill folder aside that also declares "name: ship"
+// (e.g. an old skills/ship.backup.* copy): Antigravity picked it for /ship.
+func (in *installer) moveShadowingSkills() error {
+	entries, err := os.ReadDir(filepath.Join(in.cfgDir, "skills"))
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return acts, err
+		return err
 	}
 	for _, en := range entries {
-		dir := filepath.Join(cfgDir, "skills", en.Name())
-		if dir == skillsShip || skillName(filepath.Join(dir, "SKILL.md")) != "ship" {
+		dir := filepath.Join(in.cfgDir, "skills", en.Name())
+		if dir == in.skillDir || skillName(filepath.Join(dir, "SKILL.md")) != "ship" {
 			continue
 		}
-		dst := filepath.Join(man.BackupDir, "shadowed-skills", en.Name())
-		acts = append(acts, fmt.Sprintf("move %s (also named ship, would shadow the new skill) to %s", dir, dst))
-		if !dry {
-			if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
-				return acts, err
-			}
-			if _, err := os.Lstat(dst); !errors.Is(err, os.ErrNotExist) {
-				return acts, fmt.Errorf("shadow backup already exists: %s", dst)
-			}
-			man.Shadowed[dir] = dst
-			if err := man.save(home); err != nil {
-				return acts, err
-			}
-			if err := mutate("move " + dir); err != nil {
-				return acts, err
-			}
-			if err := os.Rename(dir, dst); err != nil {
-				return acts, err
-			}
+		dst := filepath.Join(in.man.BackupDir, "shadowed-skills", en.Name())
+		in.say("move %s (also named ship, would shadow the new skill) to %s", dir, dst)
+		if err := in.moveAside(dir, dst, "shadow backup already exists"); err != nil {
+			return err
 		}
 	}
+	return nil
+}
 
-	// 6b. Legacy SHIP subagents (the old ship-critic, or a global ship-reviewer) would
-	// compete with the project's generated ship-reviewer: move them aside too.
-	agentEntries, err := os.ReadDir(filepath.Join(cfgDir, "agents"))
+// moveLegacyAgents moves legacy SHIP subagents (the old ship-critic, or a global
+// ship-reviewer) aside: they would compete with the project's generated ship-reviewer.
+func (in *installer) moveLegacyAgents() error {
+	entries, err := os.ReadDir(filepath.Join(in.cfgDir, "agents"))
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return acts, err
+		return err
 	}
-	for _, en := range agentEntries {
-		p := filepath.Join(cfgDir, "agents", en.Name())
+	for _, en := range entries {
+		p := filepath.Join(in.cfgDir, "agents", en.Name())
 		md := p
 		if en.IsDir() {
 			md = filepath.Join(p, "agent.md")
@@ -441,63 +487,73 @@ func connect(cfgDir, home, pinned string, skill []byte, dry, allowMCP bool, bina
 		if n := skillName(md); n != "ship-critic" && n != "ship-reviewer" {
 			continue
 		}
-		dst := filepath.Join(man.BackupDir, "shadowed-agents", en.Name())
-		acts = append(acts, fmt.Sprintf("move legacy SHIP subagent %s to %s", p, dst))
-		if !dry {
-			if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
-				return acts, err
-			}
-			if _, err := os.Lstat(dst); !errors.Is(err, os.ErrNotExist) {
-				return acts, fmt.Errorf("agent backup already exists: %s", dst)
-			}
-			man.Shadowed[p] = dst
-			if err := man.save(home); err != nil {
-				return acts, err
-			}
-			if err := mutate("move " + p); err != nil {
-				return acts, err
-			}
-			if err := os.Rename(p, dst); err != nil {
-				return acts, err
-			}
+		dst := filepath.Join(in.man.BackupDir, "shadowed-agents", en.Name())
+		in.say("move legacy SHIP subagent %s to %s", p, dst)
+		if err := in.moveAside(p, dst, "agent backup already exists"); err != nil {
+			return err
 		}
 	}
+	return nil
+}
 
-	// 3. Hooks: disable the legacy ship_guard group (its outputs are rejected by Antigravity);
-	// repoint hooks that referenced files inside the old skill folder (e.g. RTK) to the legacy repo.
-	hooks, hperm, _, err := readJSON(hooksPath)
+// moveAside moves p to dst in the backup and notes it for the undo.
+func (in *installer) moveAside(p, dst, taken string) error {
+	if in.dry {
+		return nil
+	}
+	if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
+		return err
+	}
+	if _, err := os.Lstat(dst); !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("%s: %s", taken, dst)
+	}
+	in.man.Shadowed[p] = dst
+	if err := in.man.save(in.home); err != nil {
+		return err
+	}
+	if err := mutate("move " + p); err != nil {
+		return err
+	}
+	return os.Rename(p, dst)
+}
+
+// hooks disables the legacy ship_guard group (Antigravity rejects its outputs) and repoints
+// hooks that referenced files inside the old skill folder (e.g. RTK) to the legacy repo.
+// Then the manifest is complete, and a copy goes to the backup.
+func (in *installer) hooks() error {
+	man := in.man
+	path := filepath.Join(in.cfgDir, "hooks.json")
+	hooks, perm, _, err := readJSON(path)
 	if err != nil {
-		return acts, err
+		return err
 	}
 	changed := false
 	if g, ok := hooks["ship_guard"].(map[string]any); ok && g["enabled"] != false {
 		g["enabled"] = false
 		changed = true
-		acts = append(acts, "disable legacy hook group ship_guard in "+hooksPath)
+		in.say("disable legacy hook group ship_guard in %s", path)
 	}
-	if man.LegacyTarget != "" && man.LegacyTarget != skillsShip {
-		old := skillsShip + "/"
+	if man.LegacyTarget != "" && man.LegacyTarget != in.skillDir {
+		old := in.skillDir + "/"
 		repl := strings.TrimRight(man.LegacyTarget, "/") + "/"
 		if n := rewriteStrings(hooks, old, repl); n > 0 {
 			changed = true
-			acts = append(acts, fmt.Sprintf("repoint %d hook command(s) from %s to %s", n, old, repl))
+			in.say("repoint %d hook command(s) from %s to %s", n, old, repl)
 		}
 	}
-	if !dry {
-		if changed {
-			if err := man.write(home, hooksPath, "hooks", marshal(hooks), hperm); err != nil {
-				return acts, err
-			}
-		}
-		if err := man.save(home); err != nil {
-			return acts, err
-		}
-		b, _ := json.MarshalIndent(man, "", "  ")
-		if err := fsx.WriteFileAtomic(filepath.Join(man.BackupDir, "manifest.json"), b, 0o600); err != nil {
-			return acts, err
+	if in.dry {
+		return nil
+	}
+	if changed {
+		if err := man.write(in.home, path, "hooks", marshal(hooks), perm); err != nil {
+			return err
 		}
 	}
-	return acts, nil
+	if err := man.save(in.home); err != nil {
+		return err
+	}
+	b, _ := json.MarshalIndent(man, "", "  ")
+	return fsx.WriteFileAtomic(filepath.Join(man.BackupDir, "manifest.json"), b, 0o600)
 }
 
 // skillName returns the "name:" field of a SKILL.md front matter, or "".

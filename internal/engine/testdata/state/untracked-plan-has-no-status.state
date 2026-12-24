@@ -1,0 +1,74 @@
+.ScopeSeq = "4"
+.Item = "it_01MAJ98E7M806TKJFSH8"
+.Project = "pr_5C6673E8CE50BB83"
+.Root = "/tmp/TestUntrackedPlanHasNoStatus541475993/001"
+.Request = "Make Discount a percentage"
+.Mode = "build"
+.Risk = "routine"
+.Reason = "new code"
+.Status = "active"
+.Created = 2026-12-23T20:25:07.082836069Z
+.Updated = 2026-12-23T20:25:07.100247884Z
+.BaseCommit = "ad925cc01f8b9e3e7928c650228cf80fb9b4d165"
+.BaseTree = "2d3fb97a967222292bad67b81469f12a00d91a13"
+.StartSnapshot = "sn_6da4fa4b56ee7e50bd5f"
+.StartTree = "2d3fb97a967222292bad67b81469f12a00d91a13"
+.Approved.Schema = "ship.charter/1"
+.Approved.DoneChecks[0]
+.Approved.DoneChecks[0].Name = "go-test"
+.Approved.DoneChecks[0].Command = "go test ./..."
+.Approved.DoneChecks[1]
+.Approved.DoneChecks[1].Name = "go-vet"
+.Approved.DoneChecks[1].Command = "go vet ./..."
+.Approved.Sensitive[0]
+.Approved.Sensitive[0] = "**/auth/**"
+.Approved.Sensitive[1]
+.Approved.Sensitive[1] = "**/*auth*.*"
+.Approved.Sensitive[2]
+.Approved.Sensitive[2] = "**/*permission*"
+.Approved.Sensitive[3]
+.Approved.Sensitive[3] = "**/*secret*"
+.Approved.Sensitive[4]
+.Approved.Sensitive[4] = "**/payments/**"
+.Approved.Sensitive[5]
+.Approved.Sensitive[5] = "**/billing/**"
+.Approved.Sensitive[6]
+.Approved.Sensitive[6] = "**/migrations/**"
+.Approved.Sensitive[7]
+.Approved.Sensitive[7] = ".github/workflows/**"
+.Approved.Sensitive[8]
+.Approved.Sensitive[8] = ".gitlab-ci.yml"
+.Approved.Sensitive[9]
+.Approved.Sensitive[9] = ".ship/**"
+.Approved.Sensitive[10]
+.Approved.Sensitive[10] = "**/.env*"
+.Approved.Scratch[0]
+.Approved.Scratch[0] = "notes/**"
+.Approved.Scratch[1]
+.Approved.Scratch[1] = "scratch/**"
+.Approved.Scratch[2]
+.Approved.Scratch[2] = "**/*.notes.md"
+.Approved.Budgets.MaxRuns = "80"
+.Approved.Budgets.MaxSameFailure = "3"
+.Approved.Budgets.DefaultTimeoutS = "600"
+.Approved.Budgets.MaxTimeoutS = "3600"
+.Approved.Budgets.IdleTimeoutS = "300"
+.Approved.Budgets.MaxOutputMB = "16"
+.Plan[0]
+.Plan[0].ID = "P1"
+.Plan[0].Title = "Write the test"
+.Plan[0].Status = "done"
+.Plan[1]
+.Plan[1].ID = "P2"
+.Plan[1].Title = "Change Discount"
+.Plan[1].Status = "todo"
+.PlanTracked = "true"
+.Events = "4"
+.LastSeq = "4"
+.LeaseSession = "ses_01MAJ98E7G9814YJXFFD"
+.MapSource = "builtin"
+.Map[0]
+.Map[0] = "price.go"
+.Skills[0]
+.Skills[0] = "brainstorming"
+after each of 4 events: d0d0fc55a360953eaf58af5358aed5a14f6efc38291e1ad90600a24f31834b59

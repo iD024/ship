@@ -1,0 +1,129 @@
+.ScopeSeq = "3"
+.LoweredTree = "c486bd16edd0b9aecda1c3a5daf8a1e08d2ed0c8"
+.LoweredSnapshot = "sn_1cd0a769ec98cd1222a5"
+.Item = "it_01MAJ98CXRP2V6WK8R8K"
+.Project = "pr_F17D6FCEBF3BFF3A"
+.Root = "/tmp/TestOwnerRiskReductionScope2815026946/001"
+.Request = "Fix Add: it subtracts"
+.Mode = "build"
+.Risk = "sensitive"
+.Reason = "one function, existing package"
+.Status = "active"
+.Created = 2026-12-23T20:25:05.736010545Z
+.Updated = 2026-12-23T20:25:05.850168723Z
+.BaseTree = "b5aa1a6ea700d6001d662b91f157da959cd730e3"
+.StartSnapshot = "sn_a2fc14ba26e67273fc56"
+.StartTree = "b5aa1a6ea700d6001d662b91f157da959cd730e3"
+.Approved.Schema = "ship.charter/1"
+.Approved.Sensitive[0]
+.Approved.Sensitive[0] = "**/auth/**"
+.Approved.Sensitive[1]
+.Approved.Sensitive[1] = "**/*auth*.*"
+.Approved.Sensitive[2]
+.Approved.Sensitive[2] = "**/*permission*"
+.Approved.Sensitive[3]
+.Approved.Sensitive[3] = "**/*secret*"
+.Approved.Sensitive[4]
+.Approved.Sensitive[4] = "**/payments/**"
+.Approved.Sensitive[5]
+.Approved.Sensitive[5] = "**/billing/**"
+.Approved.Sensitive[6]
+.Approved.Sensitive[6] = "**/migrations/**"
+.Approved.Sensitive[7]
+.Approved.Sensitive[7] = ".github/workflows/**"
+.Approved.Sensitive[8]
+.Approved.Sensitive[8] = ".gitlab-ci.yml"
+.Approved.Sensitive[9]
+.Approved.Sensitive[9] = ".ship/**"
+.Approved.Sensitive[10]
+.Approved.Sensitive[10] = "**/.env*"
+.Approved.Scratch[0]
+.Approved.Scratch[0] = "notes/**"
+.Approved.Scratch[1]
+.Approved.Scratch[1] = "scratch/**"
+.Approved.Scratch[2]
+.Approved.Scratch[2] = "**/*.notes.md"
+.Approved.Budgets.MaxRuns = "80"
+.Approved.Budgets.MaxSameFailure = "3"
+.Approved.Budgets.DefaultTimeoutS = "600"
+.Approved.Budgets.MaxTimeoutS = "3600"
+.Approved.Budgets.IdleTimeoutS = "300"
+.Approved.Budgets.MaxOutputMB = "16"
+.Approved.Review = "on"
+.CriterionSeq[AC1]
+.CriterionSeq[AC1] = "3"
+.Criteria[0]
+.Criteria[0].ID = "AC1"
+.Criteria[0].Expect = "fixture"
+.Criteria[0].Check = "true"
+.Criteria[0].Cwd = "."
+.Runs[0]
+.Runs[0].Schema = "ship.evidence/1"
+.Runs[0].ID = "ev_01MAJ98CZ985JRANYBTJ"
+.Runs[0].Item = "it_01MAJ98CXRP2V6WK8R8K"
+.Runs[0].Command = "true"
+.Runs[0].CommandKey = "ck_66084e71afa826ee"
+.Runs[0].Cwd = "."
+.Runs[0].Snapshot = "sn_1cd0a769ec98cd1222a5"
+.Runs[0].Tree = "c486bd16edd0b9aecda1c3a5daf8a1e08d2ed0c8"
+.Runs[0].Env = "en_16cc04e31fd37e39c0f5"
+.Runs[0].Purpose = "check"
+.Runs[0].Verdict = "pass"
+.Runs[0].Tests.Selected = "-1"
+.Runs[0].Started = 2026-12-23T20:25:05.767492952Z
+.Runs[0].DurationMs = "2"
+.Runs[0].OutputBlob = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+.Runs[0].Source = "engine"
+.Runs[1]
+.Runs[1].Schema = "ship.evidence/1"
+.Runs[1].ID = "ev_01MAJ98D0VGWSPE0APXR"
+.Runs[1].Item = "it_01MAJ98CXRP2V6WK8R8K"
+.Runs[1].Command = "true"
+.Runs[1].CommandKey = "ck_66084e71afa826ee"
+.Runs[1].Cwd = "."
+.Runs[1].Snapshot = "sn_1cd0a769ec98cd1222a5"
+.Runs[1].Tree = "c486bd16edd0b9aecda1c3a5daf8a1e08d2ed0c8"
+.Runs[1].Env = "en_16cc04e31fd37e39c0f5"
+.Runs[1].Purpose = "check"
+.Runs[1].Verdict = "pass"
+.Runs[1].Tests.Selected = "-1"
+.Runs[1].Started = 2026-12-23T20:25:05.814516216Z
+.Runs[1].DurationMs = "4"
+.Runs[1].OutputBlob = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+.Runs[1].Source = "engine"
+.Runs[2]
+.Runs[2].Schema = "ship.evidence/1"
+.Runs[2].ID = "ev_01MAJ98D1N79K8299HFT"
+.Runs[2].Item = "it_01MAJ98CXRP2V6WK8R8K"
+.Runs[2].Command = "true"
+.Runs[2].CommandKey = "ck_66084e71afa826ee"
+.Runs[2].Cwd = "."
+.Runs[2].Snapshot = "sn_d04134b757fdbeb2d074"
+.Runs[2].Tree = "9d632b0f50f9c2eb03e8844149d9b9cbe36b3829"
+.Runs[2].Env = "en_16cc04e31fd37e39c0f5"
+.Runs[2].Purpose = "check"
+.Runs[2].Verdict = "pass"
+.Runs[2].Tests.Selected = "-1"
+.Runs[2].Started = 2026-12-23T20:25:05.842139935Z
+.Runs[2].DurationMs = "3"
+.Runs[2].OutputBlob = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+.Runs[2].Source = "engine"
+.RunSeq[ev_01MAJ98CZ985JRANYBTJ]
+.RunSeq[ev_01MAJ98CZ985JRANYBTJ] = "5"
+.RunSeq[ev_01MAJ98D0VGWSPE0APXR]
+.RunSeq[ev_01MAJ98D0VGWSPE0APXR] = "11"
+.RunSeq[ev_01MAJ98D1N79K8299HFT]
+.RunSeq[ev_01MAJ98D1N79K8299HFT] = "13"
+.Events = "14"
+.LastSeq = "14"
+.LeaseSession = "ses_01MAJ98CXQHYQNCDPF1A"
+.RiskRaises[0]
+.RiskRaises[0] = "changed files match the charter's sensitive paths: auth/x"
+.RiskRaises[1]
+.RiskRaises[1] = "user: fixture"
+.RiskRaises[2]
+.RiskRaises[2] = "changed files match the charter's sensitive paths: auth/x"
+.MapSource = "builtin"
+.Skills[0]
+.Skills[0] = "brainstorming"
+after each of 14 events: ceb4780cc30d4b49d2b537eed27bafd196cce1ca145ba3e3dcd10764f6c337b4

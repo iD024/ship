@@ -23,7 +23,7 @@ const (
 	StException      = "closed_with_exception"
 	StCancelled      = "cancelled"
 	StReviewed       = "reviewed" // Review mode: findings and a verdict recorded for a snapshot
-	StChecked        = "checked"  // 0.3.1: every check passed on the current files; the Reviewer is off, so nobody independent looked
+	StChecked        = "checked"  // every check passed on the current files; the Reviewer is off, so nobody independent looked
 )
 
 // Terminal reports whether no more work happens on an item with this status.
@@ -38,6 +38,9 @@ type Criterion struct {
 	Check     string `json:"check"`
 	Cwd       string `json:"cwd,omitempty"`
 	ExpectRed bool   `json:"expect_red"`
+	// Class is "check" for a criterion whose command isn't a test runner: the
+	// engine records its RED by running it before the work starts. "" is a test.
+	Class string `json:"class,omitempty"`
 }
 
 // Step is one plan step.
@@ -60,6 +63,18 @@ type Note struct {
 	Open     bool      `json:"open,omitempty"`
 }
 
+// lookedAround reports whether a run event is of a look-around run that changed nothing:
+// it says nothing new about the files the owner is reviewing.
+func lookedAround(e record.Event) bool {
+	var p struct {
+		Purpose  string          `json:"purpose"`
+		Changed  bool            `json:"changed"`
+		Evidence evidence.Record `json:"evidence"`
+	}
+	_ = e.Decode(&p)
+	return !p.Changed && cmpOr(p.Purpose, p.Evidence.Purpose) == "explore"
+}
+
 // OpenRun is a run_started without its run_finished.
 type OpenRun struct {
 	RunID    string `json:"run_id"`
@@ -69,14 +84,15 @@ type OpenRun struct {
 	PIDStart string `json:"pid_start"`
 	Session  string `json:"session"`
 	Seq      int    `json:"seq"`
-	// ServerPID and ServerStart (0.3.7) identify the SHIP process that started the run,
+	Purpose  string `json:"purpose,omitempty"` // 0.3.10
+	// ServerPID and ServerStart identify the SHIP process that started the run,
 	// so a run whose server died is recognised and cleaned up without a manual resume.
 	ServerPID   int    `json:"server_pid,omitempty"`
 	ServerStart string `json:"server_start,omitempty"`
 }
 
 // cutOff reports whether the process that started an open run is gone, so nothing will
-// ever record its result (0.3.7). Runs from before 0.3.7 carry no server pid: they count
+// ever record its result. Runs from before 0.3.7 carry no server pid: they count
 // as cut off once the command itself has ended.
 func (o OpenRun) cutOff(session string) bool {
 	if o.Session == session {
@@ -113,27 +129,31 @@ type FinishResult struct {
 	// absent in attempts recorded before M1 hardening.
 	EvidenceIDs []string `json:"evidence_ids,omitempty"`
 	PolicyID    string   `json:"policy_id,omitempty"`
-	// ReviewPacket is the independent review this attempt relied on (M2).
+	// ReviewPacket is the independent review this attempt relied on.
 	ReviewPacket string `json:"review_packet,omitempty"`
 	// Caveats are the review's non-blocking (P2/P3) findings, repeated in the result so
-	// they aren't lost behind VERIFIED (M2.8). Never a gate.
+	// they aren't lost behind VERIFIED. Never a gate.
 	Caveats []string `json:"caveats,omitempty"`
-	Seq     int      `json:"-"`
-	// Spec (0.3.4) is spec progress text shown with the result; never stored.
+	// Accept is what to show the owner when the item waits for them.
+	Accept string `json:"-"`
+	Seq    int    `json:"-"`
+	// At is when the attempt was recorded.
+	At time.Time `json:"-"`
+	// Spec is spec progress text shown with the result; never stored.
 	Spec string `json:"-"`
-	// Regressions (0.3.7) are the earlier parts' checks this finish broke, with their
+	// Regressions are the earlier parts' checks this finish broke, with their
 	// output, so a fix packet can carry them. Never stored; Missing has the same lines.
 	Regressions []Regression `json:"-"`
 }
 
-// FixGrant is the event fix_grant (0.3.7): the owner's words granting one more Builder
+// FixGrant is the event fix_grant: the owner's words granting one more Builder
 // fix after the part's fix steps ran out, and the Lead's optional diagnosis for it.
 type FixGrant struct {
 	Text string `json:"text"`
 	Hint string `json:"hint,omitempty"`
 }
 
-// Regression is one earlier part's check that fails on the current tree (0.3.7).
+// Regression is one earlier part's check that fails on the current tree.
 type Regression struct {
 	Line    string // the Missing line
 	Part    string
@@ -160,12 +180,12 @@ type State struct {
 	CriterionSeq                 map[string]int
 	Criteria                     []Criterion
 	Plan                         []Step
-	// M3: the task plan, carried on the plan event beside steps derived from it.
+	// The task plan, carried on the plan event beside steps derived from it.
 	Tasks []Task
-	// M3: whether the recorded task plan runs as a crew, and why not.
+	// Whether the recorded task plan runs as a crew, and why not.
 	CrewPlanned bool
 	CrewWhy     string
-	// M3: git effects behind a crew, by id, in the order they were intended.
+	// Git effects behind a crew, by id, in the order they were intended.
 	Effects     map[string]*Effect
 	EffectOrder []string
 	// M3: the crew, nil until a wave starts.
@@ -186,7 +206,7 @@ type State struct {
 	LastSeq       int
 	LeaseSession  string
 	RiskRaises    []string
-	// M2: design, review base and independent review.
+	// Design, review base and independent review.
 	Design                     string
 	DesignApproved             *DesignApproval
 	ReviewBase, ReviewBaseTree string
@@ -200,30 +220,41 @@ type State struct {
 	Map         []string
 	Skills      []string
 	Disclosures string // the newest disclosures given at review request or finish
-	// 0.3.4: spec intake. Spec is the spec file's project-relative path; SpecRole is
+	// Spec intake. Spec is the spec file's project-relative path; SpecRole is
 	// "intake" (reads the spec and plans parts) or "part" (builds one part of the plan).
 	Spec, SpecRole, SpecPart, SpecIntake string
 	SpecSrc                              *specSource // the newest outline recorded by an intake
 	SpecPlan                             spec.Plan   // the intake's merged plan
-	// 0.3.5: the design recorded on an intake, the files the engine wrote when it
+	// The design recorded on an intake, the files the engine wrote when it
 	// finished, and the seq of the newest spec or spec_design event (the "one yes" must
 	// come after it).
-	SpecDesign   *SpecDesign
-	SpecFiles    *SpecFiles
-	SpecEditSeq  int
-	SpecFresh    bool            // an intake whose plan doesn't carry earlier parts over
-	Run          string          // 0.3.6: the run an intake or part belongs to (event spec_run)
-	Issued       map[string]bool // 0.3.6 conductor events: packet ids Next handed out
+	SpecDesign  *SpecDesign
+	SpecFiles   *SpecFiles
+	ReviewAsked *ReviewAsk   // READY FOR REVIEW was shown
+	Accepted    *Acceptance  // the owner accepted the review
+	IntakeFiles []IntakeFile // the Lead's JSON files SHIP recorded from
+	SpecSetup   *SpecSetup   // what the yes also approves (event spec_setup)
+	SpecReady   *SpecReady   // what was done of it (event spec_ready)
+	SpecEditSeq int
+	SpecFresh   bool            // an intake whose plan doesn't carry earlier parts over
+	Run         string          // the run an intake or part belongs to (event spec_run)
+	Issued      map[string]bool // 0.3.6 conductor events: packet ids Next handed out
+	// Handed: when Next handed a packet out, since it last asked the owner.
+	Handed       map[string][]time.Time
 	LastStep     *ConductStep
+	ChangedTree  map[string]bool // runs (by evidence ID) that changed the files they ran on
+	AskedNewConv bool            // a conduct_step asked for a new conversation
 	SetupRuns    []SetupRun
 	PartSummary  string
 	BranchCommit *BranchCommit
-	Takeovers    []Takeover             // 0.3.6: checkout edits to in-flight tasks' files (event lead_takeover)
-	FixGrants    []FixGrant             // 0.3.7: the owner's "fix it" after the fix steps ran out (event fix_grant)
-	RunChecks    []spec.DoneCheck       // 0.3.7: the approved plan's done checks, gating this part (event run_checks)
-	Reinvoked    map[string][]time.Time // 0.3.7: packet -> when ship_next started its Builder again (event builder_reinvoke)
-	Quota        []QuotaReading         // 0.3.6: the owner's readings of the App's quota indicator (event quota_reading)
-	Did          int                    // 0.3.6: tasks the Lead built itself (conduct_step "did")
+	PartBuilder  *PartBuilder           // who builds this part (event part_builder)
+	Takeovers    []Takeover             // checkout edits to in-flight tasks' files (event lead_takeover)
+	FixGrants    []FixGrant             // the owner's "fix it" after the fix steps ran out (event fix_grant)
+	RunAssets    []string               // the approved plan's asset folders, linked into this run's worktrees (event run_assets)
+	RunChecks    []spec.DoneCheck       // the approved plan's done checks, gating this part (event run_checks)
+	Reinvoked    map[string][]time.Time // packet -> when ship_next started its Builder again (event builder_reinvoke)
+	Quota        []QuotaReading         // the owner's readings of the App's quota indicator (event quota_reading)
+	Did          int                    // tasks the Lead built itself (conduct_step "did")
 }
 
 // QuotaReading is the event quota_reading: a percentage the owner read off the App.
@@ -238,9 +269,11 @@ type Takeover struct {
 	Task  string   `json:"task"`
 	Wave  int      `json:"wave"`
 	Files []string `json:"files"`
-	// Reason (0.3.7) is "after_ask" for checkout edits between a failed part finish and a
+	// Reason is "after_ask" for checkout edits between a failed part finish and a
 	// passing one with no Builder fix applied in between; empty for wave takeovers.
 	Reason string `json:"reason,omitempty"`
+	// Words is the owner's own text for reason "owner_solo".
+	Words string `json:"words,omitempty"`
 }
 
 // ConductStep is the event conduct_step.
@@ -249,12 +282,15 @@ type ConductStep struct {
 	Action  string   `json:"action"`
 	Packets []string `json:"packets,omitempty"`
 	Task    string   `json:"task,omitempty"`
+	// NewConv: the owner was asked to open a new conversation for the new agents.
+	NewConv bool `json:"new_conversation,omitempty"`
 }
 
 // SetupRun is the event setup_run (Task is empty for a part's setup).
 type SetupRun struct {
 	Part    string `json:"part"`
 	Task    string `json:"task,omitempty"`
+	Kind    string `json:"kind,omitempty"` // "run" for a task's run commands; else setup or pre
 	Index   int    `json:"index"`
 	Command string `json:"command"`
 	OK      bool   `json:"ok"`
@@ -267,10 +303,19 @@ type BranchCommit struct {
 	Base   string `json:"base"`
 	Part   string `json:"part"`
 	Run    string `json:"run"`
+	// None closes a part that has nothing to commit; Left names files that differ
+	// from the branch but belong to no task of the part, so they were not committed; Extra
+	// names files the part changed outside its tasks' writes, which were committed; Rebuilt is the lost commit this one replaces after a crash.
+	None    bool     `json:"none,omitempty"`
+	Left    []string `json:"left,omitempty"`
+	Extra   []string `json:"extra,omitempty"`
+	Rebuilt string   `json:"rebuilt,omitempty"`
 }
 
 func (s *State) setupDone(part, task string, index int) bool {
-	return slices.ContainsFunc(s.SetupRuns, func(r SetupRun) bool { return r.OK && r.Part == part && r.Task == task && r.Index == index })
+	return slices.ContainsFunc(s.SetupRuns, func(r SetupRun) bool {
+		return r.OK && r.Kind == "" && r.Part == part && r.Task == task && r.Index == index
+	})
 }
 
 // run is the run this spec item belongs to. A 0.3.5 item has no spec_run: an intake is
@@ -341,12 +386,12 @@ type startedPayload struct {
 	// Review mode: the ref whose tree the reviewed change is compared with.
 	ReviewBase     string `json:"review_base,omitempty"`
 	ReviewBaseTree string `json:"review_base_tree,omitempty"`
-	// M2.7: the map source and files suggested at start, and the skills the briefing
+	// The map source and files suggested at start, and the skills the briefing
 	// named. Shown by ship stats; never a gate.
 	MapSource string   `json:"map_source,omitempty"`
 	Map       []string `json:"map,omitempty"`
 	Skills    []string `json:"skills,omitempty"`
-	// 0.3.4: set on spec items only.
+	// Set on spec items only.
 	Spec       string `json:"spec,omitempty"`
 	SpecRole   string `json:"spec_role,omitempty"`
 	SpecPart   string `json:"part,omitempty"`
@@ -356,341 +401,151 @@ type startedPayload struct {
 
 // Project folds events into State.
 func Project(evs []record.Event) *State {
-	s := &State{CriterionSeq: map[string]int{}, Open: map[string]OpenRun{}, RunSeq: map[string]int{}, Status: StActive, Dismissed: map[string]*Note{}, Issued: map[string]bool{}}
+	s := &State{CriterionSeq: map[string]int{}, Open: map[string]OpenRun{}, RunSeq: map[string]int{}, Status: StActive, Dismissed: map[string]*Note{}, Issued: map[string]bool{}, Handed: map[string][]time.Time{}}
 	for _, e := range evs {
-		s.Events++
-		s.LastSeq = e.Seq
-		s.Updated = e.TS
-		note := func(kind string) Note {
-			var p struct {
-				Text   string `json:"text"`
-				Source string `json:"source"`
-				Ref    string `json:"ref"`
-			}
-			_ = e.Decode(&p)
-			return Note{Snapshot: e.Snapshot, Seq: e.Seq, TS: e.TS, Actor: e.Actor, Kind: kind, Text: p.Text, Source: p.Source, Ref: p.Ref}
-		}
-		// A pending review covers exactly the facts evaluated by its finish attempt. Any
-		// event that could change them returns the item to active.
-		if s.Status == StReadyForReview {
-			switch e.Kind {
-			case "criteria", "plan", "step", "design", "mode", "risk_raised", "risk_lowered", "waiver", "charter_approved", "run_started", "run_finished", "finish_attempt":
-				s.Status = StActive
-			}
-		}
-		switch e.Kind {
-		case "criteria", "plan", "step", "design":
-			s.ScopeSeq = e.Seq
-			s.DesignApproved = nil
-		}
-		switch e.Kind {
-		case "item_started":
-			var p startedPayload
-			_ = e.Decode(&p)
-			s.Item, s.Request, s.Mode, s.Risk, s.Reason = e.Item, p.Request, p.Mode, p.Risk, p.Reason
-			s.Root, s.Project, s.BaseCommit, s.BaseTree = p.Root, p.Project, p.BaseCommit, p.BaseTree
-			s.StartSnapshot, s.StartTree = p.Snapshot, p.BaseTree
-			s.Created = e.TS
-			s.Approved = p.Charter
-			s.ReviewBase, s.ReviewBaseTree = p.ReviewBase, p.ReviewBaseTree
-			s.MapSource, s.Map, s.Skills = p.MapSource, p.Map, p.Skills
-			s.Spec, s.SpecRole, s.SpecPart, s.SpecIntake = p.Spec, p.SpecRole, p.SpecPart, p.SpecIntake
-			s.SpecFresh = p.SpecFresh
-		case "builder_reinvoke":
-			var p struct {
-				Packet string `json:"packet"`
-			}
-			if e.Decode(&p) == nil && p.Packet != "" {
-				if s.Reinvoked == nil {
-					s.Reinvoked = map[string][]time.Time{}
-				}
-				s.Reinvoked[p.Packet] = append(s.Reinvoked[p.Packet], e.TS)
-			}
-		case "run_checks":
-			var p struct {
-				Checks []spec.DoneCheck `json:"checks"`
-			}
-			if e.Decode(&p) == nil {
-				s.RunChecks = p.Checks
-			}
-		case "spec_run":
-			var p struct {
-				Run string `json:"run"`
-			}
-			if e.Decode(&p) == nil {
-				s.Run = p.Run
-			}
-		case "quota_reading":
-			var p QuotaReading
-			if e.Decode(&p) == nil {
-				p.TS = e.TS
-				s.Quota = append(s.Quota, p)
-			}
-		case "lead_takeover":
-			var p Takeover
-			if e.Decode(&p) == nil {
-				s.Takeovers = append(s.Takeovers, p)
-			}
-		case "fix_grant":
-			var p FixGrant
-			if e.Decode(&p) == nil {
-				s.FixGrants = append(s.FixGrants, p)
-			}
-		case "conduct_step":
-			var p ConductStep
-			_ = e.Decode(&p)
-			s.LastStep = &p
-			if p.Action == "did" {
-				s.Did++
-			}
-			for _, id := range p.Packets {
-				s.Issued[id] = true
-			}
-		case "setup_run":
-			var p SetupRun
-			_ = e.Decode(&p)
-			s.SetupRuns = append(s.SetupRuns, p)
-		case "part_summary":
-			var p struct{ Text string }
-			_ = e.Decode(&p)
-			s.PartSummary = p.Text
-		case "branch_commit":
-			var p BranchCommit
-			_ = e.Decode(&p)
-			s.BranchCommit = &p
-		case "spec_source":
-			var p specSource
-			if e.Decode(&p) == nil {
-				s.SpecSrc = &p
-			}
-		case "spec":
-			var p spec.Plan
-			if e.Decode(&p) == nil {
-				s.SpecPlan = p
-				s.SpecEditSeq = e.Seq
-			}
-		case "spec_design":
-			var p SpecDesign
-			if e.Decode(&p) == nil {
-				s.SpecDesign = &p
-				s.SpecEditSeq = e.Seq
-			}
-		case "spec_files":
-			var p SpecFiles
-			if e.Decode(&p) == nil {
-				s.SpecFiles = &p
-			}
-		case "design":
-			var p struct {
-				Path string `json:"path"`
-			}
-			_ = e.Decode(&p)
-			s.Design = p.Path
-		case "design_approved":
-			var p DesignApproval
-			_ = e.Decode(&p)
-			p.Seq = e.Seq
-			s.DesignApproved = &p
-		case "review_requested":
-			var p ReviewRequest
-			_ = e.Decode(&p)
-			p.Seq = e.Seq
-			if p.Scope == "" {
-				p.Scope = s.scopeDigest()
-			}
-			s.Reviews = append(s.Reviews, p)
-		case "review_carried":
-			var p struct{ Packet, Snapshot string }
-			_ = e.Decode(&p)
-			if r := s.requestByPacket(p.Packet); r != nil && p.Snapshot != "" {
-				r.Carried = append(r.Carried, p.Snapshot)
-			}
-		case "review_packet_fetched":
-			var p struct{ Packet string }
-			_ = e.Decode(&p)
-			if r := s.requestByPacket(p.Packet); r != nil {
-				r.Fetched++
-			}
-		case "review_search":
-			var p struct{ Packet string }
-			_ = e.Decode(&p)
-			if r := s.requestByPacket(p.Packet); r != nil {
-				r.Searches++
-			}
-		case "review_submitted":
-			var p ReviewReport
-			_ = e.Decode(&p)
-			p.Seq, p.Actor = e.Seq, e.Actor
-			if req := s.requestByPacket(p.Packet); req != nil {
-				for i := range p.Findings {
-					p.Findings[i].ID = req.findingID(i, p.Correction)
-				}
-			}
-			s.Reports = append(s.Reports, p)
-			// A report that does not pass returns a pending owner review to active.
-			if s.Status == StReadyForReview {
-				if r := s.requestByPacket(p.Packet); r != nil && reviewAt(s, r.Target, r.Snapshot, e.TS).Status != "pass" {
-					s.Status = StActive
-				}
-			}
-		case "review_rejected":
-			s.Rejected = append(s.Rejected, note("review_rejected"))
-		case "finding_resolved":
-			s.Resolutions = append(s.Resolutions, note("finding_resolved"))
-		case "finding_dismissed":
-			if e.Actor == "user" {
-				n := note("finding_dismissed")
-				if f := s.reviewFinding(n.Ref); f != nil {
-					n.Ref = f.ID
-				}
-				s.Dismissed[n.Ref] = &n
-			}
-		case "charter_approved":
-			var c policy.Charter
-			if e.Decode(&c) == nil {
-				s.Approved = &c
-			}
-		case "lease_acquired":
-			s.LeaseSession = e.Session
-		case "criteria":
-			var p struct {
-				Criteria []Criterion `json:"criteria"`
-			}
-			_ = e.Decode(&p)
-			// Upsert by id.
-			for _, c := range p.Criteria {
-				found := false
-				for i := range s.Criteria {
-					if s.Criteria[i].ID == c.ID {
-						if s.Criteria[i] != c {
-							s.CriterionSeq[c.ID] = e.Seq
-						}
-						s.Criteria[i], found = c, true
-					}
-				}
-				if !found {
-					s.CriterionSeq[c.ID] = e.Seq
-					s.Criteria = append(s.Criteria, c)
-				}
-			}
-		case "plan":
-			var p struct {
-				Steps   []Step `json:"steps"`
-				Tasks   []Task `json:"tasks"`
-				Crew    bool   `json:"crew"`
-				CrewWhy string `json:"crew_why"`
-			}
-			_ = e.Decode(&p)
-			s.Plan, s.Tasks, s.CrewPlanned, s.CrewWhy = p.Steps, p.Tasks, p.Crew, p.CrewWhy
-		case "step":
-			var p Step
-			_ = e.Decode(&p)
-			s.PlanTracked = true
-			for i := range s.Plan {
-				if s.Plan[i].ID == p.ID {
-					s.Plan[i].Status = p.Status
-				}
-			}
-		case "mode":
-			var p struct {
-				Mode, Reason string
-				Charter      *policy.Charter
-			}
-			_ = e.Decode(&p)
-			if s.Mode == "answer" && p.Charter != nil {
-				s.Approved = p.Charter
-			}
-			s.Mode = p.Mode
-		case "risk_raised", "risk_lowered":
-			var p struct {
-				Risk   string   `json:"risk"`
-				Reason string   `json:"reason"`
-				Files  []string `json:"files"`
-			}
-			_ = e.Decode(&p)
-			if e.Kind == "risk_lowered" && e.Actor == "user" {
-				var lower struct{ Tree string }
-				_ = e.Decode(&lower)
-				s.LoweredTree, s.LoweredSnapshot = lower.Tree, e.Snapshot
-			}
-			s.Risk = p.Risk
-			s.RiskRaises = append(s.RiskRaises, p.Reason)
-		case "decision", "lesson", "dead_end", "note":
-			s.Notes = append(s.Notes, note(e.Kind))
-		case "blocker":
-			n := note("blocker")
-			n.Open = true
-			s.Notes = append(s.Notes, n)
-			if !Terminal(s.Status) {
-				s.Status = StBlocked
-			}
-		case "unblocked":
-			n := note("unblocked")
-			for i := range s.Notes {
-				if s.Notes[i].Kind == "blocker" && (n.Ref == "" || s.Notes[i].Ref == n.Ref) {
-					s.Notes[i].Open = false
-				}
-			}
-			if s.Status == StBlocked && len(s.OpenBlockers()) == 0 {
-				s.Status = StActive
-			}
-			s.Notes = append(s.Notes, n)
-		case "waiver":
-			s.Waivers = append(s.Waivers, note("waiver"))
-		case "run_started":
-			var p OpenRun
-			_ = e.Decode(&p)
-			p.Session, p.Seq = e.Session, e.Seq
-			s.Open[p.RunID] = p
-		case "run_finished":
-			var p struct {
-				RunID    string          `json:"run_id"`
-				Evidence evidence.Record `json:"evidence"`
-			}
-			_ = e.Decode(&p)
-			delete(s.Open, p.RunID)
-			if p.Evidence.ID != "" {
-				s.Runs = append(s.Runs, p.Evidence)
-				s.RunSeq[p.Evidence.ID] = e.Seq
-			}
-		case "budget_hit":
-			s.BudgetHits = append(s.BudgetHits, note("budget_hit"))
-		case "finish_attempt":
-			var p FinishResult
-			_ = e.Decode(&p)
-			p.Seq = e.Seq
-			s.LastFinish = &p
-		case "reconciled":
-			var p Reconcile
-			_ = e.Decode(&p)
-			p.Seq = e.Seq
-			s.LastReconcile = &p
-			if s.Status == StReadyForReview && (s.LastFinish == nil || p.Snapshot != s.LastFinish.Snapshot || p.EnvChanged) {
-				s.Status = StActive
-			}
-		case "wave_started", "task_packet", "task_superseded", "task_claimed", "task_write", "task_run", "task_reported", "task_rejected", "wave_integrated", "integration_applied", "integration_held", "crew_solo", "crew_poll", "crew_grant":
-			s.foldCrew(e)
-		case "effect_intent", "effect_done":
-			var p Effect
-			_ = e.Decode(&p)
-			s.foldEffect(e.Kind, e.Seq, p)
-		case "disclosures":
-			var p struct{ Text string }
-			_ = e.Decode(&p)
-			s.Disclosures = p.Text
-		case "status":
-			var p struct {
-				Status  string `json:"status"`
-				Summary string `json:"summary"`
-			}
-			_ = e.Decode(&p)
-			s.Status = p.Status
-			if p.Summary != "" {
-				s.Summary = p.Summary
-			}
-		}
+		s.fold(e)
 	}
 	return s
+}
+
+// folds is what each kind of event does to the state. A kind that is not here only counts
+// as an event. Each function stands in the *_state.go file of its feature.
+var folds = map[string]func(*State, record.Event){
+	// The item itself (item_state.go).
+	"item_started":     foldItemStarted,
+	"item_rebased":     foldItemRebased,
+	"lease_acquired":   func(s *State, e record.Event) { s.LeaseSession = e.Session },
+	"charter_approved": foldCharterApproved,
+	"mode":             foldMode,
+	"risk_raised":      foldRisk,
+	"risk_lowered":     foldRisk,
+	"criteria":         foldCriteria,
+	"plan":             foldPlan,
+	"step":             foldStep,
+	"decision":         foldNote,
+	"lesson":           foldNote,
+	"dead_end":         foldNote,
+	"note":             foldNote,
+	"blocker":          foldBlocker,
+	"unblocked":        foldUnblocked,
+	"waiver":           func(s *State, e record.Event) { s.Waivers = append(s.Waivers, noteOf(e)) },
+	"budget_hit":       func(s *State, e record.Event) { s.BudgetHits = append(s.BudgetHits, noteOf(e)) },
+	"quota_reading":    foldQuotaReading,
+	"run_started":      foldRunStarted,
+	"run_finished":     foldRunFinished,
+	"base_run":         foldBaseRun,
+	"finish_attempt":   foldFinishAttempt,
+	"reconciled":       foldReconciled,
+	"disclosures":      foldDisclosures,
+	"status":           foldStatus,
+
+	// Design and review (review_state.go).
+	"design":                foldDesign,
+	"design_approved":       foldDesignApproved,
+	"review_requested":      foldReviewRequested,
+	"review_carried":        foldReviewCarried,
+	"review_packet_fetched": foldReviewFetched,
+	"review_search":         foldReviewSearch,
+	"review_submitted":      foldReviewSubmitted,
+	"review_rejected":       func(s *State, e record.Event) { s.Rejected = append(s.Rejected, noteOf(e)) },
+	"finding_resolved":      func(s *State, e record.Event) { s.Resolutions = append(s.Resolutions, noteOf(e)) },
+	"finding_dismissed":     foldFindingDismissed,
+	"review_asked":          foldReviewAsked,
+	"review_accepted":       foldReviewAccepted,
+
+	// Spec intake (spec_state.go).
+	"spec_run":             foldSpecRun,
+	"spec_source":          foldSpecSource,
+	"spec":                 foldSpec,
+	"spec_design":          foldSpecDesign,
+	"spec_setup":           foldSpecSetup,
+	"spec_ready":           foldSpecReady,
+	"spec_files":           foldSpecFiles,
+	"intake_file":          foldIntakeFile,
+	"intake_files_removed": foldIntakeFilesRemoved,
+
+	// Parts of a spec and the conductor (part_state.go).
+	"conduct_step":     foldConductStep,
+	"part_builder":     foldPartBuilder,
+	"builder_reinvoke": foldBuilderReinvoke,
+	"lead_takeover":    foldLeadTakeover,
+	"fix_grant":        foldFixGrant,
+	"run_assets":       foldRunAssets,
+	"run_checks":       foldRunChecks,
+	"setup_run":        foldSetupRun,
+	"part_summary":     foldPartSummary,
+	"branch_commit":    foldBranchCommit,
+
+	// The crew and its git effects (crew_state.go).
+	"wave_started":        foldWaveStarted,
+	"task_packet":         foldTaskPacket,
+	"task_superseded":     foldTaskSuperseded,
+	"task_claimed":        foldTaskClaimed,
+	"task_write":          foldTaskWrite,
+	"task_run":            foldTaskRun,
+	"task_reported":       foldTaskReported,
+	"task_report_failed":  foldTaskReportFailed,
+	"task_rejected":       foldTaskRejected,
+	"work_saved":          foldWorkSaved,
+	"wave_integrated":     foldWaveIntegrated,
+	"integration_applied": foldIntegrationApplied,
+	"integration_held":    foldIntegrationApplied,
+	"crew_solo":           foldCrewSolo,
+	"crew_grant":          foldCrewGrant,
+	"crew_poll":           func(s *State, _ record.Event) { s.crew() },
+	"effect_intent":       foldEffect,
+	"effect_done":         foldEffect,
+}
+
+// fold applies one event.
+func (s *State) fold(e record.Event) {
+	s.Events++
+	s.LastSeq = e.Seq
+	// A finished item that ship_next opens again, only to give the final report,
+	// has not gone on: its time is what stats, diagnose and the item list go by.
+	if !(Terminal(s.Status) && (e.Kind == "lease_acquired" || e.Kind == "conduct_step")) {
+		s.Updated = e.TS
+	}
+	if s.Status == StReadyForReview && reopensReview(e) {
+		s.Status = StActive
+	}
+	switch e.Kind {
+	case "criteria", "plan", "step", "design":
+		s.ScopeSeq = e.Seq
+		s.DesignApproved = nil
+	}
+	if f := folds[e.Kind]; f != nil {
+		f(s, e)
+	}
+}
+
+// reopensReview: a pending review covers exactly the facts evaluated by its finish attempt.
+// Any event that could change them returns the item to active.
+func reopensReview(e record.Event) bool {
+	switch e.Kind {
+	case "criteria", "plan", "step", "design", "mode", "risk_raised", "risk_lowered", "waiver", "charter_approved", "finish_attempt":
+		return true
+	case "run_started", "run_finished":
+		return !lookedAround(e)
+	}
+	return false
+}
+
+// decoded is e's payload as a T, and whether it could be read as one.
+func decoded[T any](e record.Event) (T, bool) {
+	var p T
+	err := e.Decode(&p)
+	return p, err == nil
+}
+
+// noteOf is the note an event carries, under the event's own kind.
+func noteOf(e record.Event) Note {
+	p, _ := decoded[struct {
+		Text   string `json:"text"`
+		Source string `json:"source"`
+		Ref    string `json:"ref"`
+	}](e)
+	return Note{Snapshot: e.Snapshot, Seq: e.Seq, TS: e.TS, Actor: e.Actor, Kind: e.Kind, Text: p.Text, Source: p.Source, Ref: p.Ref}
 }
 
 // OpenBlockers returns blockers not yet resolved.
@@ -717,12 +572,14 @@ func (s *State) NotesOf(kind string) []Note {
 
 // Waived returns the user's waiver for target, if one applies. A RED waiver
 // ("red:AC1") covers the criterion's current definition and survives implementation
-// edits; it lapses when the criterion is redefined. A secrets waiver covers only the
+// edits; it lapses when the criterion is redefined, and it alone may come from the
+// owner's chat reply. A secrets waiver covers only the
 // snapshot it was granted on. Waivers recorded before M1 hardening follow the same rules.
 func (s *State) Waived(target, snapshot string) *Note {
 	for i := len(s.Waivers) - 1; i >= 0; i-- {
 		w := &s.Waivers[i]
-		if w.Ref != target || w.Actor != "user" {
+		inChat := w.Source == "user_chat" && strings.HasPrefix(target, "red:")
+		if w.Ref != target || w.Actor != "user" && !inChat {
 			continue
 		}
 		if (target == "secrets" || target == "review" && w.Seq > s.ScopeSeq) && snapshot != "" && w.Snapshot == snapshot {

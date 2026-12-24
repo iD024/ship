@@ -10,9 +10,11 @@ Builds throwaway repositories and a throwaway SHIP_HOME and HOME, then checks:
   3. an OLD-style Reviewer call (pattern search) still works on NEW;
   4. NEW's skill passes its new arguments to an OLD server, which ignores them;
   5. OLD opens a repository whose project.json carries NEW's settings;
-  6. (NEW with crews, M3) OLD reads a crew log, can't finish a crew item VERIFIED without
-     the work in the checkout, an OLD Reviewer reads a crew packet and reports without
-     acceptance, and an OLD server ignores tasks.
+  6. OLD reads the log of a part NEW has Builders out for and can't finish it VERIFIED
+     without the work in the checkout; an OLD Reviewer reads its packet, and reports without
+     acceptance on a build of the Lead's; an OLD server ignores tasks. (NEW >= 0.3.11) a build outside a spec that OLD
+     left with a crew out resumes on NEW: every Builder's files reach the checkout and the
+     Lead finishes it.
   7. (NEW 0.3.1, review off) OLD reads a CHECKED, NOT REVIEWED log and never calls it
      VERIFIED; NEW's `ship commit` commits it.
   8. (NEW is 0.3.4, spec intake) NEW plans a spec and builds a part to done; OLD reads every
@@ -27,6 +29,11 @@ Builds throwaway repositories and a throwaway SHIP_HOME and HOME, then checks:
      Run is its own run) and finishes it SPEC VERIFIED; OLD reads every log of that project
      (spec_run, conduct_step, setup_run, part_summary, branch_commit events ignored, no crash);
      a 0.3.5 charter with team.parallel "on" keeps parallel under NEW's auto rule.
+ 11. (NEW >= 0.3.9, OLD >= 0.3.6) a Conductor run OLD started with a crew out resumes on NEW:
+     the crew integrates, both parts commit on ship/<spec>, the run ends SPEC VERIFIED.
+ 12. (NEW >= 0.3.10, OLD 0.3.9) a run under the default charter, stopped in the middle of its second part,
+     with the first part's commit emptied as a power cut does: NEW repairs the branch, lets the Builder OLD
+     started finish that part, gives the next one-task part to the Lead and ends SPEC VERIFIED. OLD reads it.
 Needs git and Go on PATH (the fixture is a Go module). Never touches the real HOME.
 Exit 0 when every check passes.
 """
@@ -211,92 +218,153 @@ ok(c == 0, f"{OV} starts with {NV} project.json settings" + ("" if c == 0 else "
 c, o = cli(NEW, r2, "start", "--project", r2, "--mode", "answer", "--risk", "routine", "--reason", "q", "Where is Add called?")
 ok(c == 0 and "Likely files" in o, f"{NV} reads its settings (provider auto falls back to builtin)")
 
-# 6. Crews (M3): only when NEW has ship_wave.
-probe = MCP(NEW, r2)
-has_crew = "ship_wave" in probe.tools or "ship_next" in probe.tools  # 0.3.6 dropped ship_wave from the list; it still dispatches
-probe.close()
-if has_crew:
-    CHECK = "#!/bin/sh\nif grep -q \"$2\" \"$1\" 2>/dev/null; then printf 'ok 1 - x\\n# tests 1\\n# pass 1\\n# fail 0\\n# duration_ms 1\\n'; exit 0; fi\nprintf 'not ok 1 - x\\n# tests 1\\n# pass 0\\n# fail 1\\n# duration_ms 1\\n'; exit 1\n"
-    r6 = os.path.join(W, "crew")
-    os.makedirs(r6 + "/.agents/agents")
-    write(r6, "check.sh", CHECK)
-    os.chmod(os.path.join(r6, "check.sh"), 0o755)
-    for f in "abcd":
-        write(r6, f + ".txt", "old\n")
-    write(r6, ".agents/agents/ship-builder.md", "name: ship-builder\n")
-    for args in (["init", "-q"], ["add", "-A"], ["commit", "-qm", "init"]):
-        subprocess.run(["git", "-c", "user.email=t@t", "-c", "user.name=t", *args], cwd=r6, check=True, capture_output=True)
-    crit = [{"id": "AC1", "expect": "alpha", "check": "./check.sh a.txt alpha", "expect_red": True},
-            {"id": "AC2", "expect": "beta", "check": "./check.sh b.txt beta", "expect_red": True}]
-    tasks = [{"id": "t1", "title": "A", "criteria": ["AC1"], "writes": ["a.txt", "c.txt"]},
-             {"id": "t2", "title": "B", "criteria": ["AC2"], "writes": ["b.txt", "d.txt"]}]
-    lead = MCP(NEW, r6)
-    t, _ = lead.call("ship_start", project=r6, request="two parts", mode="build", risk="standard", reason="crew")
-    it6 = item_of(t)
-    t, _ = lead.call("ship_record", item=it6, kind="criteria", criteria=crit, tasks=tasks)
-    t, _ = lead.call("ship_wave", item=it6)
-    pks = dict(re.findall(r'- (\w+): "SHIP task packet (tk_[0-9A-Z]{20})', t))
-    b = MCP(NEW, r6, "--role", "builder")
-    for tid, f, c in (("t1", "a.txt", "alpha\n"), ("t2", "b.txt", "beta\n")):
-        b.call("ship_packet", packet=pks[tid])
-        b.call("ship_run", packet=pks[tid], criterion="all", purpose="red")
-        b.call("ship_write", packet=pks[tid], path=f, content=c)
-        b.call("ship_run", packet=pks[tid], criterion="all")
-        b.call("ship_report", packet=pks[tid], summary="done")
-    b.close()
-    # Mid-crew (reported, not integrated): OLD reads the log and can't finish VERIFIED.
-    for args in (["status", it6], ["handoff", it6], ["stats", it6], ["log", it6]):
-        c, o = cli(OLD, r6, *args)
-        ok(c == 0, f"{OV} `ship {args[0]}` reads a {NV} crew log" + ("" if c == 0 else ": " + o[:300]))
-    lead.close()
-    cli(OLD, r6, "continue", "--project", r6, "--takeover")
-    c, o = cli(OLD, r6, "finish", it6, "--summary", "x")
-    ok(not o.startswith("VERIFIED") and "panic" not in o, f"{OV} finish on an unapplied crew item is not VERIFIED" + ("" if not o.startswith("VERIFIED") else ": " + o[:300]))
-    # NEW resumes, integrates; an OLD Reviewer reads the crew packet and reports.
-    lead = MCP(NEW, r6)
-    lead.call("ship_start", project=r6, item=it6, takeover=True)
-    t, _ = lead.call("ship_wave", item=it6)
-    ok("Applied the crew's work" in t, f"{NV} resumes the crew and applies it" + ("" if "Applied" in t else ": " + t[:300]))
-    lead.call("ship_run", item=it6, criterion="all")
-    t, _ = lead.call("ship_review_request", item=it6)
-    pk6 = re.search(r"pk_[0-9A-Za-z_]+", t).group(0)
-    rv = MCP(OLD, r6, "--role", "reviewer")
-    p, e = rv.call("ship_packet", packet=pk6)
-    ok(not e and "a.txt" in p, f"{OV} Reviewer reads a {NV} crew packet")
-    _, e = rv.call("ship_report", packet=pk6, verdict="pass", summary="ok")
-    ok(not e, f"{OV} Reviewer's report without acceptance is accepted")
-    rv.close()
-    t, _ = lead.call("ship_finish", item=it6, summary="crew", disclosures="none")
-    ok(t.startswith("VERIFIED"), f"crew item VERIFIED with an {OV} Reviewer" + ("" if t.startswith("VERIFIED") else ": " + t[:300]))
-    lead.close()
-    # NEW's tasks argument on an OLD server.
-    old = MCP(OLD, r6)
-    t, _ = old.call("ship_start", project=r6, request="another", mode="build", risk="routine", reason="x")
-    t, e = old.call("ship_record", item=item_of(t), kind="criteria", criteria=crit[:1], tasks=tasks[:1])
-    ok(not e, f"{OV} server ignores the tasks argument" + ("" if not e else ": " + t[:300]))
-    old.close()
+# 6. Builders on a spec part.
+SC9 = "#!/bin/sh\nif grep -q \"$2\" \"$1\" 2>/dev/null; then printf 'ok 1 - x\\n# tests 1\\n# pass 1\\n# fail 0\\n# duration_ms 1\\n'; exit 0; fi\nprintf 'not ok 1 - x\\n# tests 1\\n# pass 0\\n# fail 1\\n# duration_ms 1\\n'; exit 1\n"
+crit = [{"id": "AC1", "expect": "alpha", "check": "./check.sh a.txt alpha", "expect_red": True},
+        {"id": "AC2", "expect": "beta", "check": "./check.sh b.txt beta", "expect_red": True}]
+tasks = [{"id": "t1", "title": "A", "criteria": ["AC1"], "writes": ["a.txt", "c.txt"]},
+         {"id": "t2", "title": "B", "criteria": ["AC2"], "writes": ["b.txt", "d.txt"]}]
 
-# 6b. 0.3.2: an OLD Builder server reads a NEW packet that carries the builder brief.
-old_has_builder = vtuple(OV) >= (0, 3, 0)
-if has_crew and old_has_builder:
-    ob = MCP(OLD, r6, "--role", "builder")
-    if "ship_packet" in ob.tools:
-        write(r6, ".ship/charter.json", '{"schema":"ship.charter/1","brief":"on"}')
-        lead = MCP(NEW, r6)
-        t, _ = lead.call("ship_start", project=r6, request="two more parts", mode="build", risk="standard", reason="brief")
-        itb = item_of(t)
-        lead.call("ship_record", item=itb, kind="criteria", criteria=crit, tasks=tasks)
-        t, _ = lead.call("ship_wave", item=itb)
-        pkb = dict(re.findall(r'- (\w+): "SHIP task packet (tk_[0-9A-Z]{20})', t))
-        p, e = ob.call("ship_packet", packet=pkb.get("t1", ""))
-        ok(not e and "a.txt" in p, f"{OV} Builder server reads a {NV} packet with the brief" + ("" if not e else ": " + p[:300]))
-        nb = MCP(NEW, r6, "--role", "builder")
-        p, e = nb.call("ship_packet", packet=pkb.get("t2", ""))
-        ok(not e and "How to build (SHIP builder brief)" in p, f"{NV} packet carries the builder brief when it is on")
-        nb.close()
-        lead.close()
-        os.remove(os.path.join(r6, ".ship/charter.json"))
-    ob.close()
+
+def crew_repo(name, charter=None):
+    r = os.path.join(W, name)
+    os.makedirs(r + "/.agents/agents")
+    os.makedirs(r + "/docs")
+    write(r, "check.sh", SC9)
+    os.chmod(os.path.join(r, "check.sh"), 0o755)
+    for f in "abcd":
+        write(r, f + ".txt", "old\n")
+    write(r, "docs/spec.md", "# Pair\n\nIntro.\n\n## Both\n\nBoth files.\n\nAcceptance: a.txt contains the word alpha.\nAcceptance: b.txt contains the word beta.\n")
+    write(r, ".agents/agents/ship-builder.md", "name: ship-builder\n")
+    if charter:
+        os.makedirs(r + "/.ship")
+        write(r, ".ship/charter.json", charter)
+    for args in (["init", "-q"], ["add", "-A"], ["commit", "-qm", "init"]):
+        subprocess.run(["git", "-c", "user.email=t@t", "-c", "user.name=t", *args], cwd=r, check=True, capture_output=True)
+    return r
+
+
+def start_crew(r):
+    """NEW plans the two tasks as a spec's only part and hands out both Builders."""
+    lead = MCP(NEW, r)
+    t, _ = lead.call("ship_start", project=r, spec="docs/spec.md")
+    intake = item_of(t)
+    lead.call("ship_record", item=intake, kind="plan", constraints=["Plain text files"], parts=[
+        {"id": "P1", "title": "Both", "goal": "a and b", "sections": ["S2"], "risk": "standard", "accept": ["a.txt contains the word alpha", "b.txt contains the word beta"],
+         "tasks": [dict(t, criteria=[{"id": c["id"], "expect": c["expect"], "check": c["check"], "covers": [i + 1]}]) for i, (t, c) in enumerate(zip(tasks, crit))]}])
+    lead.call("ship_record", item=intake, kind="design", text="# Design\n\n## Stack\nShell.\n")
+    lead.call("ship_record", item=intake, kind="decision", source="user_chat", text="yes")
+    lead.call("ship_finish", item=intake, summary="planned")
+    t, _ = lead.call("ship_next", project=r, spec="docs/spec.md")
+    pks = {task: pk for pk, task in re.findall(r"SHIP task packet (tk_[0-9A-Z]{20}) for task (\w+)", t)}
+    st, _ = lead.call("ship_status", project=r)
+    it = next((i for i in re.findall(r"it_[0-9A-Z]{20}", st) if i != intake), "")
+    ok(set(pks) == {"t1", "t2"} and it, f"{NV} hands out two Builders for a spec part" + ("" if pks else ": " + t[:300]))
+    return lead, it, pks
+
+
+def work(b, pk, f, c, upto="report"):
+    b.call("ship_packet", packet=pk)
+    b.call("ship_run", packet=pk, criterion="all", purpose="red")
+    b.call("ship_write", packet=pk, path=f, content=c)
+    if upto == "report":
+        b.call("ship_run", packet=pk, criterion="all")
+        b.call("ship_report", packet=pk, summary="done")
+
+
+r6 = crew_repo("crew", '{"schema":"ship.charter/1","review":"on","team":{"parallel":"on"}}')
+lead, it6, pks = start_crew(r6)
+b = MCP(NEW, r6, "--role", "builder")
+work(b, pks["t1"], "a.txt", "alpha\n")
+work(b, pks["t2"], "b.txt", "beta\n")
+b.close()
+# Mid-crew (reported, not integrated): OLD reads the log and can't finish VERIFIED.
+for args in (["status", it6], ["handoff", it6], ["stats", it6], ["log", it6]):
+    c, o = cli(OLD, r6, *args)
+    ok(c == 0, f"{OV} `ship {args[0]}` reads a {NV} crew log" + ("" if c == 0 else ": " + o[:300]))
+lead.close()
+cli(OLD, r6, "continue", "--project", r6, "--takeover")
+c, o = cli(OLD, r6, "finish", it6, "--summary", "x")
+ok(not o.startswith("VERIFIED") and "panic" not in o, f"{OV} finish on an unapplied crew item is not VERIFIED" + ("" if not o.startswith("VERIFIED") else ": " + o[:300]))
+# NEW resumes, integrates; an OLD Reviewer reads the crew packet and reports.
+lead = MCP(NEW, r6)
+lead.call("ship_start", project=r6, item=it6, takeover=True)
+t, _ = lead.call("ship_next", project=r6, spec="docs/spec.md")
+ok(open(os.path.join(r6, "a.txt")).read() + open(os.path.join(r6, "b.txt")).read() == "alpha\nbeta\n", f"{NV} resumes the crew and applies it: " + t[:300])
+pk6 = re.search(r"pk_[0-9A-Za-z_]+", t).group(0)
+rv = MCP(OLD, r6, "--role", "reviewer")
+p, e = rv.call("ship_packet", packet=pk6)
+ok(not e and "a.txt" in p, f"{OV} Reviewer reads a {NV} crew packet")
+rv.close()
+rv = MCP(NEW, r6, "--role", "reviewer")
+rv.call("ship_packet", packet=pk6)
+rv.call("ship_report", packet=pk6, verdict="pass", summary="ok")
+rv.close()
+t, _ = lead.call("ship_next", project=r6, spec="docs/spec.md")
+ok("SPEC VERIFIED" in t, f"{NV} finishes the part after the {OV} takeover" + ("" if "SPEC VERIFIED" in t else ": " + t[:300]))
+# An OLD Reviewer on a build the Lead did itself.
+t, _ = lead.call("ship_start", project=r6, request="one word", mode="build", risk="standard", reason="x")
+itr = item_of(t)
+lead.call("ship_record", item=itr, kind="criteria", criteria=[dict(crit[0], check="./check.sh c.txt gamma")])
+lead.call("ship_run", item=itr, criterion="all", purpose="red")
+write(r6, "c.txt", "gamma\n")
+lead.call("ship_run", item=itr, criterion="all")
+t, _ = lead.call("ship_review_request", item=itr)
+pkr = re.search(r"pk_[0-9A-Za-z_]+", t).group(0)
+rv = MCP(OLD, r6, "--role", "reviewer")
+rv.call("ship_packet", packet=pkr)
+t, e = rv.call("ship_report", packet=pkr, verdict="pass", summary="ok")
+ok(not e, f"{OV} Reviewer's report without acceptance is accepted", t)
+rv.close()
+t, _ = lead.call("ship_finish", item=itr, summary="gamma", disclosures="none")
+ok(t.startswith("VERIFIED"), f"the item is VERIFIED with an {OV} Reviewer", t[:300])
+lead.close()
+# NEW's tasks argument on an OLD server.
+old = MCP(OLD, r6)
+t, _ = old.call("ship_start", project=r6, request="another", mode="build", risk="routine", reason="x")
+t, e = old.call("ship_record", item=item_of(t), kind="criteria", criteria=crit[:1], tasks=tasks[:1])
+ok(not e, f"{OV} server ignores the tasks argument" + ("" if not e else ": " + t[:300]))
+old.close()
+
+# 6b. An OLD Builder server reads a NEW packet that carries the builder brief.
+r6b = crew_repo("brief", '{"schema":"ship.charter/1","brief":"on","team":{"parallel":"on"}}')
+ob = MCP(OLD, r6b, "--role", "builder")
+if "ship_packet" in ob.tools:
+    lead, _, pks = start_crew(r6b)
+    p, e = ob.call("ship_packet", packet=pks.get("t1", ""))
+    ok(not e and "a.txt" in p, f"{OV} Builder server reads a {NV} packet with the brief" + ("" if not e else ": " + p[:300]))
+    nb = MCP(NEW, r6b, "--role", "builder")
+    p, e = nb.call("ship_packet", packet=pks.get("t2", ""))
+    ok(not e and "How to build (SHIP builder brief)" in p, f"{NV} packet carries the builder brief when it is on")
+    nb.close()
+    lead.close()
+ob.close()
+
+# 6c. A build outside a spec that OLD left with a crew out: NEW's Lead takes it over.
+if (0, 3, 0) <= vtuple(OV) < (0, 3, 11) <= vtuple(NV):
+    r6c = crew_repo("oldcrew")
+    lead, b = MCP(OLD, r6c), MCP(OLD, r6c, "--role", "builder")
+    t, _ = lead.call("ship_start", project=r6c, request="two parts", mode="build", risk="routine", reason="crew")
+    itc = item_of(t)
+    lead.call("ship_record", item=itc, kind="criteria", criteria=crit, tasks=tasks)
+    t, _ = lead.call("ship_wave", item=itc)
+    pks = dict(re.findall(r'- (\w+): "SHIP task packet (tk_[0-9A-Z]{20})', t))
+    ok(set(pks) == {"t1", "t2"}, f"{OV} has a crew out on a plain build", t[:300])
+    work(b, pks["t1"], "a.txt", "alpha\n")                    # reported
+    work(b, pks["t2"], "b.txt", "beta, half\n", upto="write")  # never reported
+    b.close()
+    lead.close()
+    lead = MCP(NEW, r6c)
+    t, e = lead.call("ship_start", project=r6c, item=itc, takeover=True)
+    ok(not e and "t1's files so far are in your checkout: a.txt" in t and "t2's files so far are in your checkout: b.txt" in t, f"{NV}'s Lead takes the {OV} crew over", t[:1500])
+    ok(open(os.path.join(r6c, "a.txt")).read() + open(os.path.join(r6c, "b.txt")).read() == "alpha\nbeta, half\n", "both Builders' files are in the checkout, unreported ones too")
+    write(r6c, "b.txt", "beta\n")
+    lead.call("ship_run", item=itc, criterion="all")
+    t, _ = lead.call("ship_finish", item=itc, summary="x", disclosures="none")
+    ok(t.startswith("VERIFIED"), f"{NV} finishes it VERIFIED", t[:300])
+    lead.close()
+    c, o = cli(OLD, r6c, "status", itc)
+    ok(c == 0 and "verified" in o, f"{OV} reads it back", o[:300])
 
 # 7. 0.3.1: the Reviewer off (CHECKED, NOT REVIEWED) and `ship commit`, only when NEW has it.
 c, o = cli(NEW, W, "help")
@@ -408,7 +476,6 @@ if (0, 3, 4) <= NVT < (0, 3, 5):
 
 # 9. 0.3.5 spec with tasks and design, only when NEW is 0.3.5+ and OLD has spec intake.
 if NVT >= (0, 3, 5) and OVT >= (0, 3, 4):
-    SC9 = "#!/bin/sh\nif grep -q \"$2\" \"$1\" 2>/dev/null; then printf 'ok 1 - x\\n# tests 1\\n# pass 1\\n# fail 0\\n# duration_ms 1\\n'; exit 0; fi\nprintf 'not ok 1 - x\\n# tests 1\\n# pass 0\\n# fail 1\\n# duration_ms 1\\n'; exit 1\n"
     SPEC9 = "# Tiny\n\nIntro.\n\n## Alpha\n\na.txt says alpha.\n\nAcceptance: a.txt contains the word alpha.\n\n## Beta\n\nb.txt says beta.\n\nAcceptance: b.txt contains the word beta.\n"
     r9 = os.path.join(W, "spec35")
     os.makedirs(r9 + "/docs")
@@ -501,8 +568,8 @@ if NVT >= (0, 3, 6) and OVT == (0, 3, 5):
             subprocess.run(["git", "-c", "user.email=t@t", "-c", "user.name=t", *args], cwd=r, check=True, capture_output=True)
         return r
 
-    def nxt(lead, r):
-        t, e = lead.call("ship_next", project=r, spec="docs/spec.md")
+    def nxt(lead, r, **kw):
+        t, e = lead.call("ship_next", project=r, spec="docs/spec.md", **kw)
         try:
             return json.loads(t)
         except ValueError:
@@ -547,11 +614,16 @@ if NVT >= (0, 3, 6) and OVT == (0, 3, 5):
     lead.close()
     lead, b = MCP(NEW, r10), MCP(NEW, r10, "--role", "builder")
     n = nxt(lead, r10)
-    ok(n.get("action") == "invoke" and n.get("step", "").startswith("P2") and len(n["invoke"]) == 1,
+    byLead = NVT >= (0, 3, 10)  # one task alone is built by the Lead
+    ok(n.get("action") == ("do" if byLead else "invoke") and n.get("step", "").startswith("P2"),
        f"{NV} continues the {OV} spec run: P1 counts as done (no Run, its own run), P2 is handed out", str(n)[:400])
-    if n.get("action") == "invoke":
-        build10(b, n["invoke"][0], {"b.txt": "beta\n"})
-        n = nxt(lead, r10)
+    if n.get("action") in ("invoke", "do"):
+        if byLead:
+            write(r10, "b.txt", "beta\n")
+            n = nxt(lead, r10, done="T1")
+        else:
+            build10(b, n["invoke"][0], {"b.txt": "beta\n"})
+            n = nxt(lead, r10)
         ok(n.get("action") == "done" and "SPEC VERIFIED" in n.get("report", ""), f"{NV} ends the {OV}-started run SPEC VERIFIED", str(n)[:400])
     b.close()
     lead.close()
@@ -584,6 +656,170 @@ if NVT >= (0, 3, 6) and OVT == (0, 3, 5):
     old_reads(r10b, f"{NV} conducted")
     c, o = cli(OLD, r10b, "start", "--project", r10b, "--mode", "answer", "--risk", "routine", "--reason", "q", "Where is a.txt?")
     ok(c == 0 and "panic" not in o, f"{OV} still starts an item in the {NV} conducted project", o[:300])
+
+# 11. (NEW >= 0.3.9, OLD >= 0.3.6) a Conductor run OLD started, with a crew out, resumes on NEW.
+# Before 0.3.9, OLD's worktrees live under <repo>/.ship/wt; NEW keeps using them for that crew
+# (new crews go to the SHIP store) and finishes the run SPEC VERIFIED with one commit per part, no takeover.
+if NVT >= (0, 3, 9) and (0, 3, 6) <= OVT < NVT:
+    TK11 = re.compile(r"tk_[0-9A-Z]{20}")
+    SPEC11 = ("# Tiny\n\nIntro.\n\n## Both\n\nBoth files.\n\nAcceptance: a.txt contains the word alpha.\nAcceptance: b.txt contains the word beta.\n\n"
+              "## Next\n\nc.txt says gamma.\n\nAcceptance: c.txt contains the word gamma.\n")
+    CH11 = '{"schema":"ship.charter/1","preset":"none","done_checks":[],"team":{"parallel":"on"}}'
+    r11 = os.path.join(W, "midrun")
+    os.makedirs(r11 + "/docs")
+    os.makedirs(r11 + "/.agents/agents")
+    os.makedirs(r11 + "/.ship")
+    write(r11, "check.sh", SC9)
+    os.chmod(os.path.join(r11, "check.sh"), 0o755)
+    write(r11, "docs/spec.md", SPEC11)
+    write(r11, ".agents/agents/ship-builder.md", "name: ship-builder\n")
+    write(r11, ".ship/charter.json", CH11)
+    for f in ("a.txt", "b.txt", "c.txt"):
+        write(r11, f, "old\n")
+    for args in (["init", "-q"], ["add", "-A"], ["commit", "-qm", "init"]):
+        subprocess.run(["git", "-c", "user.email=t@t", "-c", "user.name=t", *args], cwd=r11, check=True, capture_output=True)
+    head11 = subprocess.run(["git", "rev-parse", "HEAD"], cwd=r11, capture_output=True, text=True).stdout.strip()
+
+    def nxt11(lead, **kw):
+        t, e = lead.call("ship_next", project=r11, spec="docs/spec.md", **kw)
+        try:
+            return json.loads(t)
+        except ValueError:
+            return {"action": "?", "raw": t[:300]}
+
+    def build11(b, inv, files, report=True):
+        pk = TK11.search(inv["message"]).group(0)
+        b.call("ship_packet", packet=pk)
+        b.call("ship_run", packet=pk, criterion="all", purpose="red")
+        for p_, c_ in files.items():
+            b.call("ship_write", packet=pk, path=p_, content=c_)
+        b.call("ship_run", packet=pk, criterion="all")
+        if report:
+            b.call("ship_report", packet=pk, summary="done")
+
+    tasks11 = [{"id": "T1", "title": "A", "writes": ["a.txt"], "design": ["Data model"], "criteria": [{"id": "AC1", "expect": "a", "check": "./check.sh a.txt alpha", "covers": [1]}]},
+               {"id": "T2", "title": "B", "writes": ["b.txt"], "design": ["Data model"], "criteria": [{"id": "AC2", "expect": "b", "check": "./check.sh b.txt beta", "covers": [2]}]}]
+    lead, b = MCP(OLD, r11), MCP(OLD, r11, "--role", "builder")
+    t, _ = lead.call("ship_start", project=r11, spec="docs/spec.md")
+    i11 = item_of(t)
+    lead.call("ship_record", item=i11, kind="plan", constraints=["Plain text files"], parts=[
+        {"id": "P1", "title": "Both", "goal": "a and b", "sections": ["S2"], "accept": ["a.txt contains the word alpha", "b.txt contains the word beta"], "tasks": tasks11},
+        part9("P2", "S3", "c.txt", "gamma", "P1")])
+    lead.call("ship_record", item=i11, kind="design", text="# Design\n\n## Stack\nShell.\n\n## Data model\nWords, one per line.\n")
+    lead.call("ship_record", item=i11, kind="decision", source="user_chat", text="yes")
+    t, _ = lead.call("ship_finish", item=i11, summary="planned")
+    ok(t.startswith("SPEC PLANNED"), f"{OV} plans a two-part spec for a mid-run resume", t[:300])
+    n = nxt11(lead)
+    ok(n.get("action") == "invoke" and len(n.get("invoke", [])) == 2, f"{OV} hands out two Builders for P1", str(n)[:400])
+    wt_old = os.path.join(r11, ".ship", "wt") if OVT < (0, 3, 9) else os.path.join(env["SHIP_HOME"], "wt")
+    ok(os.path.isdir(wt_old), f"{OV}'s crew worktrees are under {'.ship/wt' if OVT < (0, 3, 9) else 'the SHIP store'}")
+    if n.get("action") == "invoke" and len(n["invoke"]) == 2:
+        inv = {("T1" if "task T1" in i["message"] else "T2"): i for i in n["invoke"]}
+        build11(b, inv["T1"], {"a.txt": "alpha\n"})        # reported on OLD
+        build11(b, inv["T2"], {"b.txt": "beta\n"}, report=False)  # written and green, report still to come
+        b.close()
+        lead.close()
+        lead, b = MCP(NEW, r11), MCP(NEW, r11, "--role", "builder")
+        pk2 = TK11.search(inv["T2"]["message"]).group(0)
+        rep, e = b.call("ship_report", packet=pk2, summary="done")
+        ok(not e, f"{NV}'s Builder server reports the packet {OV} issued", rep[:300])
+        n = nxt11(lead)
+        ok(n.get("action") == "invoke" and n.get("step", "").startswith("P2") and "committed to ship/spec" in n.get("say", ""),
+           f"{NV} integrates the {OV} crew from its worktrees and commits P1 (P2 handed out)", str(n)[:500])
+        ok(open(os.path.join(r11, "a.txt")).read() == "alpha\n" and open(os.path.join(r11, "b.txt")).read() == "beta\n", "both Builders' files reached the checkout")
+        if n.get("action") == "invoke":
+            build11(b, n["invoke"][0], {"c.txt": "gamma\n"})
+            n = nxt11(lead)
+            ok(n.get("action") == "done" and "SPEC VERIFIED" in n.get("report", ""), f"{NV} ends the {OV}-started crew run SPEC VERIFIED", str(n)[:400])
+        cnt = subprocess.run(["git", "rev-list", "--count", f"{head11}..ship/spec"], cwd=r11, capture_output=True, text=True).stdout.strip()
+        ok(cnt == "2", "ship/spec has one commit per part", cnt)
+        left = [os.path.join(d, x) for d, dirs, _ in os.walk(wt_old) for x in dirs if x in ("T1", "T2")]
+        ok(not left, f"{OV}'s crew folders are cleaned up", str(left))
+        c, o = cli(NEW, r11, "doctor")
+        ok(c == 0 and "panic" not in o, f"{NV} doctor runs on the resumed project", o[:300])
+    b.close()
+    lead.close()
+    old_reads11 = cli(OLD, r11, "status", "--project", r11)
+    ok(old_reads11[0] == 0 and "panic" not in old_reads11[1], f"{OV} still reads the resumed project", old_reads11[1][:300])
+
+# 12. (NEW >= 0.3.10, OLD 0.3.9) a run part-way through, after a power cut.
+if NVT >= (0, 3, 10) and OVT == (0, 3, 9):
+    TK12 = re.compile(r"tk_[0-9A-Z]{20}")
+    r12 = os.path.join(W, "partway")
+    os.makedirs(r12 + "/docs")
+    os.makedirs(r12 + "/.agents/agents")
+    write(r12, "check.sh", SC9)
+    os.chmod(os.path.join(r12, "check.sh"), 0o755)
+    write(r12, ".agents/agents/ship-builder.md", "name: ship-builder\n")
+    words = [("P1", "a.txt", "alpha"), ("P2", "b.txt", "beta"), ("P3", "c.txt", "gamma")]
+    write(r12, "docs/spec.md", "# Tiny\n\nIntro.\n" + "".join(f"\n## {p}\n\n{f} says {w}.\n\nAcceptance: {f} contains the word {w}.\n" for p, f, w in words))
+    for _, f, _ in words:
+        write(r12, f, "old\n")
+    for args in (["init", "-q"], ["add", "-A"], ["commit", "-qm", "init"]):
+        subprocess.run(["git", "-c", "user.email=t@t", "-c", "user.name=t", *args], cwd=r12, check=True, capture_output=True)
+
+    def git12(*a):
+        return subprocess.run(["git", *a], cwd=r12, capture_output=True, text=True).stdout.strip()
+
+    def nxt12(lead, **kw):
+        t, e = lead.call("ship_next", project=r12, spec="docs/spec.md", **kw)
+        try:
+            return json.loads(t)
+        except ValueError:
+            return {"action": "?", "raw": t[:300]}
+
+    def build12(b, n, f, w, upto="report"):
+        pk = TK12.search(n["invoke"][0]["message"]).group(0)
+        b.call("ship_packet", packet=pk)
+        b.call("ship_run", packet=pk, criterion="all", purpose="red")
+        b.call("ship_write", packet=pk, path=f, content=w + "\n")
+        if upto == "report":
+            b.call("ship_run", packet=pk, criterion="all")
+            b.call("ship_report", packet=pk, summary="done")
+        return pk
+
+    lead, b = MCP(OLD, r12), MCP(OLD, r12, "--role", "builder")
+    t, _ = lead.call("ship_start", project=r12, spec="docs/spec.md")
+    i12 = item_of(t)
+    lead.call("ship_record", item=i12, kind="plan", constraints=["Plain text files"],
+              parts=[part9("P1", "S2", "a.txt", "alpha"), part9("P2", "S3", "b.txt", "beta", "P1"), part9("P3", "S4", "c.txt", "gamma", "P2")])
+    lead.call("ship_record", item=i12, kind="design", text="# Design\n\n## Stack\nShell.\n\n## Data model\nWords, one per line.\n")
+    lead.call("ship_record", item=i12, kind="decision", source="user_chat", text="yes")
+    t, _ = lead.call("ship_finish", item=i12, summary="planned")
+    ok(t.startswith("SPEC PLANNED"), f"{OV} plans three parts under the default charter", t[:300])
+    n = nxt12(lead)
+    ok(n.get("action") == "invoke", f"{OV} starts a Builder for P1", str(n)[:400])
+    build12(b, n, "a.txt", "alpha")
+    n = nxt12(lead)
+    tip = git12("rev-parse", "ship/spec")
+    ok(n.get("action") == "invoke" and n.get("step", "").startswith("P2") and tip, f"{OV} commits P1 and starts a Builder for P2", str(n)[:400])
+    pk = build12(b, n, "b.txt", "beta", upto="write")
+    b.close()
+    lead.close()
+    obj = os.path.join(r12, ".git", "objects", tip[:2], tip[2:])
+    os.chmod(obj, 0o644)
+    open(obj, "w").close()
+    lead, b = MCP(NEW, r12), MCP(NEW, r12, "--role", "builder")
+    t, e = lead.call("ship_start", project=r12, **{"continue": True})
+    ok(not e, f"{NV} continues the run after the crash", t[:300])
+    b.call("ship_run", packet=pk, criterion="all")
+    t, e = b.call("ship_report", packet=pk, summary="done")
+    ok(not e, f"{NV}'s Builder server finishes the packet {OV} issued", t[:300])
+    n = nxt12(lead)
+    ok(n.get("action") == "do" and n.get("step", "").startswith("P3"), f"{NV} finishes P2 with {OV}'s Builder and gives P3 to the Lead", str(n)[:500])
+    write(r12, "c.txt", "gamma\n")
+    n = nxt12(lead, done="T1")
+    ok(n.get("action") == "done" and "SPEC VERIFIED" in n.get("report", ""), f"{NV} ends the run SPEC VERIFIED", str(n)[:400])
+    ok(git12("rev-list", "--count", "HEAD..ship/spec") == "3" and git12("for-each-ref", "--format=%(refname:short)", "refs/heads/ship/spec*") == "ship/spec",
+       "one commit per part on the same branch, the lost one made again", git12("log", "--oneline", "--all"))
+    c, o = cli(NEW, r12, "commit", "--spec", "docs/spec.md", "--dry-run")
+    ok(c == 0 and "ship/spec" in o, f"{NV}'s dry run says it can land", o[:300])
+    b.close()
+    lead.close()
+    c, o = cli(OLD, r12, "status", "--project", r12)
+    ids = sorted(set(re.findall(r"it_[0-9A-Z]{20}", o)))
+    bad = [(i[-4:], a) for i in ids for a in ("status", "handoff", "stats", "log") if (lambda co: co[0] != 0 or "panic" in co[1])(cli(OLD, r12, a, i))]
+    ok(c == 0 and len(ids) >= 3 and not bad, f"{OV} still reads every item after {NV} (rollback)", str(bad) + o[:300])
 
 print(f"{len(failed)} failed" if failed else "all checks passed")
 sys.exit(1 if failed else 0)

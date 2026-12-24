@@ -154,7 +154,7 @@ func TestCallCardsMatchTools(t *testing.T) {
 			t.Errorf("call cards miss %s", want)
 		}
 	}
-	sources := map[string]string{"SKILL.md": skill, "ship-reviewer.md": string(assets.Reviewer), "packet footer": engine.ReportInstructions}
+	sources := map[string]string{"SKILL.md": skill, "build steps": string(assets.Steps), "ship-reviewer.md": string(assets.Reviewer), "packet footer": engine.ReportInstructions}
 	for src, text := range sources {
 		for tool, args := range callArgs(text) {
 			p, ok := props[tool]
@@ -212,9 +212,13 @@ func TestBuilderCallsMatchTools(t *testing.T) {
 	}
 }
 
-// The skill is read on every /ship start: it stays at 7.4 KB or less.
+// The skill is read on every /ship start, and the steps on every start of a Build or Debug
+// item.
 func TestSkillSize(t *testing.T) {
-	if n := len(assets.Skill); n > 7577 {
-		t.Fatalf("SKILL.md is %d bytes; keep it at 7.4 KB (7577 bytes) or less", n)
+	if n := len(assets.Skill); n > 5615 {
+		t.Errorf("SKILL.md is %d bytes; keep it at 5615 bytes or less", n)
+	}
+	if n := len(assets.Steps); n > 1941 {
+		t.Errorf("the Build and Debug steps are %d bytes; keep them at 1941 bytes or less", n)
 	}
 }

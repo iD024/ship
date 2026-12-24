@@ -1,0 +1,4 @@
+{"ts": "2026-12-19T10:00:00Z", "kind": "server", "event": "start", "role": "lead", "server.pid": 100, "ref": "trace.jsonl:1"}
+{"ts": "2026-12-19T10:05:00Z", "kind": "server", "event": "start", "role": "lead", "server.pid": 200, "ref": "trace.jsonl:2"}
+{"ts": "2026-12-19T10:06:40Z", "kind": "server", "event": "exit", "role": "lead", "server.pid": 200}
+{"ts": "2026-12-19T10:04:59Z", "kind": "meter", "event": "turn", "role": "host", "text": "stop mcp instance ship"}

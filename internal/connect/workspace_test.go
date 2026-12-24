@@ -283,7 +283,7 @@ func TestWorkspaceUpgradePreservesAddedGroups(t *testing.T) {
 	}
 }
 
-// M3: an opted-in repository from 0.2.x gains the Builder role on the next refresh; the
+// An opted-in repository from 0.2.x gains the Builder role on the next refresh; the
 // Builder runs its own builder server; a user's own ship-builder.md stops the opt-in
 // before anything is written; undo removes both roles.
 func TestWorkspaceBuilderRole(t *testing.T) {

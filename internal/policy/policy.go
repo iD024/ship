@@ -5,7 +5,6 @@ import (
 	"cmp"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -45,32 +44,33 @@ type Charter struct {
 	Scratch      []string `json:"scratch"`
 	SecretsAllow []string `json:"secrets_allow,omitempty"`
 	Budgets      Budgets  `json:"budgets"`
-	// Team configures parallel Builders (M3). Absent means the defaults.
+	// Team configures parallel Builders. Absent means the defaults.
 	Team Team `json:"team,omitzero"`
-	// Review turns the independent Reviewer on or off for standard-risk work (0.3.1).
+	// Review turns the independent Reviewer on or off for standard-risk work.
 	// Absent means off. Sensitive work needs a review (or the owner's waiver) either way,
 	// and an explicit Review-mode item always runs one.
 	Review string `json:"review,omitempty"`
-	// Brief turns the builder brief on or off (0.3.2). Absent means on (0.3.5).
+	// Brief turns the builder brief on or off. Absent means on.
 	Brief string `json:"brief,omitempty"`
-	// UI lists globs of UI files; a task writing one gets the UI brief (0.3.5).
+	// UI lists globs of UI files; a task writing one gets the UI brief.
 	UI []string `json:"ui,omitempty"`
-	// Integrity is "normal" (default) or "strict" (0.3.6): strict refuses a Builder report
+	// Integrity is "normal" (default) or "strict": strict refuses a Builder report
 	// that changed a test file after its RED (unless Risks names it) and a finish without
 	// disclosures.
 	Integrity string `json:"integrity,omitempty"`
-	// Preset picks the spec health preset (0.3.6): "auto" or absent detects the stack, a
+	// Preset picks the spec health preset: "auto" or absent detects the stack, a
 	// preset name forces it, "none" turns the floor off.
 	Preset string `json:"preset,omitempty"`
-	// Spec holds spec-intake options (0.3.5).
+	// Spec holds spec-intake options.
 	Spec struct {
 		PauseBetweenParts bool   `json:"pause_between_parts,omitempty"`
-		Commit            string `json:"commit,omitempty"` // 0.3.6: "branch" (default) or "off"
-		Runner            string `json:"runner,omitempty"` // 0.3.6: "pump" (default) or "lead"
+		Commit            string `json:"commit,omitempty"` // "branch" (default) or "off"
+		Runner            string `json:"runner,omitempty"` // "pump" (default) or "lead"
 	} `json:"spec,omitzero"`
 	Conduct struct {
 		FixAttempts *int `json:"fix_attempts,omitempty"` // automatic fix steps per failure point, 0-2, default 1
-		MaxParallel *int `json:"max_parallel,omitempty"` // Builders the headless runner starts at once, 1 to team.max_builders, default 1
+		// max_parallel served the headless runner, removed in 0.3.11: accepted and ignored.
+		MaxParallel json.RawMessage `json:"max_parallel,omitempty"`
 	} `json:"conduct,omitzero"`
 }
 
@@ -91,14 +91,6 @@ func (c Charter) FixAttempts() int {
 	return *c.Conduct.FixAttempts
 }
 
-// MaxParallel is how many agents the headless runner starts at once (default 1).
-func (c Charter) MaxParallel() int {
-	if c.Conduct.MaxParallel == nil {
-		return 1
-	}
-	return *c.Conduct.MaxParallel
-}
-
 // BriefOn reports whether Builders (and a solo Lead's plan result) get the builder brief.
 func (c Charter) BriefOn() bool { return c.Brief != "off" }
 
@@ -108,7 +100,7 @@ func (c Charter) ReviewOn() bool { return c.Review == "on" }
 // Team configures parallel Builders. Zero values mean the defaults.
 type Team struct {
 	Parallel           string   `json:"parallel,omitempty"`      // "auto" (default), "on" or "off" (0.3.6: auto decides per part)
-	BuilderModel       string   `json:"builder_model,omitempty"` // "auto" (default), "inherit" or "flash" (0.3.6)
+	BuilderModel       string   `json:"builder_model,omitempty"` // "auto" (default), "inherit" or "flash"
 	MaxBuilders        int      `json:"max_builders,omitempty"`
 	BuilderDeadlineMin int      `json:"builder_deadline_min,omitempty"`
 	HeartbeatMin       int      `json:"heartbeat_min,omitempty"`
@@ -174,10 +166,14 @@ func (t Team) HeartbeatMinutes() int {
 
 // Shared is the effective list of directories linked into Builder worktrees.
 func (t Team) Shared() []string {
-	if t.ShareDirs == nil {
-		return DefaultShareDirs
+	// 0.3.9: a configured list adds to the defaults; it no longer replaces them.
+	out := slices.Clone(DefaultShareDirs)
+	for _, d := range t.ShareDirs {
+		if !slices.Contains(out, d) {
+			out = append(out, d)
+		}
 	}
-	return t.ShareDirs
+	return out
 }
 
 // DefaultScratch are untracked paths left out of snapshots.
@@ -243,9 +239,6 @@ func Parse(b []byte) (Charter, error) {
 		if v, r, f := c.Spec.Commit, c.Spec.Runner, c.Conduct.FixAttempts; (v != "" && v != "branch" && v != "off") || (r != "" && r != "pump" && r != "lead") || (f != nil && (*f < 0 || *f > 2)) {
 			return c, errors.New(`.ship/charter.json: spec.commit is "branch" or "off", spec.runner is "pump" or "lead", conduct.fix_attempts is 0 to 2`)
 		}
-		if m := c.Conduct.MaxParallel; m != nil && (*m < 1 || *m > c.Team.Builders()) {
-			return c, fmt.Errorf(".ship/charter.json: conduct.max_parallel is 1 to team.max_builders (%d)", c.Team.Builders())
-		}
 	}
 	if c.Sensitive == nil {
 		c.Sensitive = DefaultSensitive
@@ -297,7 +290,7 @@ func (c Charter) RequiresApproval(base Charter) bool {
 		return true
 	}
 	nt, ot := c.Team, base.Team
-	if c.FixAttempts() > base.FixAttempts() || c.MaxParallel() > base.MaxParallel() || nt.Builders() > ot.Builders() || nt.DeadlineMin() > ot.DeadlineMin() || nt.HeartbeatMinutes() > ot.HeartbeatMinutes() {
+	if c.FixAttempts() > base.FixAttempts() || nt.Builders() > ot.Builders() || nt.DeadlineMin() > ot.DeadlineMin() || nt.HeartbeatMinutes() > ot.HeartbeatMinutes() {
 		return true
 	}
 	// A shared directory is linked from the checkout into every Builder worktree, so a

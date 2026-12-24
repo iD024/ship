@@ -7,6 +7,7 @@ on:
 
 permissions:
   contents: write
+  actions: read
 
 jobs:
   release:
@@ -16,8 +17,26 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
+      - name: Wait for the ci run on this commit to pass
+        # The race tests run in ci on main. Waiting for that result here means one rare
+        # flake can be fixed by rerunning ci, instead of blocking the tag twice.
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          for i in $(seq 1 60); do
+            runs="$(gh run list --commit "$GITHUB_SHA" --workflow ci --json status,conclusion \
+                     --jq '.[] | .status + " " + .conclusion')"
+            if echo "$runs" | grep -q '^completed success'; then echo "ci passed on $GITHUB_SHA"; exit 0; fi
+            if [ -n "$runs" ] && ! echo "$runs" | grep -qv '^completed '; then
+              echo "ci failed on $GITHUB_SHA: rerun the ci workflow, then rerun this job" >&2; exit 1
+            fi
+            [ -z "$runs" ] && [ "$i" = 10 ] && { echo "no ci run for $GITHUB_SHA: push main before the tag" >&2; exit 1; }
+            sleep 30
+          done
+          echo "ci did not finish in 30 minutes" >&2; exit 1
       - run: go vet ./...
-      - run: go test -race ./...
+      - run: go test ./...
       - name: Check the tag matches the engine version
         run: |
           want="ship ${GITHUB_REF_NAME#v}"

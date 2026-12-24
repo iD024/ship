@@ -1,0 +1,4 @@
+{"ts": "2026-12-19T10:00:00Z", "kind": "server", "event": "start", "role": "lead", "server.pid": 100}
+{"ts": "2026-12-19T10:01:40Z", "kind": "server", "event": "stdin_closed", "role": "lead", "server.pid": 100}
+{"ts": "2026-12-19T10:05:00Z", "kind": "server", "event": "start", "role": "lead", "server.pid": 200}
+{"ts": "2026-12-19T10:06:40Z", "kind": "server", "event": "exit", "role": "lead", "server.pid": 200}

@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -10,7 +11,7 @@ import (
 	"github.com/iD024/ship/internal/worktree"
 )
 
-// M3: every git operation behind a crew is an effect. An effect_intent event is
+// Every git operation behind a crew is an effect. An effect_intent event is
 // appended before it runs and an effect_done event after, so a Lead that dies in
 // between leaves an intent the next session inspects (did the ref, worktree or commit
 // appear?) before anything is retried.
@@ -37,31 +38,48 @@ func (s *State) PendingEffects() []Effect {
 	return out
 }
 
-func (s *State) foldEffect(kind string, seq int, ef Effect) {
-	if s.Effects == nil {
-		s.Effects = map[string]*Effect{}
-	}
-	switch kind {
-	case "effect_intent":
-		ef.Seq = seq
-		s.Effects[ef.ID] = &ef
-		s.EffectOrder = append(s.EffectOrder, ef.ID)
-	case "effect_done":
-		if cur := s.Effects[ef.ID]; cur != nil {
-			cur.Done, cur.Result, cur.Error = true, ef.Result, ef.Error
-		}
-	}
-}
-
 // repo is the item's repository for crew git work.
 func (h *handle) repo() worktree.Repo { return worktree.Repo{Root: h.st.Root} }
 
 // Crew paths and names for an item.
-func taskWorktree(root, item, task string) string {
-	return filepath.Join(root, ".ship", "wt", item, task)
+//
+// Worktrees live in the SHIP store (<home>/wt/<project>/<item>/<task>), outside
+// the repository, so no test runner or linter in the checkout can see them. Worktrees an
+// older run made under <repo>/.ship/wt are still found, used and removed.
+func legacyWtDir(root, item string) string { return filepath.Join(root, ".ship", "wt", item) }
+
+func (e *Engine) wtDir(pid, item string) string { return filepath.Join(e.Home, "wt", pid, item) }
+
+func (e *Engine) taskWorktree(pid, root, item, task string) string {
+	if old := filepath.Join(legacyWtDir(root, item), task); dirExists(old) {
+		return old // an in-flight crew from 0.3.8 keeps its worktree
+	}
+	return filepath.Join(e.wtDir(pid, item), task)
 }
-func mergeWorktree(root, item string) string {
-	return filepath.Join(root, ".ship", "wt", item, "_merge")
+
+func (e *Engine) mergeWorktree(pid, root, item string) string {
+	return e.taskWorktree(pid, root, item, "_merge")
+}
+
+func dirExists(p string) bool { fi, err := os.Stat(p); return err == nil && fi.IsDir() }
+
+func (h *handle) taskPath(task string) string {
+	return h.e.taskWorktree(h.pid, h.st.Root, h.st.Item, task)
+}
+func (h *handle) mergePath() string { return h.e.mergeWorktree(h.pid, h.st.Root, h.st.Item) }
+
+// crewDirs are the folders that may hold an item's worktrees: the store first, then the
+// legacy in-repo folder.
+func (e *Engine) crewDirs(pid, root, item string) []string {
+	return []string{e.wtDir(pid, item), legacyWtDir(root, item)}
+}
+
+// pruneWtDirs removes the item's now-empty worktree folders (and the empty parents).
+func (e *Engine) pruneWtDirs(pid, root, item string) {
+	_ = os.Remove(e.wtDir(pid, item))
+	_ = os.Remove(filepath.Join(e.Home, "wt", pid))
+	_ = os.Remove(legacyWtDir(root, item))
+	_ = os.Remove(filepath.Join(root, ".ship", "wt"))
 }
 func taskBranch(item, task string) string  { return "ship/" + item + "/" + task }
 func integrationBranch(item string) string { return "ship/" + item + "/integration" }
@@ -80,7 +98,7 @@ func (h *handle) effect(op string, args map[string]string, fn func() (map[string
 		done.Error = err.Error()
 	}
 	if aerr := h.append("effect_done", "", done); aerr != nil {
-		return res, fmt.Errorf("%s ran but its outcome wasn't recorded (%v); the next ship_wave inspects it", op, aerr)
+		return res, fmt.Errorf("%s ran but its outcome wasn't recorded (%v); the next call inspects it", op, aerr)
 	}
 	return res, err
 }
@@ -152,7 +170,11 @@ func (h *handle) recoverEffects(ctx context.Context) ([]string, error) {
 	for _, ef := range h.st.PendingEffects() {
 		done, res, err := h.inspectEffect(ctx, ef)
 		if err != nil {
-			return notes, fmt.Errorf("inspecting an interrupted %s: %w", ef.Op, err)
+			var ur *worktree.UnreadableRef
+			if ef.Op == "owner_commit" || !errors.As(err, &ur) {
+				return notes, fmt.Errorf("inspecting an interrupted %s: %w", ef.Op, err)
+			}
+			done = false // a crash took what it wrote: it runs again
 		}
 		out := Effect{ID: ef.ID, Op: ef.Op, Result: res}
 		if done {

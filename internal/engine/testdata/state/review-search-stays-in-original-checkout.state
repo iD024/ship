@@ -1,0 +1,88 @@
+.Item = "it_01MAJ98CPNTMW5NVK9ZX"
+.Project = "pr_SHARED"
+.Root = "/tmp/TestReviewSearchStaysInOriginalCheckout4038683390/001"
+.Request = "inspect"
+.Mode = "review"
+.Risk = "sensitive"
+.Reason = "test"
+.Status = "reviewed"
+.Created = 2026-12-23T20:25:05.502477156Z
+.Updated = 2026-12-23T20:25:05.530129531Z
+.BaseCommit = "6fe6566d44cbf7c6178796a56307f5282e339451"
+.BaseTree = "805fc0545130c6a4eb5579ae9a03bf261cf3f15f"
+.StartSnapshot = "sn_ea5f78d441268490cc56"
+.StartTree = "805fc0545130c6a4eb5579ae9a03bf261cf3f15f"
+.Approved.Schema = "ship.charter/1"
+.Approved.Sensitive[0]
+.Approved.Sensitive[0] = "**/auth/**"
+.Approved.Sensitive[1]
+.Approved.Sensitive[1] = "**/*auth*.*"
+.Approved.Sensitive[2]
+.Approved.Sensitive[2] = "**/*permission*"
+.Approved.Sensitive[3]
+.Approved.Sensitive[3] = "**/*secret*"
+.Approved.Sensitive[4]
+.Approved.Sensitive[4] = "**/payments/**"
+.Approved.Sensitive[5]
+.Approved.Sensitive[5] = "**/billing/**"
+.Approved.Sensitive[6]
+.Approved.Sensitive[6] = "**/migrations/**"
+.Approved.Sensitive[7]
+.Approved.Sensitive[7] = ".github/workflows/**"
+.Approved.Sensitive[8]
+.Approved.Sensitive[8] = ".gitlab-ci.yml"
+.Approved.Sensitive[9]
+.Approved.Sensitive[9] = ".ship/**"
+.Approved.Sensitive[10]
+.Approved.Sensitive[10] = "**/.env*"
+.Approved.Scratch[0]
+.Approved.Scratch[0] = "notes/**"
+.Approved.Scratch[1]
+.Approved.Scratch[1] = "scratch/**"
+.Approved.Scratch[2]
+.Approved.Scratch[2] = "**/*.notes.md"
+.Approved.Budgets.MaxRuns = "80"
+.Approved.Budgets.MaxSameFailure = "3"
+.Approved.Budgets.DefaultTimeoutS = "600"
+.Approved.Budgets.MaxTimeoutS = "3600"
+.Approved.Budgets.IdleTimeoutS = "300"
+.Approved.Budgets.MaxOutputMB = "16"
+.LastFinish.Status = "reviewed"
+.LastFinish.Proof[0]
+.LastFinish.Proof[0] = "Workspace changed since start (author unknown). Starting snapshot sn_ea5f78d441268490cc56, current sn_f73c29943d67c2511bf8. Changes: .ship/charter.json"
+.LastFinish.Proof[1]
+.LastFinish.Proof[1] = "Reviewer verdict pass on sn_ea5f78d441268490cc56 (packet pk_01MAJ98CQ5TXW2STNANV): checked"
+.LastFinish.Snapshot = "sn_ea5f78d441268490cc56"
+.LastFinish.Tree = "805fc0545130c6a4eb5579ae9a03bf261cf3f15f"
+.LastFinish.PolicyID = "cae6dec320ba849726a61fa971e221f8d9e21966d46a0f56cbb1025edbe9fd32"
+.LastFinish.ReviewPacket = "pk_01MAJ98CQ5TXW2STNANV"
+.LastFinish.Seq = "7"
+.LastFinish.At = 2026-12-23T20:25:05.529856641Z
+.Events = "8"
+.LastSeq = "8"
+.LeaseSession = "ses_01MAJ98CPG8GK5S2BBFV"
+.RiskRaises[0]
+.RiskRaises[0] = "changed files match the charter's sensitive paths: .ship/project.json"
+.ReviewBase = "HEAD (6fe6566d44)"
+.ReviewBaseTree = "48885809d6ae45b21e93a0eb3ca400e93c76f58f"
+.Reviews[0]
+.Reviews[0].Scope = "5eb83f55e0b149a5e2fef234dfa0014870e5383cc76e97dee3445f99206e1cdc"
+.Reviews[0].Packet = "pk_01MAJ98CQ5TXW2STNANV"
+.Reviews[0].Target = "code"
+.Reviews[0].Round = "1"
+.Reviews[0].Snapshot = "sn_ea5f78d441268490cc56"
+.Reviews[0].Tree = "805fc0545130c6a4eb5579ae9a03bf261cf3f15f"
+.Reviews[0].BaseTree = "48885809d6ae45b21e93a0eb3ca400e93c76f58f"
+.Reviews[0].Deadline = 2026-12-23T20:40:05.509820196Z
+.Reviews[0].Digest = "e7fbbcb4b2f209901a45043cc149a762e61745e837788982f822ab6aa56ed3ba"
+.Reviews[0].Seq = "4"
+.Reviews[0].Searches = "1"
+.Reports[0]
+.Reports[0].Packet = "pk_01MAJ98CQ5TXW2STNANV"
+.Reports[0].Verdict = "pass"
+.Reports[0].Summary = "checked"
+.Reports[0].Session = "ses_01MAJ98CQC0HFTFMWWQ0"
+.Reports[0].Provenance = "not observed (guard not on)"
+.Reports[0].Seq = "6"
+.Reports[0].Actor = "lead"
+after each of 8 events: 14dbcc02973f69765f9be9a9c647d0826354a4adc737fefb6eb899a3f6bcf860

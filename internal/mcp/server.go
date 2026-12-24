@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/iD024/ship/internal/engine"
+	"github.com/iD024/ship/internal/trace"
 )
 
 const defaultProtocol = "2025-06-18"
@@ -27,6 +28,8 @@ type Server struct {
 	cancels map[string]context.CancelFunc // request id -> cancel
 	runs    map[string]*bgRun
 	wg      sync.WaitGroup
+
+	flight *trace.Flight // `ship debug on --deep`
 }
 
 type bgRun struct {
@@ -35,6 +38,7 @@ type bgRun struct {
 	err    error
 	cancel context.CancelFunc
 	item   string
+	setup  bool // purpose=setup: a long answer says to come back when needed
 }
 
 type request struct {
@@ -61,16 +65,14 @@ func New(e *engine.Engine) *Server {
 	return &Server{E: e, cancels: map[string]context.CancelFunc{}, runs: map[string]*bgRun{}}
 }
 
-// Serve reads requests from in until EOF, then cancels running commands and returns.
-func (s *Server) Serve(in io.Reader, out io.Writer) error {
-	return s.ServeContext(context.Background(), in, out)
-}
-
-// ServeContext is Serve that also stops when ctx ends (0.3.7: SIGTERM, SIGINT or SIGHUP
-// from the client): either way every command this server started is stopped and recorded
+// ServeContext reads requests from in until EOF or until ctx ends (SIGTERM, SIGINT or SIGHUP
+// from the client). Either way every command this server started is stopped and recorded
 // before it returns, so a stop never leaves a run open or a process group behind.
 func (s *Server) ServeContext(ctx context.Context, in io.Reader, out io.Writer) error {
 	s.out = out
+	stopDebug := s.startDebug()
+	defer stopDebug()
+	s.traceServer("start", "")
 	lines := make(chan string)
 	scanErr := make(chan error, 1)
 	go func() {
@@ -87,10 +89,17 @@ loop:
 	for {
 		select {
 		case <-ctx.Done():
+			s.traceServer("signal", stopReason(ctx))
+			s.flight.Snapshot(s.E.TraceDir(""), "stop")
 			break loop
 		case line, ok := <-lines:
 			if !ok {
 				err = <-scanErr
+				if err != nil {
+					s.traceServer("stdin_closed", err.Error())
+				} else {
+					s.traceServer("stdin_closed", "")
+				}
 				break loop
 			}
 			line = strings.TrimSpace(line)
@@ -106,6 +115,11 @@ loop:
 		}
 	}
 	s.shutdown()
+	if err != nil {
+		s.traceServer("exit", "exit code 1: "+err.Error())
+	} else {
+		s.traceServer("exit", "exit code 0")
+	}
 	return err
 }
 
@@ -156,6 +170,7 @@ func (s *Server) dispatch(req request) {
 			v = defaultProtocol
 		}
 		s.E.RecordServer("initialize", 0)
+		s.traceList("initialize", 0)
 		s.reply(req.ID, map[string]any{
 			"protocolVersion": v,
 			"capabilities":    map[string]any{"tools": map[string]any{"listChanged": false}},
@@ -168,6 +183,7 @@ func (s *Server) dispatch(req request) {
 	case "tools/list":
 		tools := s.tools()
 		s.E.RecordServer("tools_list", len(tools))
+		s.traceList("tools/list", len(tools))
 		s.reply(req.ID, map[string]any{"tools": tools})
 	case "tools/call":
 		ctx, cancel := context.WithCancel(context.Background())
@@ -184,27 +200,37 @@ func (s *Server) dispatch(req request) {
 				s.mu.Unlock()
 				cancel()
 			}()
-			defer func() {
-				if r := recover(); r != nil {
-					s.reply(req.ID, toolResult(fmt.Sprintf("internal error: %v", r), true))
-				}
-			}()
 			var p struct {
 				Name      string          `json:"name"`
 				Arguments json.RawMessage `json:"arguments"`
 			}
+			defer func() {
+				if r := recover(); r != nil {
+					s.tracePanic(p.Name, p.Arguments, r)
+					s.reply(req.ID, toolResult(fmt.Sprintf("internal error: %v", r), true))
+				}
+			}()
 			if err := json.Unmarshal(req.Params, &p); err != nil {
 				s.fail(req.ID, -32602, "invalid params")
 				return
 			}
 			start := time.Now()
+			stopSlow := s.watchSlow(req.ID, p.Name, p.Arguments)
 			text, isErr := s.call(ctx, p.Name, p.Arguments)
-			s.reply(req.ID, toolResult(text, isErr))
+			stopSlow()
+			d := time.Since(start)
+			item := s.callItem(p.Name, p.Arguments, text)
+			// The trace line is written before the reply so a client that stops at once
+			// still leaves it; it never changes the reply.
+			s.traceCall(req.ID, p.Name, p.Arguments, item, text, isErr, d)
+			// The call counter is written before the reply too, so nothing touches the
+			// item's files after the client has its answer.
 			name := p.Name
 			if s.builder() { // a Builder's ship_run isn't the Lead's
 				name = "builder:" + name
 			}
-			s.E.RecordCall(s.callItem(p.Name, p.Arguments, text), name, time.Since(start), isErr)
+			s.E.RecordCall(item, name, d, isErr)
+			s.reply(req.ID, toolResult(text, isErr))
 		}()
 	case "notifications/cancelled":
 		var p struct {
@@ -268,7 +294,7 @@ var reviewerTools = map[string]bool{"ship_packet": true, "ship_search": true, "s
 
 func (s *Server) reviewer() bool { return s.E.Actor == engine.ActorReviewer }
 
-// builderTools are the only tools a `ship mcp --role builder` server offers (M3).
+// builderTools are the only tools a `ship mcp --role builder` server offers.
 var builderTools = map[string]bool{"ship_packet": true, "ship_write": true, "ship_edit": true, "ship_run": true, "ship_report": true}
 
 func (s *Server) builder() bool { return s.E.Actor == engine.ActorBuilder }
@@ -293,7 +319,7 @@ func (s *Server) instructions() string {
 	return "SHIP engine. Use ship_start first; run every build/test command with ship_run; only ship_finish can mark work done."
 }
 
-// The Lead's server lists seven tools (0.3.6 swapped ship_wave for ship_next; ship_wave still dispatches). ship_handoff, ship_run_wait and ship_doctor (0.2.0)
+// The Lead's server lists seven tools. ship_handoff, ship_run_wait and ship_doctor
 // and the reviewer tools stay callable for older skills and clients, but are not listed:
 // every listed tool costs the agent a schema read.
 func (s *Server) tools() []obj {
@@ -309,8 +335,14 @@ func (s *Server) tools() []obj {
 	return out
 }
 
+// callHook, when set by a test, runs before every tool (0.3.8 fault tests: a panic).
+var callHook func(tool string)
+
 // call runs one tool and returns its text.
 func (s *Server) call(ctx context.Context, name string, args json.RawMessage) (string, bool) {
+	if callHook != nil {
+		callHook(name)
+	}
 	e := s.E
 	errOut := func(err error) (string, bool) { return "Error: " + err.Error(), true }
 	if s.reviewer() && !reviewerTools[name] {
@@ -407,16 +439,6 @@ func (s *Server) call(ctx context.Context, name string, args json.RawMessage) (s
 			return errOut(err)
 		}
 		return nextText(res), false
-	case "ship_wave": // legacy: not listed since 0.3.6, still served for old skills and non-spec crews
-		var in engine.WaveInput
-		if err := decode(args, &in); err != nil {
-			return errOut(err)
-		}
-		b, err := e.Wave(ctx, in)
-		if err != nil {
-			return errOut(err)
-		}
-		return b, false
 	case "ship_finish":
 		var in engine.FinishInput
 		if err := decode(args, &in); err != nil {
@@ -549,6 +571,9 @@ func clampWait(w int) time.Duration {
 // runWait is how long ship_run waits: a look-around run (purpose=explore) with no wait_s
 // waits 30 s, everything else 45 s.
 func runWait(purpose string, waitS int) time.Duration {
+	if waitS <= 0 && purpose == "setup" {
+		waitS = 110
+	}
 	if waitS <= 0 && purpose == "explore" {
 		waitS = 30
 	}
@@ -558,7 +583,7 @@ func runWait(purpose string, waitS int) time.Duration {
 // startRun starts the command in the background and waits up to wait_s for it.
 func (s *Server) startRun(reqCtx context.Context, in engine.RunInput, waitS int) (string, bool) {
 	runCtx, cancel := context.WithCancel(context.Background())
-	br := &bgRun{done: make(chan struct{}), cancel: cancel, item: in.Item}
+	br := &bgRun{done: make(chan struct{}), cancel: cancel, item: in.Item, setup: in.Purpose == "setup"}
 	started := make(chan string, 1)
 	s.wg.Add(1)
 	go func() {
@@ -598,6 +623,9 @@ func (s *Server) await(reqCtx context.Context, br *bgRun, started chan string, w
 				default:
 				}
 			}
+			if br.setup {
+				return fmt.Sprintf("Still running (run_id %s). This is a setup step with its own deadline: do other work, and call ship_run with run_id=%s when you're next needed (add cancel=true to stop it). Don't poll and don't start it again.", runID, runID), false
+			}
 			return fmt.Sprintf("Still running (run_id %s). It keeps running under its deadline. Call ship_run with run_id=%s to wait for the result (add cancel=true to stop it). Don't start it again.", runID, runID), false
 		}
 	}
@@ -620,6 +648,9 @@ func (s *Server) waitRun(reqCtx context.Context, runID string, waitS int, cancel
 	}
 	started := make(chan string, 1)
 	started <- runID
+	if br.setup && waitS <= 0 {
+		waitS = 110
+	}
 	return s.await(reqCtx, br, started, clampWait(waitS))
 }
 

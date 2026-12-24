@@ -1,0 +1,124 @@
+.ScopeSeq = "5"
+.Item = "it_01MAJ989V36B1MZB19TH"
+.Project = "pr_0A67E92280F5043D"
+.Root = "/tmp/TestM36ConductEventsFold1767260785/001"
+.Request = "Spec docs/shop.md part P1: Cart. Add items"
+.Mode = "build"
+.Risk = "routine"
+.Reason = "spec part P1"
+.Status = "active"
+.Created = 2026-12-23T20:25:02.575295448Z
+.Updated = 2026-12-23T20:25:02.582474461Z
+.BaseCommit = "71362b112a09ccb0de52d8756028ec56afdbb5ee"
+.BaseTree = "97445efdc90d02a969593c78a85670dae453d764"
+.StartSnapshot = "sn_68cdad3075882de6eb92"
+.StartTree = "97445efdc90d02a969593c78a85670dae453d764"
+.Approved.Schema = "ship.charter/1"
+.Approved.Sensitive[0]
+.Approved.Sensitive[0] = "**/auth/**"
+.Approved.Sensitive[1]
+.Approved.Sensitive[1] = "**/*auth*.*"
+.Approved.Sensitive[2]
+.Approved.Sensitive[2] = "**/*permission*"
+.Approved.Sensitive[3]
+.Approved.Sensitive[3] = "**/*secret*"
+.Approved.Sensitive[4]
+.Approved.Sensitive[4] = "**/payments/**"
+.Approved.Sensitive[5]
+.Approved.Sensitive[5] = "**/billing/**"
+.Approved.Sensitive[6]
+.Approved.Sensitive[6] = "**/migrations/**"
+.Approved.Sensitive[7]
+.Approved.Sensitive[7] = ".github/workflows/**"
+.Approved.Sensitive[8]
+.Approved.Sensitive[8] = ".gitlab-ci.yml"
+.Approved.Sensitive[9]
+.Approved.Sensitive[9] = ".ship/**"
+.Approved.Sensitive[10]
+.Approved.Sensitive[10] = "**/.env*"
+.Approved.Scratch[0]
+.Approved.Scratch[0] = "notes/**"
+.Approved.Scratch[1]
+.Approved.Scratch[1] = "scratch/**"
+.Approved.Scratch[2]
+.Approved.Scratch[2] = "**/*.notes.md"
+.Approved.Budgets.MaxRuns = "80"
+.Approved.Budgets.MaxSameFailure = "3"
+.Approved.Budgets.DefaultTimeoutS = "600"
+.Approved.Budgets.MaxTimeoutS = "3600"
+.Approved.Budgets.IdleTimeoutS = "300"
+.Approved.Budgets.MaxOutputMB = "16"
+.Approved.Preset = "none"
+.CriterionSeq[AC1]
+.CriterionSeq[AC1] = "4"
+.Criteria[0]
+.Criteria[0].ID = "AC1"
+.Criteria[0].Expect = "AC1 holds"
+.Criteria[0].Check = "./check.sh a.txt alpha"
+.Criteria[0].Cwd = "."
+.Criteria[0].ExpectRed = "true"
+.Criteria[0].Class = "check"
+.Plan[0]
+.Plan[0].ID = "T1"
+.Plan[0].Title = "Alpha"
+.Plan[0].Status = "todo"
+.Tasks[0]
+.Tasks[0].ID = "T1"
+.Tasks[0].Title = "Alpha"
+.Tasks[0].Criteria[0]
+.Tasks[0].Criteria[0] = "AC1"
+.Tasks[0].Writes[0]
+.Tasks[0].Writes[0] = "a.txt"
+.CrewWhy = "Builders can't be used here"
+.Events = "10"
+.LastSeq = "10"
+.LeaseSession = "ses_01MAJ989SJ7DSAZ3M2QC"
+.MapSource = "builtin"
+.Map[0]
+.Map[0] = "docs/ship/shop-design.md"
+.Map[1]
+.Map[1] = "docs/ship/shop-plan.md"
+.Map[2]
+.Map[2] = "docs/shop.md"
+.Spec = "docs/shop.md"
+.SpecRole = "part"
+.SpecPart = "P1"
+.SpecIntake = "it_01MAJ989SR0BR56JCXAD"
+.Run = "it_01MAJ989SR0BR56JCXAD"
+.Issued[tk_A]
+.Issued[tk_A] = "true"
+.Issued[tk_B]
+.Issued[tk_B] = "true"
+.Handed[tk_A]
+.Handed[tk_A][0]
+.Handed[tk_A][0] = 2026-12-23T20:25:02.582108135Z
+.Handed[tk_B]
+.Handed[tk_B][0]
+.Handed[tk_B][0] = 2026-12-23T20:25:02.582108135Z
+.LastStep.Step = "3"
+.LastStep.Action = "invoke"
+.LastStep.Packets[0]
+.LastStep.Packets[0] = "tk_A"
+.LastStep.Packets[1]
+.LastStep.Packets[1] = "tk_B"
+.LastStep.Task = "T1"
+.SetupRuns[0]
+.SetupRuns[0].Part = "P1"
+.SetupRuns[0].Command = "x"
+.SetupRuns[0].OK = "true"
+.PartSummary = "P1 done"
+.BranchCommit.Branch = "ship/shop"
+.BranchCommit.Commit = "abc"
+.BranchCommit.Base = "def"
+.BranchCommit.Part = "P1"
+.BranchCommit.Run = "it_1"
+.PartBuilder.Who = "lead"
+.PartBuilder.Why = "Builders can't be used here"
+.PartBuilder.Waves[0]
+.PartBuilder.Waves[0].Tasks[0]
+.PartBuilder.Waves[0].Tasks[0] = "T1"
+.PartBuilder.Waves[0].By = "lead"
+.PartBuilder.Waves[0].Why = "Builders can't be used here"
+.PartBuilder.Session = "ses_01MAJ989SJ7DSAZ3M2QC"
+.PartBuilder.TS = 2026-12-23T20:25:02.580976958Z
+after each of 10 events: 8c3865666657269adf748dc3577df76f43b73dd6f0b136b3beef0563b04b1fe9

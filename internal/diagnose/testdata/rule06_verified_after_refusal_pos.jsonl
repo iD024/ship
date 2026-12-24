@@ -1,0 +1,2 @@
+{"ts": "2026-12-19T10:00:00Z", "kind": "gate", "event": "finish", "item": "it_A", "decision": "refused", "text": "active: failing: flutter test"}
+{"ts": "2026-12-19T10:00:10Z", "kind": "call", "role": "lead", "item": "it_A", "mcp.method.name": "tools/call", "gen_ai.tool.name": "ship_status", "answer.first": "Status: verified"}

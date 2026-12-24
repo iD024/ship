@@ -3,12 +3,10 @@ package engine
 import (
 	"context"
 	"fmt"
-	"os"
 	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
-	"sort"
 	"strings"
 
 	"github.com/iD024/ship/internal/policy"
@@ -16,9 +14,9 @@ import (
 	"github.com/iD024/ship/internal/spec"
 )
 
-// M3: a task plan. The Lead sends tasks with the criteria (ship_record kind=criteria) or
-// alone (kind=plan). The engine validates them and lays them out in waves; Builders
-// (Day 4 onward) take one task each. Tasks ride on the existing "plan" event, beside
+// A task plan. The Lead sends tasks with the criteria (ship_record kind=criteria) or alone
+// (kind=plan). The engine validates them and lays them out: in waves for the Builders of a
+// spec part, one after another for the Lead elsewhere. Tasks ride on the existing "plan" event, beside
 // steps derived from them, so a 0.2.x binary replaying the log sees an ordinary plan.
 
 // MaxTasks is the most tasks one item may plan. A bigger plan goes through Design and is
@@ -28,7 +26,7 @@ const MaxTasks = 6
 // DefaultMaxBuilders is how many Builders may work at once unless the charter says more.
 const DefaultMaxBuilders = 2
 
-// CrewMinFiles is the smallest union of write sets that qualifies for a crew.
+// CrewMinFiles is the smallest union of write sets that Builders share out.
 const CrewMinFiles = 4
 
 // Task is one unit of work a Builder can do in its own worktree.
@@ -39,7 +37,7 @@ type Task struct {
 	Writes    []string `json:"writes"`
 	DependsOn []string `json:"depends_on,omitempty"`
 	// Consumes and Produces name what the task needs from earlier tasks and leaves for
-	// later ones; Design lists design-doc ranges to read (0.3.5).
+	// later ones; Design lists design-doc ranges to read.
 	Consumes []string `json:"consumes,omitempty"`
 	Produces []string `json:"produces,omitempty"`
 	Design   []string `json:"design,omitempty"`
@@ -49,8 +47,10 @@ type Task struct {
 	// LeadFirst is set by the engine: the task changes a dependency manifest, which
 	// Builders can't install, so the Lead does it solo before wave 1.
 	LeadFirst bool `json:"lead_first,omitempty"`
-	// Pre are commands the engine runs in the task's worktree before its Builder starts (0.3.6).
+	// Pre are commands the engine runs in the task's worktree before its Builder starts.
 	Pre []spec.SetupCmd `json:"pre,omitempty"`
+	// Run are commands the engine runs once the task's files are written, before its checks.
+	Run []spec.SetupCmd `json:"run,omitempty"`
 }
 
 // PlanLayout is how a valid plan runs.
@@ -219,7 +219,7 @@ func LayoutPlan(tasks []Task, criteria []Criterion, files []string, maxBuilders 
 			owner[c] = t.ID
 		}
 		if len(t.Criteria) == 0 && !t.LeadFirst {
-			return l, nil, fmt.Errorf("task %s needs criteria: the criterion ids its Builder proves (a task without its own check can't be proven alone)", t.ID)
+			return l, nil, fmt.Errorf("task %s needs criteria: the criterion ids it proves (a task without its own check can't be proven alone)", t.ID)
 		}
 		norm[i] = t
 	}
@@ -357,37 +357,13 @@ func findCycle(ts []Task, byID map[string]int) []string {
 	return nil
 }
 
-// Qualify reports whether a plan runs as a crew, or why it doesn't. parallel is the
-// charter's team.parallel ("auto" or "off"); roleInstalled says whether the ship-builder
-// role is installed for this repository.
-func Qualify(l PlanLayout, parallel string, roleInstalled bool) (bool, string) {
-	switch {
-	case parallel == "off":
-		return false, "team.parallel is off"
-	case !roleInstalled:
-		return false, "the Builder role isn't installed for this repository"
-	}
-	two := false
-	for _, w := range l.Waves {
-		if len(w) >= 2 {
-			two = true
-		}
-	}
-	if !two {
-		return false, "no wave has two tasks"
-	}
-	if l.Files < CrewMinFiles {
-		return false, fmt.Sprintf("the tasks write %d files; a crew needs %d or more", l.Files, CrewMinFiles)
-	}
-	return true, ""
-}
-
-// ParallelPart decides how a spec part's Builders run (0.3.6, conductor mode). "on" forces
-// the layout's waves, "off" is one task at a time. "auto" runs a wave in parallel only
+// ParallelPart decides whether a spec part keeps the layout's waves (0.3.6, conductor mode)
+// or goes one task at a time. "on" forces the waves, "off" never has them. "auto" runs a wave in parallel only
 // when some wave has two or more tasks (their write sets already don't overlap), every
-// interface the tasks consume is produced by a task of the part, and the part writes at
+// interface the tasks consume is produced by a task of the part or is there already (have,
+// 0.3.10: the repository has it, or an earlier part made it), and the part writes at
 // least CrewMinFiles files. The reason shows in the plan summary.
-func ParallelPart(l PlanLayout, tasks []Task, mode string) (bool, string) {
+func ParallelPart(l PlanLayout, tasks []Task, mode string, have func(name string) bool) (bool, string) {
 	switch mode {
 	case "off":
 		return false, "team.parallel is off"
@@ -406,8 +382,8 @@ func ParallelPart(l PlanLayout, tasks []Task, mode string) (bool, string) {
 	}
 	for _, t := range tasks {
 		for _, n := range t.Consumes {
-			if !owned[n] {
-				return false, fmt.Sprintf("%s consumes %s, which no task of the part produces", t.ID, n)
+			if !owned[n] && (have == nil || !have(n)) {
+				return false, fmt.Sprintf("%s needs %s, which nothing has made yet", t.ID, n)
 			}
 		}
 	}
@@ -417,14 +393,11 @@ func ParallelPart(l PlanLayout, tasks []Task, mode string) (bool, string) {
 	return true, ""
 }
 
-// renderLayout describes the plan for the Lead: the waves, why each later task waits,
-// the integration criteria and the crew line.
+// renderLayout describes a part's plan: the waves, why each later task waits, the
+// integration criteria and the crew line.
 func renderLayout(l PlanLayout, tasks []Task, crew bool, why string) string {
 	var b strings.Builder
-	title := map[string]string{}
-	for _, t := range tasks {
-		title[t.ID] = t.Title
-	}
+	title := titles(tasks)
 	fmt.Fprintf(&b, "Plan: %d task(s)", len(tasks))
 	if len(l.Waves) > 0 {
 		fmt.Fprintf(&b, " in %d wave(s)", len(l.Waves))
@@ -445,9 +418,7 @@ func renderLayout(l PlanLayout, tasks []Task, crew bool, why string) string {
 		fmt.Fprintf(&b, "- Wave %d: %s\n", i+1, strings.Join(parts, "; "))
 	}
 	if len(l.Integration) > 0 {
-		ids := append([]string{}, l.Integration...)
-		sort.Strings(ids)
-		fmt.Fprintf(&b, "- Integration criteria, owned by no task: %s. Record their RED in your checkout before wave 1.\n", strings.Join(ids, ", "))
+		fmt.Fprintf(&b, "- Integration criteria, owned by no task: %s. Record their RED in your checkout before wave 1.\n", strings.Join(slices.Sorted(slices.Values(l.Integration)), ", "))
 	}
 	if crew {
 		b.WriteString("Crew: available.")
@@ -455,6 +426,37 @@ func renderLayout(l PlanLayout, tasks []Task, crew bool, why string) string {
 		b.WriteString("Crew: unavailable (" + why + "). Build the tasks yourself, in the order above.")
 	}
 	return b.String()
+}
+
+// renderLeadPlan describes a plan outside a spec: its tasks in the order the Lead builds
+// them.
+func renderLeadPlan(l PlanLayout, tasks []Task) (string, error) {
+	order, err := oneByOne(tasks)
+	if err != nil {
+		return "", err
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "Plan: %d task(s). Build them yourself, in this order:", len(tasks))
+	title := titles(tasks)
+	for i, w := range order {
+		id := w[0]
+		fmt.Fprintf(&b, "\n%d. %s %s", i+1, id, title[id])
+		if t := tasks[slices.IndexFunc(tasks, func(t Task) bool { return t.ID == id })]; len(t.DependsOn) > 0 {
+			b.WriteString(" (after " + strings.Join(t.DependsOn, ", ") + ")")
+		}
+	}
+	if len(l.Integration) > 0 {
+		b.WriteString("\nCriteria no task owns: " + strings.Join(slices.Sorted(slices.Values(l.Integration)), ", ") + ".")
+	}
+	return b.String(), nil
+}
+
+func titles(tasks []Task) map[string]string {
+	out := map[string]string{}
+	for _, t := range tasks {
+		out[t.ID] = t.Title
+	}
+	return out
 }
 
 // planResult is a validated plan ready to record.
@@ -488,7 +490,7 @@ func builderRolePath(root string) string {
 	return filepath.Join(root, ".agents", "agents", "ship-builder.md")
 }
 
-// liteRolePath is where the same install puts the small-task Builder (0.3.6).
+// liteRolePath is where the same install puts the small-task Builder.
 func liteRolePath(root string) string {
 	return filepath.Join(root, ".agents", "agents", "ship-builder-lite.md")
 }
@@ -528,21 +530,17 @@ func (h *handle) layoutTasks(ctx context.Context, tasks []Task, criteria []Crite
 	if err != nil {
 		return nil, err
 	}
-	_, statErr := os.Stat(builderRolePath(h.st.Root))
-	parallel := "auto"
-	if team.Off() || h.charter.Team.Off() {
-		parallel = "off"
-	}
-	crew, why := Qualify(l, parallel, statErr == nil)
-	text := renderLayout(l, norm, crew, why)
-	if h.st.SpecRole == "part" && crew {
-		if par, why := ParallelPart(l, norm, h.charter.Team.ParallelMode()); par {
-			text += "\nBuilders: in parallel where the waves allow."
-		} else {
-			text += "\nBuilders: one task at a time (" + why + ")."
+	if h.st.SpecRole == "part" { // decided when the part starts
+		pb := h.withLayout(h.whoBuilds(), l, norm)
+		crew := pb.Who == byBuilders
+		text := renderLayout(l, norm, crew, pb.Why)
+		if s := (&State{PartBuilder: &pb}).builtBy(); crew && s != "" {
+			text += "\nBuilt by: " + s + "."
 		}
+		return &planResult{tasks: norm, layout: l, text: text, crew: crew, why: pb.Why}, nil
 	}
-	return &planResult{tasks: norm, layout: l, text: text, crew: crew, why: why}, nil
+	text, err := renderLeadPlan(l, norm)
+	return &planResult{tasks: norm, layout: l, text: text, why: "Builders work only on a spec's parts"}, err
 }
 
 // recordTasks appends the plan event: the tasks, and one step per task for readers
@@ -561,25 +559,5 @@ func reviewOffLine(mode string, c policy.Charter) string {
 	if (mode != "build" && mode != "debug") || c.ReviewOn() {
 		return ""
 	}
-	return "Review: off for standard-risk work (charter \"review\": \"off\"). Don't call ship_review_request; ship_finish ends CHECKED, NOT REVIEWED. Sensitive work still needs a review."
-}
-
-// crewLine is the briefing's crew line for Build and Debug items: whether a plan with
-// independent tasks can run as a crew here, and what it costs.
-func crewLine(root, mode string, c policy.Charter) string {
-	if mode != "build" && mode != "debug" {
-		return ""
-	}
-	if c.Team.Off() {
-		return "Crew: off (team.parallel is off); build tasks yourself."
-	}
-	if _, err := os.Stat(builderRolePath(root)); err != nil {
-		// Only an opted-in repository that lacks the Builder (wired by 0.2.x) hears about
-		// it; elsewhere the line would cost every start for nothing.
-		if _, rerr := os.Stat(filepath.Join(root, ".agents", "agents", "ship-reviewer.md")); rerr != nil {
-			return ""
-		}
-		return "Crew: unavailable (the Builder role isn't installed; the user runs `ship connect antigravity --project " + root + "`)."
-	}
-	return fmt.Sprintf("Crew: available for 2+ independent tasks writing %d+ files (up to %d Builders at once, each a separate model run).", CrewMinFiles, c.Team.Builders())
+	return "Review: off for standard-risk work (" + notReviewedWhy(c) + "). Don't call ship_review_request; ship_finish ends CHECKED, NOT REVIEWED. Sensitive work still needs a review."
 }

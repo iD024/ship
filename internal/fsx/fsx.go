@@ -2,6 +2,8 @@
 package fsx
 
 import (
+	"bufio"
+	"bytes"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -140,4 +142,48 @@ func GroupMembers(pgid int) []int {
 		}
 	}
 	return out
+}
+
+// GitDurable makes a git command SHIP runs force what it writes to disk: loose
+// objects, packs and refs. Git leaves loose objects to the page cache by default, so a
+// power cut could empty a commit SHIP had already reported. "batch" writes a bulk add's
+// objects out together and flushes once, so a large snapshot costs one flush, not one per
+// file. Only SHIP's own calls carry it; the owner's git config is never changed. A git too
+// old for these settings ignores them.
+var GitDurable = []string{"-c", "core.fsync=loose-object,pack,pack-metadata,reference", "-c", "core.fsyncMethod=batch"}
+
+// maxJSONLine bounds one line of a log; a longer one is skipped, not fatal.
+const maxJSONLine = 4 << 20
+
+// JSONLines calls each with every line of the log at path, without the NUL bytes a crash
+// leaves where unsynced lines were. A line that is cut short or too long doesn't stop the
+// lines behind it; each decides what a line it can't parse means. A missing file has none.
+func JSONLines(path string, each func(line []byte)) {
+	f, err := os.Open(path)
+	if err != nil {
+		return
+	}
+	defer f.Close()
+	r := bufio.NewReaderSize(f, 64<<10)
+	var line []byte
+	long := false
+	for {
+		b, err := r.ReadSlice('\n')
+		if len(line) == 0 {
+			b = bytes.TrimLeft(b, "\x00")
+		}
+		if long = long || len(line)+len(b) > maxJSONLine; !long {
+			line = append(line, b...)
+		}
+		if err == bufio.ErrBufferFull {
+			continue
+		}
+		if line = bytes.Trim(line, "\x00 \t\r\n"); !long && len(line) > 0 {
+			each(line)
+		}
+		line, long = line[:0], false
+		if err != nil {
+			return
+		}
+	}
 }

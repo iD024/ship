@@ -1,6 +1,6 @@
 # SHIP: final design
 
-Date: 10 Dec 2026. Status: **final draft for Gowtham's approval. Nothing gets implemented, and the existing SHIP install isn't touched, until you approve.**
+Date: 10 Dec 2026. Status: **final draft for the owner's approval. Nothing gets implemented, and the existing SHIP install isn't touched, until you approve.**
 Author: Claude, reviewing v3 (Claude, earlier today) and v4 (OpenAI Codex) as competing proposals.
 Standalone: you don't need v2, v3 or v4 to read this. It cites them where a decision came from them.
 
@@ -562,7 +562,7 @@ An item is **verified** only if:
 
 Otherwise the result lists exactly what's missing. Other end states: blocked, ready for review, closed with exception (waiver: who, why, scope, snapshot), cancelled.
 
-> **As implemented in M1 (hardened, 11 Dec 2026).** Items 2–5 wait for M2 and later. The M1 gate also reruns every charter done check fresh under the same command policy and budget as `ship_run`, fails closed on any snapshot, risk, storage or scanner error, and binds the owner's acceptance of a `ready_for_review` item to that finish attempt's snapshot, effective charter and cited evidence. A RED must be an intentional, parsed test failure for the criterion's current definition. Secrets waivers cover one snapshot; RED waivers cover one criterion definition. See `docs/m1-status.md`.
+> **As implemented in M1 (hardened, 11 Dec 2026).** Items 2–5 wait for M2 and later. The M1 gate also reruns every charter done check fresh under the same command policy and budget as `ship_run`, fails closed on any snapshot, risk, storage or scanner error, and binds the owner's acceptance of a `ready_for_review` item to that finish attempt's snapshot, effective charter and cited evidence. A RED must be an intentional, parsed test failure for the criterion's current definition. Secrets waivers cover one snapshot; RED waivers cover one criterion definition. See `docs/history/m1-status.md`.
 
 ### 16.4 Review currency
 
@@ -773,7 +773,7 @@ DESIGN.md                   if UI work
 
 Each milestone leaves a usable workflow.
 
-**Progress:** M0 done 11 Dec 2026 (`docs/m0-findings.md`). M1 done 11 Dec 2026 (`docs/m1-status.md`).
+**Progress:** M0 done 11 Dec 2026 (`docs/history/m0-findings.md`). M1 done 11 Dec 2026 (`docs/history/m1-status.md`).
 
 | Milestone | Deliverable | Exit test |
 |---|---|---|

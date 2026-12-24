@@ -19,11 +19,11 @@ import (
 	"github.com/iD024/ship/internal/fsx"
 )
 
-// Host guard (M2): `ship hook <event>` answers Antigravity hook events.
+// Host guard: `ship hook <event>` answers Antigravity hook events.
 //
 // Hooks are a second line of enforcement, never the authority: Antigravity lets a tool
 // call through when a hook crashes, times out or prints something it doesn't
-// understand (verified on agy 1.5.29, docs/m2-probes.md). Every rule below is also
+// understand (verified on agy 1.5.29, docs/history/m2-probes.md). Every rule below is also
 // enforced, or made visible, by the engine's own gates. The hook therefore always
 // exits 0, answers quickly, reads at most 1 MiB of input within 2 s, and on any
 // internal problem answers "allow" and records the error so briefings can say the
@@ -61,6 +61,7 @@ type hookInput struct {
 	Cwd                string   `json:"cwd"`
 	WorkspacePaths     []string `json:"workspacePaths"`
 	LastUserInput      string   `json:"lastUserInput"`
+	TranscriptPath     string   `json:"transcriptPath"`
 	ToolCall           struct {
 		ID   string          `json:"id"`
 		Name string          `json:"name"`
@@ -138,10 +139,12 @@ func (e *Engine) Hook(ctx context.Context, event string, stdin io.Reader) []byte
 		}
 		return allow
 	}
+	started := e.Now()
 	out, herr := e.hookDecide(ctx, event, root, &in)
 	e.beat(root, event, herr, bytes.Contains(out, []byte(`"decision":"deny"`)))
+	e.traceHook(root, event, &in, out, herr, e.Now().Sub(started)) // never changes the decision
 	if pid, err := projectIDAt(root); err == nil {
-		e.meter(pid, root, event, &in) // M2.7: never changes the decision
+		e.meter(pid, root, event, &in) // never changes the decision
 	}
 	if herr != nil || out == nil {
 		return allow
@@ -248,6 +251,9 @@ func (e *Engine) preToolUse(pid, root string, in *hookInput) ([]byte, error) {
 		if srv, _ := args["ServerName"].(string); srv == "ship" {
 			tool, _ := args["ToolName"].(string)
 			e.recordShipCall(pid, in, tool, in.ToolCall.Args, tool == "ship_report")
+			if e.noteAccept(in) {
+				return deny("SHIP: only the Lead's own conversation can pass on the owner's acceptance of a review."), nil
+			}
 			if tool == "ship_report" {
 				// Hooks fire in the Lead and in default subagents, not in the isolated
 				// ship-reviewer (inheritCustomizations: false), so a report seen here
@@ -258,7 +264,7 @@ func (e *Engine) preToolUse(pid, root string, in *hookInput) ([]byte, error) {
 		return nil, nil
 	}
 	if writeTool(name) {
-		if e.readOnlyConversation(pid, in) {
+		if it := e.readOnlyItem(pid, in); it != nil && !(it.SpecRole == "intake" && intakeWritesOnlyPlanFiles(root, in.Cwd, args)) {
 			return deny("SHIP: this conversation is working on a read-only item. Start a separate Build or Debug item for edits."), nil
 		}
 		for _, base := range []string{root, in.Cwd} {
@@ -356,7 +362,47 @@ func (e *Engine) protectedTarget(root, base string, args map[string]any) string 
 	return inspect(args)
 }
 
-func (e *Engine) readOnlyConversation(pid string, in *hookInput) bool {
+// intakeWritesOnlyPlanFiles reports whether every path a write tool targets is a plan file
+// (docs/ship/<name>.json) an intake may write.
+func intakeWritesOnlyPlanFiles(root, cwd string, args map[string]any) bool {
+	var paths []string
+	var walk func(any)
+	walk = func(value any) {
+		switch v := value.(type) {
+		case []any:
+			for _, x := range v {
+				walk(x)
+			}
+		case map[string]any:
+			for key, x := range v {
+				if s, ok := x.(string); ok {
+					switch strings.ToLower(strings.ReplaceAll(key, "_", "")) {
+					case "path", "file", "filepath", "targetfile", "targetpath", "absolutepath", "filename", "sourcepath", "destinationpath", "destination", "newpath", "oldpath":
+						paths = append(paths, s)
+					}
+					continue
+				}
+				walk(x)
+			}
+		}
+	}
+	walk(args)
+	if len(paths) == 0 {
+		return false
+	}
+	for _, p := range paths {
+		if !filepath.IsAbs(p) && cwd != "" {
+			p = filepath.Join(cwd, p)
+		}
+		if !intakeWritablePath(root, p) {
+			return false
+		}
+	}
+	return true
+}
+
+// readOnlyItem is the open read-only item the conversation is working on, or nil.
+func (e *Engine) readOnlyItem(pid string, in *hookInput) *ItemSummary {
 	calls := e.shipCalls(pid)
 	for i := len(calls) - 1; i >= 0; i-- {
 		c := calls[i]
@@ -373,11 +419,15 @@ func (e *Engine) readOnlyConversation(pid string, in *hookInput) bool {
 			if c.Mode != "" && c.Mode != it.Mode {
 				continue
 			}
-			return readOnly(it.Mode)
+			if readOnly(it.Mode) {
+				it := it
+				return &it
+			}
+			return nil
 		}
-		return false
+		return nil
 	}
-	return false
+	return nil
 }
 
 // shipCall is one ship_* MCP call seen by the hook.
@@ -428,14 +478,9 @@ func (e *Engine) recordShipCall(pid string, in *hookInput, tool string, raw json
 }
 
 func (e *Engine) shipCalls(pid string) []shipCall {
-	b, err := os.ReadFile(e.callsPath(pid))
-	if err != nil {
-		return nil
-	}
 	var out []shipCall
-	for _, l := range strings.Split(string(b), "\n") {
-		var c shipCall
-		if json.Unmarshal([]byte(l), &c) == nil && c.Tool != "" && e.Now().Sub(c.TS) < 7*24*time.Hour {
+	for _, c := range e.shipCallsAll(pid) {
+		if e.Now().Sub(c.TS) < 7*24*time.Hour {
 			out = append(out, c)
 		}
 	}
@@ -492,11 +537,11 @@ func (e *Engine) preInvocation(pid string, in *hookInput) ([]byte, error) {
 	}
 	msg := fmt.Sprintf("SHIP: item %s (%s/%s, %s) is open in this workspace: %s. For work on it use /ship continue (ship_start continue=true); run commands with ship_run, not the terminal.", it.Item, it.Mode, it.Risk, it.Status, clip(it.Request, 120))
 	if it.Status == StReadyForReview {
-		// M2.8: the Lead can't finish an item that waits for the owner; pointing it at
+		// The Lead can't finish an item that waits for the owner; pointing it at
 		// /ship continue only invites a duplicate.
-		msg = fmt.Sprintf("SHIP: item %s (%s/%s) is waiting for the owner's review: %s. Only the owner can close it (`ship decide %s review-accept`, or `ship decide %s cancel --reason …`); mention it once if the user's request is about the same thing. Run commands with ship_run during /ship work, not the terminal.", it.Item, it.Mode, it.Risk, clip(it.Request, 120), it.Item, it.Item)
+		msg = fmt.Sprintf("SHIP: item %s (%s/%s) is waiting for the owner's review: %s. Only the owner can close it (`ship status %s` shows how); mention it once if the user's request is about the same thing. Run commands with ship_run during /ship work, not the terminal.", it.Item, it.Mode, it.Risk, clip(it.Request, 120), it.Item)
 	}
-	// M2.7: inject again only when the note changes (another item, a new status), so an
+	// Inject again only when the note changes (another item, a new status), so an
 	// unchanged note costs nothing after the first turn of a conversation.
 	sum := sha256.Sum256([]byte(msg))
 	digest := hex.EncodeToString(sum[:8])

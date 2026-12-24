@@ -43,10 +43,11 @@ func setCriterion(t *testing.T, e *Engine, item string, c Criterion) {
 
 func finish(t *testing.T, e *Engine, item string) *FinishResult {
 	t.Helper()
-	r, _, err := e.Finish(ctx, FinishInput{Item: item})
+	r, handoff, err := e.Finish(ctx, FinishInput{Item: item})
 	if err != nil {
 		t.Fatal(err)
 	}
+	checkOffers(t, e, strings.Join(append(append([]string{handoff}, r.Missing...), r.Proof...), "\n"))
 	return r
 }
 
@@ -58,6 +59,7 @@ func requireMissing(t *testing.T, r *FinishResult, reason string) {
 }
 
 func TestAutomaticChecksSharePolicyAndBudget(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ name, command, charter, reason string }{
 		{"criterion", "git push -h", "", "Refused"},
 		{"done", "true", `{"done_checks":[{"name":"publish","command":"git push -h"}]}`, "Refused"},
@@ -137,6 +139,7 @@ func TestReviewRequiresCurrentSuccessfulAttempt(t *testing.T) {
 }
 
 func TestReviewRetryAndHistory(t *testing.T) {
+	t.Parallel()
 	e, item, root := task(t, "standard", "test -f target", "")
 	write(t, root, "target", "yes")
 	if r := finish(t, e, item); r.Status != StReadyForReview {
@@ -156,6 +159,7 @@ func TestReviewRetryAndHistory(t *testing.T) {
 }
 
 func TestIntentionalRedAndRequirementRevisions(t *testing.T) {
+	t.Parallel()
 	e, item, _ := task(t, "routine", "true", "")
 	c := Criterion{ID: "AC1", Check: "ship_missing_fixture_executable", Expect: "first", ExpectRed: true}
 	setCriterion(t, e, item, c)
@@ -178,6 +182,7 @@ func TestIntentionalRedAndRequirementRevisions(t *testing.T) {
 }
 
 func TestNewFailureSupersedesCurrentPass(t *testing.T) {
+	t.Parallel()
 	cmd := "test -e .git/flag"
 	e, item, root := task(t, "routine", cmd, "")
 	write(t, root, ".git/flag", "yes")
@@ -203,6 +208,7 @@ func TestNewFailureSupersedesCurrentPass(t *testing.T) {
 }
 
 func TestPolicyChangeNeedsOwner(t *testing.T) {
+	t.Parallel()
 	e, item, root := task(t, "routine", "true", "")
 	write(t, root, "auth/login.go", "package auth")
 	write(t, root, ".ship/charter.json", `{"sensitive":[]}`)
@@ -223,6 +229,7 @@ func TestPolicyChangeNeedsOwner(t *testing.T) {
 }
 
 func TestScopedWaivers(t *testing.T) {
+	t.Parallel()
 	e, item, root := task(t, "routine", "true", "")
 	user := New(e.Home, "user")
 	c := Criterion{ID: "AC1", Expect: "first", Check: "true", ExpectRed: true}
@@ -243,6 +250,7 @@ func TestScopedWaivers(t *testing.T) {
 }
 
 func TestShellTextPreserved(t *testing.T) {
+	t.Parallel()
 	cmd := "printf 'two  spaces'\nprintf ' remain'"
 	e, item, _ := task(t, "routine", cmd, "")
 	r := run(t, e, item, cmd, "green", "AC1")
@@ -252,6 +260,7 @@ func TestShellTextPreserved(t *testing.T) {
 }
 
 func TestFreshDoneChecks(t *testing.T) {
+	t.Parallel()
 	e, item, root := task(t, "routine", "true", `{"done_checks":[{"name":"flag","command":"test -f .git/flag"}]}`)
 	write(t, root, ".git/flag", "ok")
 	run(t, e, item, "test -f .git/flag", "check", "")
@@ -262,6 +271,7 @@ func TestFreshDoneChecks(t *testing.T) {
 }
 
 func TestEvidenceAndHandoffWriteFailure(t *testing.T) {
+	t.Parallel()
 	e, item, _ := task(t, "routine", "true", "")
 	pid, dir, err := e.findItem(item)
 	if err != nil {
@@ -309,6 +319,7 @@ func TestEvidenceAndHandoffWriteFailure(t *testing.T) {
 }
 
 func TestLegacyCharterBaseline(t *testing.T) {
+	t.Parallel()
 	e, item, root := task(t, "routine", "true", "")
 	h, err := e.open(item, false, false)
 	if err != nil {
@@ -354,6 +365,7 @@ func TestReviewBindsSpecificEvidence(t *testing.T) {
 }
 
 func TestApprovalRechecksEvidenceBlobs(t *testing.T) {
+	t.Parallel()
 	e, item, _ := task(t, "standard", "true", "")
 	if r := finish(t, e, item); r.Status != StReadyForReview {
 		t.Fatal(r)
@@ -369,6 +381,7 @@ func TestApprovalRechecksEvidenceBlobs(t *testing.T) {
 }
 
 func TestBudgetRecoveryPreservesUnrelatedBlocker(t *testing.T) {
+	t.Parallel()
 	e, item, _ := task(t, "routine", "true", `{"budgets":{"max_runs":1}}`)
 	run(t, e, item, "true", "check", "")
 	if _, err := e.Record(ctx, RecordInput{Item: item, Kind: "blocker", Text: "waiting for input"}); err != nil {
@@ -402,7 +415,7 @@ func TestMandatoryGitFailures(t *testing.T) {
 			t.Setenv("FIXTURE_GIT", git)
 			t.Setenv("PATH", shim+":"+os.Getenv("PATH"))
 			write(t, shim, "git", `#!/bin/sh
-if [ "$1" = "`+op+`" ] && [ -f .git/fail ]; then exit 12; fi
+for a; do if [ "$a" = "`+op+`" ] && [ -f .git/fail ]; then exit 12; fi; done
 exec "$FIXTURE_GIT" "$@"
 `)
 			if err := os.Chmod(filepath.Join(shim, "git"), 0700); err != nil {
@@ -449,6 +462,7 @@ exit "$SHIP_SCANNER_RESULT"
 }
 
 func TestPendingReviewHandoffReadsCurrentFiles(t *testing.T) {
+	t.Parallel()
 	e, item, root := task(t, "standard", "true", "")
 	if r := finish(t, e, item); r.Status != StReadyForReview {
 		t.Fatal(r)
@@ -463,6 +477,7 @@ func TestPendingReviewHandoffReadsCurrentFiles(t *testing.T) {
 // The approved charter is a project baseline kept outside the repository: a weakened
 // charter left behind by one item does not become the next item's baseline.
 func TestCharterBaselineAcrossItems(t *testing.T) {
+	t.Parallel()
 	e, first, root := task(t, "routine", "true", "")
 	write(t, root, ".ship/charter.json", `{"sensitive":[]}`)
 	requireMissing(t, finish(t, e, first), "charter")
@@ -499,6 +514,7 @@ func TestCharterBaselineAcrossItems(t *testing.T) {
 
 // A check refused or failed while finishing is reported once, with its reason.
 func TestFinishReportsEachProblemOnce(t *testing.T) {
+	t.Parallel()
 	for _, cmd := range []string{"git push -h", "false"} {
 		e, item, _ := task(t, "routine", cmd, "")
 		r := finish(t, e, item)
@@ -515,6 +531,7 @@ func TestFinishReportsEachProblemOnce(t *testing.T) {
 }
 
 func TestCancelledFinishIsRecordedCleanly(t *testing.T) {
+	t.Parallel()
 	e, item, _ := task(t, "routine", "sleep 5", "")
 	c, cancel := context.WithCancel(ctx)
 	go func() { time.Sleep(500 * time.Millisecond); cancel() }()
@@ -532,6 +549,7 @@ func TestCancelledFinishIsRecordedCleanly(t *testing.T) {
 }
 
 func TestUnparsedAndForeignFailuresAreNotRed(t *testing.T) {
+	t.Parallel()
 	e, item, _ := task(t, "routine", "true", "")
 	jest := "printf 'Tests: 1 failed, 1 total\\n'; exit 1"
 	setCriterion(t, e, item, Criterion{ID: "AC1", Expect: "first", Check: "exit 1", ExpectRed: true})
@@ -552,6 +570,7 @@ func TestUnparsedAndForeignFailuresAreNotRed(t *testing.T) {
 // Logs written before M1 hardening stay readable: a parsed RED keeps counting, and a
 // review attempt without evidence binding must be finished again before acceptance.
 func TestLegacyLogCompatibility(t *testing.T) {
+	t.Parallel()
 	e, item, root := task(t, "routine", "true", "")
 	h, err := e.open(item, false, false)
 	if err != nil {

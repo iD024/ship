@@ -1,0 +1,23 @@
+{
+ "Items": [
+  {
+   "ID": "it_A",
+   "Created": "2026-12-19T10:00:00Z",
+   "Updated": "2026-12-19T10:05:00Z",
+   "Open": false,
+   "Role": "part",
+   "Part": "P1",
+   "Crew": true
+  }
+ ],
+ "Packets": {
+  "tk_1": {
+   "ID": "tk_1",
+   "Item": "it_A"
+  },
+  "tk_2": {
+   "ID": "tk_2",
+   "Item": "it_A"
+  }
+ }
+}

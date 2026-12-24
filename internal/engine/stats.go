@@ -1,7 +1,6 @@
 package engine
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -16,7 +15,7 @@ import (
 	"github.com/iD024/ship/internal/record"
 )
 
-// M2.5: measure how much work an item cost. The MCP server counts every tool call per
+// Measure how much work an item cost. The MCP server counts every tool call per
 // item in calls.jsonl beside the event log; `ship stats` combines it with the log.
 
 const callsFile = "calls.jsonl"
@@ -72,7 +71,7 @@ type serverLine struct {
 	Event string    `json:"event"` // initialize | tools_list
 	PID   int       `json:"pid"`
 	Tools int       `json:"tools,omitempty"`
-	// M2.7: which SHIP answered, so a run can be attributed to a version.
+	// Which SHIP answered, so a run can be attributed to a version.
 	Version string `json:"version,omitempty"`
 	Command string `json:"command,omitempty"`
 }
@@ -107,18 +106,12 @@ func (e *Engine) RecordServer(event string, tools int) {
 func (e *Engine) readServers() []serverLine {
 	var out []serverLine
 	for _, p := range []string{filepath.Join(e.Home, serversFile+".1"), filepath.Join(e.Home, serversFile)} {
-		f, err := os.Open(p)
-		if err != nil {
-			continue
-		}
-		sc := bufio.NewScanner(f)
-		for sc.Scan() {
+		fsx.JSONLines(p, func(b []byte) {
 			var l serverLine
-			if json.Unmarshal(sc.Bytes(), &l) == nil && !l.TS.IsZero() {
+			if json.Unmarshal(b, &l) == nil && !l.TS.IsZero() {
 				out = append(out, l)
 			}
-		}
-		f.Close()
+		})
 	}
 	return out
 }
@@ -214,14 +207,15 @@ func (e *Engine) Stats(item string) (string, error) {
 		b.WriteString("SHIP tool calls: not counted (the item predates 0.2.5's call counter); estimates from the log follow.\n")
 	}
 	purposes := map[string]int{}
-	for _, r := range st.Runs {
+	ran := st.allRan()
+	for _, r := range ran {
 		p := r.Purpose
 		if p == "" {
 			p = "check"
 		}
 		purposes[p]++
 	}
-	fmt.Fprintf(&b, "Commands run: %d: %s.\n", len(st.Runs), countList(purposes))
+	fmt.Fprintf(&b, "Commands run: %d: %s.\n", len(ran), countList(purposes))
 	rec := map[string]int{}
 	for _, k := range []string{"criteria", "plan", "step", "decision", "blocker", "unblocked", "lesson", "dead_end", "note", "mode", "design", "finding_resolved"} {
 		if kinds[k] > 0 {
@@ -277,7 +271,10 @@ func (e *Engine) Stats(item string) (string, error) {
 	if st.LastFinish != nil {
 		fmt.Fprintf(&b, "Finish attempts: %d; last result: %s.\n", kinds["finish_attempt"], st.LastFinish.Status)
 	}
-	// M2.7: what the briefing suggested, and the meter's view of every tool call.
+	if st.Accepted != nil && finished(st) {
+		b.WriteString("The owner's review: " + st.Accepted.String() + ".\n")
+	}
+	// What the briefing suggested, and the meter's view of every tool call.
 	if st.MapSource != "" {
 		fmt.Fprintf(&b, "Start map (%s): %s.\n", st.MapSource, orNone(st.Map))
 	}
@@ -345,29 +342,23 @@ func (e *Engine) costLine(item string) string {
 			rounds++
 		}
 	}
-	return fmt.Sprintf("%s, %d commands, %d rounds, %s", c, len(st.Runs), rounds, evs[len(evs)-1].TS.Sub(evs[0].TS).Round(time.Second))
+	return fmt.Sprintf("%s, %d commands, %d rounds, %s", c, st.ran(), rounds, evs[len(evs)-1].TS.Sub(evs[0].TS).Round(time.Second))
 }
 
 func readCalls(p string) (map[string]int, int, int) {
 	out := map[string]int{}
-	f, err := os.Open(p)
-	if err != nil {
-		return out, 0, 0
-	}
-	defer f.Close()
 	total, errs := 0, 0
-	sc := bufio.NewScanner(f)
-	for sc.Scan() {
+	fsx.JSONLines(p, func(b []byte) {
 		var c callLine
-		if json.Unmarshal(sc.Bytes(), &c) != nil || c.Tool == "" {
-			continue
+		if json.Unmarshal(b, &c) != nil || c.Tool == "" {
+			return
 		}
 		out[c.Tool]++
 		total++
 		if c.Error {
 			errs++
 		}
-	}
+	})
 	return out, total, errs
 }
 

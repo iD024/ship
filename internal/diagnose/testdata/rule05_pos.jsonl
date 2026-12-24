@@ -1,0 +1,4 @@
+{"ts": "2026-12-19T10:00:00Z", "kind": "conduct", "event": "packet", "item": "it_A", "packet": "tk_1", "task": "T1", "attempt": 1}
+{"ts": "2026-12-19T10:00:20Z", "kind": "call", "role": "builder", "event": "task_reported", "item": "it_A", "packet": "tk_1"}
+{"ts": "2026-12-19T10:01:00Z", "kind": "meter", "event": "write", "role": "lead", "tool": "edit_file", "text": "lib/main.dart", "synth": "meter", "ref": "meter.jsonl"}
+{"ts": "2026-12-19T10:01:30Z", "kind": "conduct", "event": "takeover", "item": "it_A", "task": "T1", "count": 2, "text": "after_ask lib/a.dart, lib/b.dart"}

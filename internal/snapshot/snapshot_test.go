@@ -243,7 +243,7 @@ func TestScratchUntrackedLeftOut(t *testing.T) {
 	}
 }
 
-// 0.3.5 fix: untracked tool output (`flutter test` in a repo without a .gitignore)
+// Untracked tool output (`flutter test` in a repo without a .gitignore)
 // never enters a snapshot, so running a check doesn't void its own proof.
 func TestM35ToolArtifactsLeftOut(t *testing.T) {
 	r := gitRepo(t)

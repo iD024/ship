@@ -1,0 +1,60 @@
+{
+ "Items": [
+  {
+   "ID": "it_A",
+   "Created": "2026-12-19T10:00:00Z",
+   "Updated": "2026-12-19T10:08:20Z",
+   "Open": false
+  }
+ ],
+ "Failures": [
+  {
+   "Item": "it_A",
+   "RunID": "run_0",
+   "Command": "flutter analyze",
+   "Exit": 1,
+   "TS": "2026-12-19T10:00:00Z",
+   "Tail": "error at lib/a.dart:0:3: undefined name",
+   "Ref": "it_A/events.jsonl#0"
+  },
+  {
+   "Item": "it_A",
+   "RunID": "run_1",
+   "Command": "flutter analyze",
+   "Exit": 1,
+   "TS": "2026-12-19T10:01:00Z",
+   "Tail": "error at lib/a.dart:1:3: undefined name",
+   "Ref": "it_A/events.jsonl#1"
+  },
+  {
+   "Item": "it_A",
+   "RunID": "run_2",
+   "Command": "flutter analyze",
+   "Exit": 1,
+   "TS": "2026-12-19T10:02:00Z",
+   "Tail": "error at lib/a.dart:2:3: undefined name",
+   "Ref": "it_A/events.jsonl#2"
+  }
+ ],
+ "History": [
+  {
+   "Item": "it_B",
+   "RunID": "run_h1",
+   "Command": "gradlew test",
+   "Exit": 1,
+   "TS": "2026-12-19T09:58:20Z",
+   "Tail": "x\nFAILED at 12:01:22 0xdeadbeef task :app:compile 5 errors",
+   "Ref": "it_B/events.jsonl#3"
+  },
+  {
+   "Item": "it_C",
+   "RunID": "run_h2",
+   "Command": "gradlew build",
+   "Exit": 1,
+   "TS": "2026-12-19T09:59:10Z",
+   "Tail": "FAILED at 13:44:01 0xabc123 task :app:compile 9 errors",
+   "Ref": "it_C/events.jsonl#8"
+  }
+ ],
+ "Now": "2026-12-19T10:16:40Z"
+}

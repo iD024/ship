@@ -1,0 +1,507 @@
+.ScopeSeq = "5"
+.Item = "it_01MAJ98P8T44EFSZWBF1"
+.Project = "pr_EDEABA62C62C7AA4"
+.Root = "/tmp/TestM310OverdueBuilderAsksAndTheChatReplyRetries784870447/001"
+.Request = "Spec docs/shop.md part P1: Cart. Add items"
+.Mode = "build"
+.Risk = "routine"
+.Reason = "spec part P1"
+.Status = "verified"
+.Created = 2026-12-23T20:25:15.309778239Z
+.Updated = 2026-12-24T02:25:15.93347652Z
+.BaseCommit = "1117a35aaf4bf211cbdd1ddfd6331e9798e403f6"
+.BaseTree = "9e6db5128229a0d15b5e9715aa6087072b547c6a"
+.StartSnapshot = "sn_6dfef7c25beff48cda81"
+.StartTree = "9e6db5128229a0d15b5e9715aa6087072b547c6a"
+.Approved.Schema = "ship.charter/1"
+.Approved.Sensitive[0]
+.Approved.Sensitive[0] = "**/auth/**"
+.Approved.Sensitive[1]
+.Approved.Sensitive[1] = "**/*auth*.*"
+.Approved.Sensitive[2]
+.Approved.Sensitive[2] = "**/*permission*"
+.Approved.Sensitive[3]
+.Approved.Sensitive[3] = "**/*secret*"
+.Approved.Sensitive[4]
+.Approved.Sensitive[4] = "**/payments/**"
+.Approved.Sensitive[5]
+.Approved.Sensitive[5] = "**/billing/**"
+.Approved.Sensitive[6]
+.Approved.Sensitive[6] = "**/migrations/**"
+.Approved.Sensitive[7]
+.Approved.Sensitive[7] = ".github/workflows/**"
+.Approved.Sensitive[8]
+.Approved.Sensitive[8] = ".gitlab-ci.yml"
+.Approved.Sensitive[9]
+.Approved.Sensitive[9] = ".ship/**"
+.Approved.Sensitive[10]
+.Approved.Sensitive[10] = "**/.env*"
+.Approved.Scratch[0]
+.Approved.Scratch[0] = "notes/**"
+.Approved.Scratch[1]
+.Approved.Scratch[1] = "scratch/**"
+.Approved.Scratch[2]
+.Approved.Scratch[2] = "**/*.notes.md"
+.Approved.Budgets.MaxRuns = "80"
+.Approved.Budgets.MaxSameFailure = "3"
+.Approved.Budgets.DefaultTimeoutS = "600"
+.Approved.Budgets.MaxTimeoutS = "3600"
+.Approved.Budgets.IdleTimeoutS = "300"
+.Approved.Budgets.MaxOutputMB = "16"
+.Approved.Team.Parallel = "on"
+.Approved.Preset = "none"
+.CriterionSeq[AC1]
+.CriterionSeq[AC1] = "4"
+.Criteria[0]
+.Criteria[0].ID = "AC1"
+.Criteria[0].Expect = "AC1 holds"
+.Criteria[0].Check = "./check.sh a.txt alpha"
+.Criteria[0].Cwd = "."
+.Criteria[0].ExpectRed = "true"
+.Criteria[0].Class = "check"
+.Plan[0]
+.Plan[0].ID = "T1"
+.Plan[0].Title = "Alpha"
+.Plan[0].Status = "todo"
+.Tasks[0]
+.Tasks[0].ID = "T1"
+.Tasks[0].Title = "Alpha"
+.Tasks[0].Criteria[0]
+.Tasks[0].Criteria[0] = "AC1"
+.Tasks[0].Writes[0]
+.Tasks[0].Writes[0] = "a.txt"
+.CrewPlanned = "true"
+.Effects[ef_01MAJ98PA998PHXWSJP4]
+.Effects[ef_01MAJ98PA998PHXWSJP4].ID = "ef_01MAJ98PA998PHXWSJP4"
+.Effects[ef_01MAJ98PA998PHXWSJP4].Op = "base"
+.Effects[ef_01MAJ98PA998PHXWSJP4].Args[ref]
+.Effects[ef_01MAJ98PA998PHXWSJP4].Args[ref] = "refs/ship/it_01MAJ98P8T44EFSZWBF1/base"
+.Effects[ef_01MAJ98PA998PHXWSJP4].Args[tree]
+.Effects[ef_01MAJ98PA998PHXWSJP4].Args[tree] = "9e6db5128229a0d15b5e9715aa6087072b547c6a"
+.Effects[ef_01MAJ98PA998PHXWSJP4].Result[commit]
+.Effects[ef_01MAJ98PA998PHXWSJP4].Result[commit] = "7832631868551e6fd7629c2585c5de378b580a6d"
+.Effects[ef_01MAJ98PA998PHXWSJP4].Done = "true"
+.Effects[ef_01MAJ98PA998PHXWSJP4].Seq = "7"
+.Effects[ef_01MAJ98PB9CCPCBXBA3G]
+.Effects[ef_01MAJ98PB9CCPCBXBA3G].ID = "ef_01MAJ98PB9CCPCBXBA3G"
+.Effects[ef_01MAJ98PB9CCPCBXBA3G].Op = "add"
+.Effects[ef_01MAJ98PB9CCPCBXBA3G].Args[base]
+.Effects[ef_01MAJ98PB9CCPCBXBA3G].Args[base] = "7832631868551e6fd7629c2585c5de378b580a6d"
+.Effects[ef_01MAJ98PB9CCPCBXBA3G].Args[branch]
+.Effects[ef_01MAJ98PB9CCPCBXBA3G].Args[branch] = "ship/it_01MAJ98P8T44EFSZWBF1/T1"
+.Effects[ef_01MAJ98PB9CCPCBXBA3G].Args[path]
+.Effects[ef_01MAJ98PB9CCPCBXBA3G].Args[path] = "/tmp/TestM310OverdueBuilderAsksAndTheChatReplyRetries784870447/002/wt/pr_EDEABA62C62C7AA4/it_01MAJ98P8T44EFSZWBF1/T1"
+.Effects[ef_01MAJ98PB9CCPCBXBA3G].Done = "true"
+.Effects[ef_01MAJ98PB9CCPCBXBA3G].Seq = "10"
+.Effects[ef_01MAJ98PDTZTGMQQ1CGJ]
+.Effects[ef_01MAJ98PDTZTGMQQ1CGJ].ID = "ef_01MAJ98PDTZTGMQQ1CGJ"
+.Effects[ef_01MAJ98PDTZTGMQQ1CGJ].Op = "remove"
+.Effects[ef_01MAJ98PDTZTGMQQ1CGJ].Args[path]
+.Effects[ef_01MAJ98PDTZTGMQQ1CGJ].Args[path] = "/tmp/TestM310OverdueBuilderAsksAndTheChatReplyRetries784870447/002/wt/pr_EDEABA62C62C7AA4/it_01MAJ98P8T44EFSZWBF1/T1"
+.Effects[ef_01MAJ98PDTZTGMQQ1CGJ].Done = "true"
+.Effects[ef_01MAJ98PDTZTGMQQ1CGJ].Seq = "19"
+.Effects[ef_01MAJ98PEB1REAZ2TY72]
+.Effects[ef_01MAJ98PEB1REAZ2TY72].ID = "ef_01MAJ98PEB1REAZ2TY72"
+.Effects[ef_01MAJ98PEB1REAZ2TY72].Op = "add"
+.Effects[ef_01MAJ98PEB1REAZ2TY72].Args[base]
+.Effects[ef_01MAJ98PEB1REAZ2TY72].Args[base] = "7832631868551e6fd7629c2585c5de378b580a6d"
+.Effects[ef_01MAJ98PEB1REAZ2TY72].Args[branch]
+.Effects[ef_01MAJ98PEB1REAZ2TY72].Args[branch] = "ship/it_01MAJ98P8T44EFSZWBF1/T1"
+.Effects[ef_01MAJ98PEB1REAZ2TY72].Args[path]
+.Effects[ef_01MAJ98PEB1REAZ2TY72].Args[path] = "/tmp/TestM310OverdueBuilderAsksAndTheChatReplyRetries784870447/002/wt/pr_EDEABA62C62C7AA4/it_01MAJ98P8T44EFSZWBF1/T1"
+.Effects[ef_01MAJ98PEB1REAZ2TY72].Done = "true"
+.Effects[ef_01MAJ98PEB1REAZ2TY72].Seq = "21"
+.Effects[ef_01MAJ98PHP2TQVKXNQ55]
+.Effects[ef_01MAJ98PHP2TQVKXNQ55].ID = "ef_01MAJ98PHP2TQVKXNQ55"
+.Effects[ef_01MAJ98PHP2TQVKXNQ55].Op = "remove"
+.Effects[ef_01MAJ98PHP2TQVKXNQ55].Args[path]
+.Effects[ef_01MAJ98PHP2TQVKXNQ55].Args[path] = "/tmp/TestM310OverdueBuilderAsksAndTheChatReplyRetries784870447/002/wt/pr_EDEABA62C62C7AA4/it_01MAJ98P8T44EFSZWBF1/T1"
+.Effects[ef_01MAJ98PHP2TQVKXNQ55].Done = "true"
+.Effects[ef_01MAJ98PHP2TQVKXNQ55].Seq = "33"
+.Effects[ef_01MAJ98PJ3GYJFD7C4E6]
+.Effects[ef_01MAJ98PJ3GYJFD7C4E6].ID = "ef_01MAJ98PJ3GYJFD7C4E6"
+.Effects[ef_01MAJ98PJ3GYJFD7C4E6].Op = "add"
+.Effects[ef_01MAJ98PJ3GYJFD7C4E6].Args[base]
+.Effects[ef_01MAJ98PJ3GYJFD7C4E6].Args[base] = "7832631868551e6fd7629c2585c5de378b580a6d"
+.Effects[ef_01MAJ98PJ3GYJFD7C4E6].Args[branch]
+.Effects[ef_01MAJ98PJ3GYJFD7C4E6].Args[branch] = "ship/it_01MAJ98P8T44EFSZWBF1/T1"
+.Effects[ef_01MAJ98PJ3GYJFD7C4E6].Args[path]
+.Effects[ef_01MAJ98PJ3GYJFD7C4E6].Args[path] = "/tmp/TestM310OverdueBuilderAsksAndTheChatReplyRetries784870447/002/wt/pr_EDEABA62C62C7AA4/it_01MAJ98P8T44EFSZWBF1/T1"
+.Effects[ef_01MAJ98PJ3GYJFD7C4E6].Done = "true"
+.Effects[ef_01MAJ98PJ3GYJFD7C4E6].Seq = "35"
+.Effects[ef_01MAJ98PPNA1H39JG2KE]
+.Effects[ef_01MAJ98PPNA1H39JG2KE].ID = "ef_01MAJ98PPNA1H39JG2KE"
+.Effects[ef_01MAJ98PPNA1H39JG2KE].Op = "add"
+.Effects[ef_01MAJ98PPNA1H39JG2KE].Args[base]
+.Effects[ef_01MAJ98PPNA1H39JG2KE].Args[base] = "7832631868551e6fd7629c2585c5de378b580a6d"
+.Effects[ef_01MAJ98PPNA1H39JG2KE].Args[branch]
+.Effects[ef_01MAJ98PPNA1H39JG2KE].Args[branch] = "ship/it_01MAJ98P8T44EFSZWBF1/integration"
+.Effects[ef_01MAJ98PPNA1H39JG2KE].Args[path]
+.Effects[ef_01MAJ98PPNA1H39JG2KE].Args[path] = "/tmp/TestM310OverdueBuilderAsksAndTheChatReplyRetries784870447/002/wt/pr_EDEABA62C62C7AA4/it_01MAJ98P8T44EFSZWBF1/_merge"
+.Effects[ef_01MAJ98PPNA1H39JG2KE].Done = "true"
+.Effects[ef_01MAJ98PPNA1H39JG2KE].Seq = "44"
+.Effects[ef_01MAJ98PQES55D6JV97M]
+.Effects[ef_01MAJ98PQES55D6JV97M].ID = "ef_01MAJ98PQES55D6JV97M"
+.Effects[ef_01MAJ98PQES55D6JV97M].Op = "merge"
+.Effects[ef_01MAJ98PQES55D6JV97M].Args[branch]
+.Effects[ef_01MAJ98PQES55D6JV97M].Args[branch] = "ship/it_01MAJ98P8T44EFSZWBF1/integration"
+.Effects[ef_01MAJ98PQES55D6JV97M].Args[from]
+.Effects[ef_01MAJ98PQES55D6JV97M].Args[from] = "7832631868551e6fd7629c2585c5de378b580a6d"
+.Effects[ef_01MAJ98PQES55D6JV97M].Args[path]
+.Effects[ef_01MAJ98PQES55D6JV97M].Args[path] = "/tmp/TestM310OverdueBuilderAsksAndTheChatReplyRetries784870447/002/wt/pr_EDEABA62C62C7AA4/it_01MAJ98P8T44EFSZWBF1/_merge"
+.Effects[ef_01MAJ98PQES55D6JV97M].Args[task]
+.Effects[ef_01MAJ98PQES55D6JV97M].Args[task] = "T1"
+.Effects[ef_01MAJ98PQES55D6JV97M].Result[commit]
+.Effects[ef_01MAJ98PQES55D6JV97M].Result[commit] = "bdc41004b80ccc01e6567550e2e0c7144833f3d0"
+.Effects[ef_01MAJ98PQES55D6JV97M].Done = "true"
+.Effects[ef_01MAJ98PQES55D6JV97M].Seq = "46"
+.Effects[ef_01MAJ98PRDFJ8SM2V3HD]
+.Effects[ef_01MAJ98PRDFJ8SM2V3HD].ID = "ef_01MAJ98PRDFJ8SM2V3HD"
+.Effects[ef_01MAJ98PRDFJ8SM2V3HD].Op = "remove"
+.Effects[ef_01MAJ98PRDFJ8SM2V3HD].Args[path]
+.Effects[ef_01MAJ98PRDFJ8SM2V3HD].Args[path] = "/tmp/TestM310OverdueBuilderAsksAndTheChatReplyRetries784870447/002/wt/pr_EDEABA62C62C7AA4/it_01MAJ98P8T44EFSZWBF1/T1"
+.Effects[ef_01MAJ98PRDFJ8SM2V3HD].Done = "true"
+.Effects[ef_01MAJ98PRDFJ8SM2V3HD].Seq = "49"
+.Effects[ef_01MAJ98PSACY9NSRNGBK]
+.Effects[ef_01MAJ98PSACY9NSRNGBK].ID = "ef_01MAJ98PSACY9NSRNGBK"
+.Effects[ef_01MAJ98PSACY9NSRNGBK].Op = "apply"
+.Effects[ef_01MAJ98PSACY9NSRNGBK].Args[before_snapshot]
+.Effects[ef_01MAJ98PSACY9NSRNGBK].Args[before_snapshot] = "sn_6dfef7c25beff48cda81"
+.Effects[ef_01MAJ98PSACY9NSRNGBK].Args[commit]
+.Effects[ef_01MAJ98PSACY9NSRNGBK].Args[commit] = "bdc41004b80ccc01e6567550e2e0c7144833f3d0"
+.Effects[ef_01MAJ98PSACY9NSRNGBK].Args[patch]
+.Effects[ef_01MAJ98PSACY9NSRNGBK].Args[patch] = "/tmp/TestM310OverdueBuilderAsksAndTheChatReplyRetries784870447/002/projects/pr_EDEABA62C62C7AA4/items/it_01MAJ98P8T44EFSZWBF1/crew-apply.patch"
+.Effects[ef_01MAJ98PSACY9NSRNGBK].Done = "true"
+.Effects[ef_01MAJ98PSACY9NSRNGBK].Seq = "51"
+.Effects[ef_01MAJ98PSSPVCMTW7Z8X]
+.Effects[ef_01MAJ98PSSPVCMTW7Z8X].ID = "ef_01MAJ98PSSPVCMTW7Z8X"
+.Effects[ef_01MAJ98PSSPVCMTW7Z8X].Op = "remove"
+.Effects[ef_01MAJ98PSSPVCMTW7Z8X].Args[path]
+.Effects[ef_01MAJ98PSSPVCMTW7Z8X].Args[path] = "/tmp/TestM310OverdueBuilderAsksAndTheChatReplyRetries784870447/002/wt/pr_EDEABA62C62C7AA4/it_01MAJ98P8T44EFSZWBF1/_merge"
+.Effects[ef_01MAJ98PSSPVCMTW7Z8X].Done = "true"
+.Effects[ef_01MAJ98PSSPVCMTW7Z8X].Seq = "54"
+.Effects[ef_01MAJ98PWBXHT2137DG4]
+.Effects[ef_01MAJ98PWBXHT2137DG4].ID = "ef_01MAJ98PWBXHT2137DG4"
+.Effects[ef_01MAJ98PWBXHT2137DG4].Op = "branch_commit"
+.Effects[ef_01MAJ98PWBXHT2137DG4].Args[branch]
+.Effects[ef_01MAJ98PWBXHT2137DG4].Args[branch] = "ship/shop"
+.Effects[ef_01MAJ98PWBXHT2137DG4].Args[files]
+.Effects[ef_01MAJ98PWBXHT2137DG4].Args[files] = "a.txt"
+.Effects[ef_01MAJ98PWBXHT2137DG4].Args[from]
+.Effects[ef_01MAJ98PWBXHT2137DG4].Args[from] = "1117a35aaf4bf211cbdd1ddfd6331e9798e403f6"
+.Effects[ef_01MAJ98PWBXHT2137DG4].Result[commit]
+.Effects[ef_01MAJ98PWBXHT2137DG4].Result[commit] = "3675d0470f8fa4987c0570e9338e6bff58847e51"
+.Effects[ef_01MAJ98PWBXHT2137DG4].Done = "true"
+.Effects[ef_01MAJ98PWBXHT2137DG4].Seq = "61"
+.EffectOrder[0]
+.EffectOrder[0] = "ef_01MAJ98PA998PHXWSJP4"
+.EffectOrder[1]
+.EffectOrder[1] = "ef_01MAJ98PB9CCPCBXBA3G"
+.EffectOrder[2]
+.EffectOrder[2] = "ef_01MAJ98PDTZTGMQQ1CGJ"
+.EffectOrder[3]
+.EffectOrder[3] = "ef_01MAJ98PEB1REAZ2TY72"
+.EffectOrder[4]
+.EffectOrder[4] = "ef_01MAJ98PHP2TQVKXNQ55"
+.EffectOrder[5]
+.EffectOrder[5] = "ef_01MAJ98PJ3GYJFD7C4E6"
+.EffectOrder[6]
+.EffectOrder[6] = "ef_01MAJ98PPNA1H39JG2KE"
+.EffectOrder[7]
+.EffectOrder[7] = "ef_01MAJ98PQES55D6JV97M"
+.EffectOrder[8]
+.EffectOrder[8] = "ef_01MAJ98PRDFJ8SM2V3HD"
+.EffectOrder[9]
+.EffectOrder[9] = "ef_01MAJ98PSACY9NSRNGBK"
+.EffectOrder[10]
+.EffectOrder[10] = "ef_01MAJ98PSSPVCMTW7Z8X"
+.EffectOrder[11]
+.EffectOrder[11] = "ef_01MAJ98PWBXHT2137DG4"
+.Crew.Base = "7832631868551e6fd7629c2585c5de378b580a6d"
+.Crew.Waves[0]
+.Crew.Waves[0].N = "1"
+.Crew.Waves[0].Base = "7832631868551e6fd7629c2585c5de378b580a6d"
+.Crew.Waves[0].Tasks[0]
+.Crew.Waves[0].Tasks[0] = "T1"
+.Crew.Waves[0].Plan[0]
+.Crew.Waves[0].Plan[0][0]
+.Crew.Waves[0].Plan[0][0] = "T1"
+.Crew.Waves[0].Checkout = "9e6db5128229a0d15b5e9715aa6087072b547c6a"
+.Crew.Waves[0].Started = 2026-12-23T20:25:15.363718425Z
+.Crew.Waves[0].Seq = "9"
+.Crew.Waves[0].Integrated.Wave = "1"
+.Crew.Waves[0].Integrated.Commit = "bdc41004b80ccc01e6567550e2e0c7144833f3d0"
+.Crew.Waves[0].Integrated.Merged[0]
+.Crew.Waves[0].Integrated.Merged[0] = "T1"
+.Crew.Waves[0].Integrated.Checks[0]
+.Crew.Waves[0].Integrated.Checks[0] = "AC1 pass (1/1 tests passed)"
+.Crew.Waves[0].Integrated.Seq = "48"
+.Crew.Waves[0].Integrated.TS = 2026-12-24T02:25:15.787234018Z
+.Crew.Attempts[0]
+.Crew.Attempts[0].Packet = "tk_01MAJ98PCDXK97ZCBWX4"
+.Crew.Attempts[0].Task = "T1"
+.Crew.Attempts[0].Attempt = "1"
+.Crew.Attempts[0].Wave = "1"
+.Crew.Attempts[0].From = "7832631868551e6fd7629c2585c5de378b580a6d"
+.Crew.Attempts[0].Worktree = "/tmp/TestM310OverdueBuilderAsksAndTheChatReplyRetries784870447/002/wt/pr_EDEABA62C62C7AA4/it_01MAJ98P8T44EFSZWBF1/T1"
+.Crew.Attempts[0].Branch = "ship/it_01MAJ98P8T44EFSZWBF1/T1"
+.Crew.Attempts[0].Deadline = 2026-12-23T20:45:15.407243091Z
+.Crew.Attempts[0].Agent = "ship-builder"
+.Crew.Attempts[0].Digest = "52ed57a52cbfe28beb775beb11875d079596d0b9f06e346e9bd8dbd0086dc18f"
+.Crew.Attempts[0].Seq = "13"
+.Crew.Attempts[0].Created = 2026-12-23T20:25:15.406485504Z
+.Crew.Attempts[0].ClaimSession = "ses_01MAJ98P8M8W3X3W3HAF"
+.Crew.Attempts[0].Claimed = 2026-12-23T20:25:15.407762077Z
+.Crew.Attempts[0].LastSide = 2026-12-23T20:25:15.407762077Z
+.Crew.Attempts[0].Superseded = "the Lead retried it"
+.Crew.Attempts[0].Saved.Packet = "tk_01MAJ98PCDXK97ZCBWX4"
+.Crew.Attempts[1]
+.Crew.Attempts[1].Packet = "tk_01MAJ98PEX4MSCVRP5RE"
+.Crew.Attempts[1].Task = "T1"
+.Crew.Attempts[1].Attempt = "2"
+.Crew.Attempts[1].Wave = "1"
+.Crew.Attempts[1].From = "7832631868551e6fd7629c2585c5de378b580a6d"
+.Crew.Attempts[1].Worktree = "/tmp/TestM310OverdueBuilderAsksAndTheChatReplyRetries784870447/002/wt/pr_EDEABA62C62C7AA4/it_01MAJ98P8T44EFSZWBF1/T1"
+.Crew.Attempts[1].Branch = "ship/it_01MAJ98P8T44EFSZWBF1/T1"
+.Crew.Attempts[1].Deadline = 2026-12-23T23:45:15.491295398Z
+.Crew.Attempts[1].Reason = "retry"
+.Crew.Attempts[1].Agent = "ship-builder"
+.Crew.Attempts[1].Digest = "ddb8ef6709c56214231656204295947d65c2eff7bd14e717e76a5eced6f7e1e3"
+.Crew.Attempts[1].Seq = "23"
+.Crew.Attempts[1].Created = 2026-12-23T23:25:15.487782337Z
+.Crew.Attempts[1].ClaimSession = "ses_01MAJ98P8M8W3X3W3HAF"
+.Crew.Attempts[1].Claimed = 2026-12-23T23:25:15.491469327Z
+.Crew.Attempts[1].LastSide = 2026-12-23T23:25:15.491469327Z
+.Crew.Attempts[1].Superseded = "the Lead retried it"
+.Crew.Attempts[1].Saved.Packet = "tk_01MAJ98PEX4MSCVRP5RE"
+.Crew.Attempts[2]
+.Crew.Attempts[2].Packet = "tk_01MAJ98PJHJS44XS90B8"
+.Crew.Attempts[2].Task = "T1"
+.Crew.Attempts[2].Attempt = "3"
+.Crew.Attempts[2].Wave = "1"
+.Crew.Attempts[2].From = "7832631868551e6fd7629c2585c5de378b580a6d"
+.Crew.Attempts[2].Worktree = "/tmp/TestM310OverdueBuilderAsksAndTheChatReplyRetries784870447/002/wt/pr_EDEABA62C62C7AA4/it_01MAJ98P8T44EFSZWBF1/T1"
+.Crew.Attempts[2].Branch = "ship/it_01MAJ98P8T44EFSZWBF1/T1"
+.Crew.Attempts[2].Deadline = 2026-12-24T02:45:15.609146477Z
+.Crew.Attempts[2].Reason = "retry"
+.Crew.Attempts[2].Agent = "ship-builder"
+.Crew.Attempts[2].Digest = "5f2202805d4836e7442107530965b65f76ca71048d045992bc6ed7b86b066efd"
+.Crew.Attempts[2].Seq = "37"
+.Crew.Attempts[2].Created = 2026-12-24T02:25:15.603335867Z
+.Crew.Attempts[2].ClaimSession = "ses_01MAJ98P8M8W3X3W3HAF"
+.Crew.Attempts[2].Claimed = 2026-12-24T02:25:15.609381459Z
+.Crew.Attempts[2].LastSide = 2026-12-24T02:25:15.708953646Z
+.Crew.Attempts[2].Writes = "1"
+.Crew.Attempts[2].Runs[0]
+.Crew.Attempts[2].Runs[0].Schema = "ship.evidence/1"
+.Crew.Attempts[2].Runs[0].ID = "ev_01MAJ98PKMZFK5YGT2XG"
+.Crew.Attempts[2].Runs[0].Item = "it_01MAJ98P8T44EFSZWBF1"
+.Crew.Attempts[2].Runs[0].Command = "./check.sh a.txt alpha"
+.Crew.Attempts[2].Runs[0].CommandKey = "ck_43bf2cbee080eef2"
+.Crew.Attempts[2].Runs[0].Cwd = "."
+.Crew.Attempts[2].Runs[0].Snapshot = "sn_6dfef7c25beff48cda81"
+.Crew.Attempts[2].Runs[0].Tree = "9e6db5128229a0d15b5e9715aa6087072b547c6a"
+.Crew.Attempts[2].Runs[0].Env = "en_56e31bad509c26ed1914"
+.Crew.Attempts[2].Runs[0].Purpose = "red"
+.Crew.Attempts[2].Runs[0].Criterion = "AC1"
+.Crew.Attempts[2].Runs[0].Exit = "1"
+.Crew.Attempts[2].Runs[0].Verdict = "fail"
+.Crew.Attempts[2].Runs[0].Tests.Runner = "node"
+.Crew.Attempts[2].Runs[0].Tests.Parsed = "true"
+.Crew.Attempts[2].Runs[0].Tests.Selected = "1"
+.Crew.Attempts[2].Runs[0].Tests.Failed = "1"
+.Crew.Attempts[2].Runs[0].Tests.Failing[0]
+.Crew.Attempts[2].Runs[0].Tests.Failing[0] = "a.txt"
+.Crew.Attempts[2].Runs[0].Started = 2026-12-24T02:25:15.630684307Z
+.Crew.Attempts[2].Runs[0].DurationMs = "5"
+.Crew.Attempts[2].Runs[0].OutputBlob = "4c6e0136c5a18132ed07db059498472071e213c139b0ac6f2cfa34756f6c1cb3"
+.Crew.Attempts[2].Runs[0].OutputBytes = "61"
+.Crew.Attempts[2].Runs[0].Signature = "fs_8f6999e9f7f0"
+.Crew.Attempts[2].Runs[0].Source = "engine"
+.Crew.Attempts[2].Runs[1]
+.Crew.Attempts[2].Runs[1].Schema = "ship.evidence/1"
+.Crew.Attempts[2].Runs[1].ID = "ev_01MAJ98PMG4NM371VJ8M"
+.Crew.Attempts[2].Runs[1].Item = "it_01MAJ98P8T44EFSZWBF1"
+.Crew.Attempts[2].Runs[1].Command = "./check.sh a.txt alpha"
+.Crew.Attempts[2].Runs[1].CommandKey = "ck_43bf2cbee080eef2"
+.Crew.Attempts[2].Runs[1].Cwd = "."
+.Crew.Attempts[2].Runs[1].Snapshot = "sn_9814445726a300d32aa9"
+.Crew.Attempts[2].Runs[1].Tree = "25b003d8d0f7cbc3c7fd7cd636a531a6a840d502"
+.Crew.Attempts[2].Runs[1].Env = "en_56e31bad509c26ed1914"
+.Crew.Attempts[2].Runs[1].Purpose = "green"
+.Crew.Attempts[2].Runs[1].Criterion = "AC1"
+.Crew.Attempts[2].Runs[1].Verdict = "pass"
+.Crew.Attempts[2].Runs[1].Tests.Runner = "node"
+.Crew.Attempts[2].Runs[1].Tests.Parsed = "true"
+.Crew.Attempts[2].Runs[1].Tests.Selected = "1"
+.Crew.Attempts[2].Runs[1].Tests.Passed = "1"
+.Crew.Attempts[2].Runs[1].Started = 2026-12-24T02:25:15.659657523Z
+.Crew.Attempts[2].Runs[1].DurationMs = "4"
+.Crew.Attempts[2].Runs[1].OutputBlob = "f33c37b179d7359d5447e83655a1d559b88a8a27fa318445c0b6cae760602f01"
+.Crew.Attempts[2].Runs[1].OutputBytes = "57"
+.Crew.Attempts[2].Runs[1].Source = "engine"
+.Crew.Attempts[2].Report.Packet = "tk_01MAJ98PJHJS44XS90B8"
+.Crew.Attempts[2].Report.Summary = "done"
+.Crew.Attempts[2].Report.Commit = "92ee555dda3600af3f4274cb7a8e67918cddad37"
+.Crew.Attempts[2].Report.Files[0]
+.Crew.Attempts[2].Report.Files[0] = "a.txt"
+.Crew.Attempts[2].Report.Seq = "43"
+.Crew.Attempts[2].Report.TS = 2026-12-24T02:25:15.708953646Z
+.Crew.Apply.Applied = "true"
+.Crew.Apply.Commit = "bdc41004b80ccc01e6567550e2e0c7144833f3d0"
+.Crew.Apply.Files[0]
+.Crew.Apply.Files[0] = "a.txt"
+.Crew.Apply.Snapshot = "sn_9814445726a300d32aa9"
+.Crew.Apply.Seq = "53"
+.Crew.Grants[T1]
+.Crew.Grants[T1] = "1"
+.Crew.Granted[T1]
+.Crew.Granted[T1].Seq = "30"
+.Crew.Granted[T1].Words = "give it one more go"
+.Runs[0]
+.Runs[0].Schema = "ship.evidence/1"
+.Runs[0].ID = "ev_01MAJ98PCCW1BY6K65GB"
+.Runs[0].Item = "it_01MAJ98P8T44EFSZWBF1"
+.Runs[0].Command = "./check.sh a.txt alpha"
+.Runs[0].CommandKey = "ck_43bf2cbee080eef2"
+.Runs[0].Cwd = "."
+.Runs[0].Snapshot = "sn_6dfef7c25beff48cda81"
+.Runs[0].Tree = "9e6db5128229a0d15b5e9715aa6087072b547c6a"
+.Runs[0].Env = "en_56e31bad509c26ed1914"
+.Runs[0].Purpose = "red"
+.Runs[0].Criterion = "AC1"
+.Runs[0].Exit = "1"
+.Runs[0].Verdict = "fail"
+.Runs[0].Tests.Runner = "node"
+.Runs[0].Tests.Parsed = "true"
+.Runs[0].Tests.Selected = "1"
+.Runs[0].Tests.Failed = "1"
+.Runs[0].Tests.Failing[0]
+.Runs[0].Tests.Failing[0] = "a.txt"
+.Runs[0].Started = 2026-12-23T20:25:15.399918359Z
+.Runs[0].DurationMs = "4"
+.Runs[0].OutputBlob = "4c6e0136c5a18132ed07db059498472071e213c139b0ac6f2cfa34756f6c1cb3"
+.Runs[0].OutputBytes = "61"
+.Runs[0].Signature = "fs_8f6999e9f7f0"
+.Runs[0].Source = "engine"
+.Runs[1]
+.Runs[1].Schema = "ship.evidence/1"
+.Runs[1].ID = "ev_01MAJ98PKMZFK5YGT2XG"
+.Runs[1].Item = "it_01MAJ98P8T44EFSZWBF1"
+.Runs[1].Command = "./check.sh a.txt alpha"
+.Runs[1].CommandKey = "ck_43bf2cbee080eef2"
+.Runs[1].Cwd = "."
+.Runs[1].Snapshot = "sn_6dfef7c25beff48cda81"
+.Runs[1].Tree = "9e6db5128229a0d15b5e9715aa6087072b547c6a"
+.Runs[1].Env = "en_56e31bad509c26ed1914"
+.Runs[1].Purpose = "red"
+.Runs[1].Criterion = "AC1"
+.Runs[1].Exit = "1"
+.Runs[1].Verdict = "fail"
+.Runs[1].Tests.Runner = "node"
+.Runs[1].Tests.Parsed = "true"
+.Runs[1].Tests.Selected = "1"
+.Runs[1].Tests.Failed = "1"
+.Runs[1].Tests.Failing[0]
+.Runs[1].Tests.Failing[0] = "a.txt"
+.Runs[1].Started = 2026-12-24T02:25:15.630684307Z
+.Runs[1].DurationMs = "5"
+.Runs[1].OutputBlob = "4c6e0136c5a18132ed07db059498472071e213c139b0ac6f2cfa34756f6c1cb3"
+.Runs[1].OutputBytes = "61"
+.Runs[1].Signature = "fs_8f6999e9f7f0"
+.Runs[1].Source = "engine"
+.Runs[2]
+.Runs[2].Schema = "ship.evidence/1"
+.Runs[2].ID = "ev_01MAJ98PV4AYRXP086Z0"
+.Runs[2].Item = "it_01MAJ98P8T44EFSZWBF1"
+.Runs[2].Command = "./check.sh a.txt alpha"
+.Runs[2].CommandKey = "ck_43bf2cbee080eef2"
+.Runs[2].Cwd = "."
+.Runs[2].Snapshot = "sn_9814445726a300d32aa9"
+.Runs[2].Tree = "25b003d8d0f7cbc3c7fd7cd636a531a6a840d502"
+.Runs[2].Env = "en_b8b95a212e622a8d8b97"
+.Runs[2].Purpose = "green"
+.Runs[2].Criterion = "AC1"
+.Runs[2].Verdict = "pass"
+.Runs[2].Tests.Runner = "node"
+.Runs[2].Tests.Parsed = "true"
+.Runs[2].Tests.Selected = "1"
+.Runs[2].Tests.Passed = "1"
+.Runs[2].Started = 2026-12-24T02:25:15.872582834Z
+.Runs[2].DurationMs = "4"
+.Runs[2].OutputBlob = "f33c37b179d7359d5447e83655a1d559b88a8a27fa318445c0b6cae760602f01"
+.Runs[2].OutputBytes = "57"
+.Runs[2].Source = "engine"
+.RunSeq[ev_01MAJ98PCCW1BY6K65GB]
+.RunSeq[ev_01MAJ98PCCW1BY6K65GB] = "12"
+.RunSeq[ev_01MAJ98PKMZFK5YGT2XG]
+.RunSeq[ev_01MAJ98PKMZFK5YGT2XG] = "40"
+.RunSeq[ev_01MAJ98PV4AYRXP086Z0]
+.RunSeq[ev_01MAJ98PV4AYRXP086Z0] = "57"
+.Notes[0]
+.Notes[0].Seq = "29"
+.Notes[0].TS = 2026-12-24T02:25:15.527781924Z
+.Notes[0].Actor = "lead"
+.Notes[0].Kind = "decision"
+.Notes[0].Text = "give it one more go"
+.Notes[0].Source = "user_chat"
+.Notes[0].Ref = "retry T1"
+.Notes[0].Snapshot = "sn_6dfef7c25beff48cda81"
+.LastFinish.Status = "verified"
+.LastFinish.Proof[0]
+.LastFinish.Proof[0] = "AC1: pass on current snapshot (ev_01MAJ98PV4AYRXP086Z0, 1/1 tests passed)."
+.LastFinish.Proof[1]
+.LastFinish.Proof[1] = "Charter has no done_checks (only criteria were checked)."
+.LastFinish.Proof[2]
+.LastFinish.Proof[2] = "Decided by the owner in chat: P1 retry T1 (\"give it one more go\")."
+.LastFinish.Proof[3]
+.LastFinish.Proof[3] = "Secrets scan: 1 added lines clean (built-in scanner)."
+.LastFinish.Snapshot = "sn_9814445726a300d32aa9"
+.LastFinish.Tree = "25b003d8d0f7cbc3c7fd7cd636a531a6a840d502"
+.LastFinish.EvidenceIDs[0]
+.LastFinish.EvidenceIDs[0] = "ev_01MAJ98PV4AYRXP086Z0"
+.LastFinish.PolicyID = "d3f8cb318d43cd8c4333c913a6e3f9bb095d2dbfaeab2cc7969e1daed80403b3"
+.LastFinish.Seq = "58"
+.LastFinish.At = 2026-12-24T02:25:15.892185543Z
+.Summary = "P1: Cart"
+.Events = "64"
+.LastSeq = "64"
+.LeaseSession = "ses_01MAJ98P6A2E5B33MEPP"
+.MapSource = "builtin"
+.Map[0]
+.Map[0] = "docs/ship/shop-design.md"
+.Map[1]
+.Map[1] = "docs/ship/shop-plan.md"
+.Map[2]
+.Map[2] = "docs/shop.md"
+.Spec = "docs/shop.md"
+.SpecRole = "part"
+.SpecPart = "P1"
+.SpecIntake = "it_01MAJ98P6N5FFTWWF5BE"
+.Run = "it_01MAJ98P6N5FFTWWF5BE"
+.Issued[tk_01MAJ98PCDXK97ZCBWX4]
+.Issued[tk_01MAJ98PCDXK97ZCBWX4] = "true"
+.Issued[tk_01MAJ98PEX4MSCVRP5RE]
+.Issued[tk_01MAJ98PEX4MSCVRP5RE] = "true"
+.Issued[tk_01MAJ98PJHJS44XS90B8]
+.Issued[tk_01MAJ98PJHJS44XS90B8] = "true"
+.Handed[tk_01MAJ98PJHJS44XS90B8]
+.Handed[tk_01MAJ98PJHJS44XS90B8][0]
+.Handed[tk_01MAJ98PJHJS44XS90B8][0] = 2026-12-24T02:25:15.605139019Z
+.LastStep.Step = "6"
+.LastStep.Action = "done"
+.PartSummary = "P1: 1 file: a.txt.\nProved: AC1 AC1 holds"
+.BranchCommit.Branch = "ship/shop"
+.BranchCommit.Commit = "3675d0470f8fa4987c0570e9338e6bff58847e51"
+.BranchCommit.Base = "1117a35aaf4bf211cbdd1ddfd6331e9798e403f6"
+.BranchCommit.Part = "P1"
+.BranchCommit.Run = "it_01MAJ98P6N5FFTWWF5BE"
+.PartBuilder.Who = "builders"
+.PartBuilder.Waves[0]
+.PartBuilder.Waves[0].Tasks[0]
+.PartBuilder.Waves[0].Tasks[0] = "T1"
+.PartBuilder.Waves[0].By = "builders"
+.PartBuilder.Waves[0].Why = "team.parallel is on"
+.PartBuilder.Session = "ses_01MAJ98P6A2E5B33MEPP"
+.PartBuilder.TS = 2026-12-23T20:25:15.31871122Z
+after each of 64 events: dd923fad1dac78631329374b039fae153c9c8fb86e7ad8206ab9062844682c56

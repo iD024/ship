@@ -1,0 +1,149 @@
+blob
+mark :1
+data 19
+name: ship-builder
+
+blob
+mark :2
+data 4
+old
+
+blob
+mark :3
+data 274
+#!/bin/sh
+# usage: check.sh FILE WANT (prints node --test TAP)
+if grep -q "$2" "$1" 2>/dev/null; then printf 'ok 1 - %s\n# tests 1\n# pass 1\n# fail 0\n# duration_ms 1\n' "$1"; exit 0; fi
+printf 'not ok 1 - %s\n# tests 1\n# pass 0\n# fail 1\n# duration_ms 1\n' "$1"; exit 1
+
+reset refs/heads/main
+commit refs/heads/main
+mark :4
+author t <t@t> 1798055567 +0530
+committer t <t@t> 1798055567 +0530
+data 5
+init
+M 100644 :1 .agents/agents/ship-builder.md
+M 100644 :2 a.txt
+M 100644 :2 b.txt
+M 100644 :2 c.txt
+M 100755 :3 check.sh
+M 100644 :2 d.txt
+
+blob
+mark :5
+data 552
+{
+  "schema": "ship.charter/1",
+  "done_checks": [],
+  "sensitive": [
+    "**/auth/**",
+    "**/*auth*.*",
+    "**/*permission*",
+    "**/*secret*",
+    "**/payments/**",
+    "**/billing/**",
+    "**/migrations/**",
+    ".github/workflows/**",
+    ".gitlab-ci.yml",
+    ".ship/**",
+    "**/.env*"
+  ],
+  "scratch": [
+    "notes/**",
+    "scratch/**",
+    "**/*.notes.md"
+  ],
+  "budgets": {
+    "max_runs": 80,
+    "max_same_failure": 3,
+    "default_timeout_s": 600,
+    "max_timeout_s": 3600,
+    "idle_timeout_s": 300,
+    "max_output_mb": 16
+  }
+}
+
+blob
+mark :6
+data 64
+{
+  "schema": "ship.project/1",
+  "id": "pr_26ED3F4E94E3A5C5"
+}
+
+commit refs/ship/it_01MAJ7D888SY63PWJV8Y/base
+mark :7
+author SHIP <ship@noreply.invalid> 1798055567 +0530
+committer SHIP <ship@noreply.invalid> 1798055567 +0530
+data 38
+SHIP base for it_01MAJ7D888SY63PWJV8Y
+from :4
+M 100644 :5 .ship/charter.json
+M 100644 :6 .ship/project.json
+
+blob
+mark :8
+data 6
+alpha
+
+commit refs/heads/ship/it_01MAJ7D888SY63PWJV8Y/t1
+mark :9
+author SHIP builder <ship@noreply.invalid> 1798055567 +0530
+committer SHIP builder <ship@noreply.invalid> 1798055567 +0530
+data 49
+SHIP builder: t1 Alpha (tk_01MAJ7D89R8BQETYAR4F)
+from :7
+M 100644 :8 a.txt
+
+commit refs/heads/ship/it_01MAJ7D888SY63PWJV8Y/integration
+mark :10
+author SHIP <ship@noreply.invalid> 1798055567 +0530
+committer SHIP <ship@noreply.invalid> 1798055567 +0530
+data 56
+SHIP integration: merge ship/it_01MAJ7D888SY63PWJV8Y/t1
+from :7
+merge :9
+M 100644 :8 a.txt
+
+blob
+mark :11
+data 5
+beta
+
+commit refs/heads/ship/it_01MAJ7D888SY63PWJV8Y/t2
+mark :12
+author SHIP builder <ship@noreply.invalid> 1798055567 +0530
+committer SHIP builder <ship@noreply.invalid> 1798055567 +0530
+data 48
+SHIP builder: t2 Beta (tk_01MAJ7D8A5XEAF81NB7M)
+from :7
+M 100644 :11 b.txt
+
+commit refs/heads/ship/it_01MAJ7D888SY63PWJV8Y/integration
+mark :13
+author SHIP <ship@noreply.invalid> 1798055567 +0530
+committer SHIP <ship@noreply.invalid> 1798055567 +0530
+data 56
+SHIP integration: merge ship/it_01MAJ7D888SY63PWJV8Y/t2
+from :10
+merge :12
+M 100644 :11 b.txt
+
+blob
+mark :14
+data 6
+gamma
+
+commit refs/heads/ship/it_01MAJ7D888SY63PWJV8Y/t3
+mark :15
+author SHIP builder <ship@noreply.invalid> 1798055568 +0530
+committer SHIP builder <ship@noreply.invalid> 1798055568 +0530
+data 49
+SHIP builder: t3 Gamma (tk_01MAJ7D8JDW3W0312Z6R)
+from :13
+M 100644 :14 c.txt
+
+reset refs/heads/ship/it_01MAJ7D888SY63PWJV8Y/t4
+from :13
+

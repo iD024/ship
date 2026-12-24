@@ -158,6 +158,7 @@ func (l *Log) readAll(repair bool) ([]Event, *Recovery, error) {
 		} else {
 			line = b[off:]
 		}
+		line = bytes.TrimLeft(line, "\x00")
 		var e Event
 		ok := complete && json.Unmarshal(line, &e) == nil
 		if ok {
@@ -165,7 +166,7 @@ func (l *Log) readAll(repair bool) ([]Event, *Recovery, error) {
 			ok = herr == nil && h == e.Hash && e.Prev == prev && e.Seq == len(evs)+1
 		}
 		if !ok {
-			isLast := !complete || len(bytes.TrimSpace(b[off+nl+1:])) == 0
+			isLast := !complete || len(bytes.Trim(b[off+nl+1:], "\x00 \t\r\n")) == 0 // a crash can leave NULs behind it
 			if !isLast {
 				return evs, nil, fmt.Errorf("%w: %s line %d", ErrCorrupt, l.path(), len(evs)+1)
 			}
@@ -192,6 +193,18 @@ func (l *Log) Events() ([]Event, *Recovery, error) {
 	}
 	defer lk.Unlock()
 	return l.readAll(true)
+}
+
+// Peek reads an item directory's events and lease without changing anything in it: no
+// lock file, and a torn last line is left as it is.
+func Peek(dir string) ([]Event, *Lease, error) {
+	l := &Log{Dir: dir, Item: filepath.Base(dir), Now: time.Now}
+	evs, _, err := l.readAll(false)
+	if err != nil {
+		return nil, nil, err
+	}
+	le, err := l.readLease()
+	return evs, le, err
 }
 
 func (l *Log) readLease() (*Lease, error) {
@@ -350,8 +363,9 @@ var ErrDecisionChanged = errors.New("item changed during evaluation; check ship_
 
 // SideKinds are the only events a non-holder may append (see AppendSide).
 var SideKinds = map[string]bool{"review_packet_fetched": true, "review_search": true, "review_submitted": true, "review_rejected": true,
-	// M3: a Builder's claim, writes, runs and report.
-	"task_claimed": true, "task_write": true, "task_run": true, "task_reported": true, "task_rejected": true}
+	// A Builder's claim, writes, runs and report.
+	"task_claimed": true, "task_write": true, "task_run": true, "task_reported": true, "task_rejected": true,
+	"task_report_failed": true}
 
 // AppendSide appends a reviewer's event without holding the lease. A Reviewer runs in
 // a subagent that may use its own SHIP session; it must be able to report while the

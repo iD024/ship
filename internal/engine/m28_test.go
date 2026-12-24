@@ -1,13 +1,15 @@
 package engine
 
 import (
+	"slices"
 	"strings"
 	"testing"
 )
 
-// M2.8: while its review runs, the Lead's ship_status is a short waiting note that says
+// While its review runs, the Lead's ship_status is a short waiting note that says
 // whether the packet was fetched and how to retry after NO PACKET.
 func TestStatusWhileReviewPending(t *testing.T) {
+	t.Parallel()
 	e, item, _ := provenStandard(t, "standard")
 	pk := requestReview(t, e, item, "")
 	st, err := e.Status(ctx, item, "")
@@ -28,8 +30,9 @@ func TestStatusWhileReviewPending(t *testing.T) {
 	}
 }
 
-// M2.8: P2/P3 caveats are repeated in the VERIFIED result, and never block it.
+// P2/P3 caveats are repeated in the VERIFIED result, and never block it.
 func TestVerifiedListsCaveats(t *testing.T) {
+	t.Parallel()
 	e, item, _ := provenStandard(t, "standard")
 	pk := requestReview(t, e, item, "")
 	f := Finding{Severity: "P2", Title: "doc comment no longer says percent", Impact: "misleads callers", File: "price.go", Line: 3, Quote: "// Discount returns the discount for a price."}
@@ -47,6 +50,7 @@ func TestVerifiedListsCaveats(t *testing.T) {
 }
 
 func TestArgHint(t *testing.T) {
+	t.Parallel()
 	out := "usage: audit_ui.py [-h] [--json] [--strict] target\naudit_ui.py: error: unrecognized arguments: styles.css src/app.js\n"
 	u := usageLine(out)
 	got := argHint(u, out)
@@ -63,10 +67,11 @@ func TestArgHint(t *testing.T) {
 	}
 }
 
-// M2.8: a new request that repeats an open item says so; items waiting for the owner are
+// A new request that repeats an open item says so; items waiting for the owner are
 // listed with the command that closes them; PreInvocation doesn't send the Lead to
 // "continue" an item only the owner can close.
 func TestRepeatAndOwnerWaitingItems(t *testing.T) {
+	t.Parallel()
 	e, item, repo := provenStandard(t, "standard")
 	if r := finish(t, e, item); r.Status != StReadyForReview {
 		t.Fatalf("standard without a review waits for the owner: %+v", r)
@@ -88,7 +93,7 @@ func TestRepeatAndOwnerWaitingItems(t *testing.T) {
 		t.Fatalf("unrelated request flagged as a repeat:\n%s", other)
 	}
 	list, _ := e.Status(ctx, "", repo)
-	if !strings.Contains(list, "waiting for you: ship decide "+item+" review-accept") {
+	if !strings.Contains(list, "waiting for you: `ship decide "+item+" review-accept`") {
 		t.Fatalf("listing:\n%s", list)
 	}
 	// PreInvocation names an actionable item first.
@@ -99,6 +104,7 @@ func TestRepeatAndOwnerWaitingItems(t *testing.T) {
 }
 
 func TestPreInvocationOwnerWaitingOnly(t *testing.T) {
+	t.Parallel()
 	e, item, repo := provenStandard(t, "standard")
 	finish(t, e, item)
 	out := string(e.Hook(ctx, "PreInvocation", hookIn(t, map[string]any{"conversationId": "c2", "rootConversationId": "c2", "cwd": repo})))
@@ -109,12 +115,13 @@ func TestPreInvocationOwnerWaitingOnly(t *testing.T) {
 
 // M2.8: Debug no longer names the UI design skills.
 func TestDebugSkipsUISkills(t *testing.T) {
+	t.Parallel()
 	s := &State{Mode: "debug"}
 	if got := skillsFor(s, []string{"index.html", "src/app.js"}); len(got) != 1 || got[0] != "systematic-debugging" {
 		t.Fatalf("%v", got)
 	}
 	s = &State{Mode: "build", Criteria: []Criterion{{ID: "AC1"}}}
-	if got := skillsFor(s, []string{"index.html"}); !containsAny(got, "taste-skill") {
+	if got := skillsFor(s, []string{"index.html"}); !slices.Contains(got, "taste-skill") {
 		t.Fatalf("build with UI files keeps the UI skills: %v", got)
 	}
 }

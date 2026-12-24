@@ -11,8 +11,8 @@ A scripted Lead (MCP over stdio) and fake Builders do what the agents would with
      recorded again; then SPEC PLANNED;
   2. the engine writes docs/ship/<spec>-design.md and -plan.md and they match the ledger;
   3. P1 is built by a crew of 2 in 2 waves (T1, T2 then T3); the Builder packet carries the
-     Global constraints, a design line range and the covered accept line; the part finishes
-     with a short resume pointer and the keep-going "Start it now" line;
+     Global constraints, a design line range and the covered accept line; built by hand, the
+     part finishes with a short resume pointer and says to call ship_next;
   4. P3 breaks P1's test: refused at finish with "Earlier part P1", then finishes after a fix;
   5. after the last part: SPEC CHECKED, NOT REVIEWED with the accept-line map and the commit line;
   6. `ship commit --spec` makes 3 commits in order, each tree builds, an unrelated edit stays
@@ -21,7 +21,7 @@ A scripted Lead (MCP over stdio) and fake Builders do what the agents would with
   8. charter spec.pause_between_parts makes a part's finish say "Stop here";
   9. ship_next on a planned spec hands out a Builder invocation, then waits.
 (0.3.6: parts finish with "Next: call ship_next", SPEC PLANNED has the health line and gaps; the
-full conductor run is scripts/e2e-conduct.py.)
+full conductor run is scripts/e2e-next.py.)
 Never touches the real HOME. Exit 0 when every check passes.
 """
 import json, os, re, shutil, subprocess, sys, tempfile
@@ -41,6 +41,12 @@ def ok(cond, msg, detail=""):
         failed.append(msg)
         if detail:
             print("     " + detail[:1500].replace("\n", "\n     "))
+
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from e2e_offers import Offers  # every suggested `ship decide` must work as written (0.3.10)
+
+offers = Offers(BIN, env, ok)
 
 
 def write(r, p, s, mode=None):
@@ -143,6 +149,7 @@ def mkrepo(name, spec, files=(), role=False, charter=None):
 
 class MCP:
     def __init__(self, cwd, *args):
+        self.cwd = cwd
         self.p = subprocess.Popen([BIN, "mcp", *args], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, env=env, cwd=cwd)
         self.n = 0
         self.rpc("initialize", {"protocolVersion": "2025-06-18"})
@@ -158,7 +165,9 @@ class MCP:
 
     def call(self, name, **args):
         r = self.rpc("tools/call", {"name": name, "arguments": args})
-        return "".join(c.get("text", "") for c in r["content"]), r.get("isError", False)
+        t = "".join(c.get("text", "") for c in r["content"])
+        offers.see(t, self.cwd)
+        return t, r.get("isError", False)
 
     def close(self):
         self.p.stdin.close()
@@ -172,6 +181,7 @@ def item_of(t):
 
 def cli(r, *a, **kw):
     p = subprocess.run([BIN, *a], capture_output=True, text=True, env=kw.get("env", env), cwd=r)
+    offers.see(p.stdout + p.stderr, r)
     return p.returncode, p.stdout + p.stderr
 
 
@@ -190,7 +200,7 @@ def plan_simple(lead, r, parts, extra_yes=True):
 
 
 # ---------------------------------------------------------------- 1. intake
-r = mkrepo("repo", SPEC, role=True)
+r = mkrepo("repo", SPEC, role=True, charter='{"schema":"ship.charter/1","team":{"parallel":"on"}}')
 MARKER_LINE = next(i for i, l in enumerate(SPEC.split("\n"), 1) if "NEEDS CLARIFICATION" in l)
 lead = MCP(r)
 t, e = lead.call("ship_start", project=r, spec=SPECPATH)
@@ -212,9 +222,10 @@ t, e = lead.call("ship_finish", item=intake, summary="planned")
 ok(not t.startswith("SPEC PLANNED") and "The one yes is missing" in t and "No design" not in t, "ship_finish is refused and names the missing yes", t)
 t, e = lead.call("ship_record", item=intake, kind="decision", source="user_chat", text="yes, build it")
 ok(not e, "the one yes is recorded", t)
-t, e = lead.call("ship_record", item=intake, kind="plan", parts=[PARTS[0]])  # a plan change after the yes
+changed = dict(PARTS[0], goal=PARTS[0]["goal"] + ", and say so")
+t, e = lead.call("ship_record", item=intake, kind="plan", parts=[changed])  # a plan change after the yes
 t, e = lead.call("ship_finish", item=intake, summary="planned")
-ok(not t.startswith("SPEC PLANNED") and "The one yes is missing" in t, "the yes goes stale after the plan is recorded again", t)
+ok(not t.startswith("SPEC PLANNED") and "The one yes is missing" in t, "the yes goes stale after the plan is changed", t)
 lead.call("ship_record", item=intake, kind="decision", source="user_chat", text="yes, build it")
 t, e = lead.call("ship_finish", item=intake, summary="planned")
 ok(t.startswith("SPEC PLANNED") and "3 parts" in t, "ship_finish ends SPEC PLANNED after a fresh yes", t)
@@ -239,7 +250,18 @@ if os.path.exists(dp) and os.path.exists(pp):
     ok("Global Constraints" in ptxt and "Test command: ./check.sh FILE WORD" in ptxt, "the plan file lists the Global Constraints")
 
 # ---------------------------------------------------------------- 3. P1 by a crew in 2 waves
-INVOKE = re.compile(r'- (\w+): "SHIP task packet (tk_[0-9A-Z]{20}) for task')
+# The same plan in a repository of its own: ship_next goes straight on to P2, and the parts
+# below are built by hand.
+INVOKE = re.compile(r"SHIP task packet (tk_[0-9A-Z]{20}) for task (\w+)")
+
+
+def nxt(lead, r, **kw):
+    t, e = lead.call("ship_next", project=r, spec=SPECPATH, **kw)
+    return {"action": "error", "raw": t} if e else json.loads(t)
+
+
+def packets(n):
+    return {task: pk for pk, task in INVOKE.findall(" ".join(i["message"] for i in n.get("invoke", [])))}
 
 
 def fake_builder(b, pk, files):
@@ -252,36 +274,31 @@ def fake_builder(b, pk, files):
     return packet, rep
 
 
-t, e = lead.call("ship_start", project=r, spec=SPECPATH)
-p1 = item_of(t)
-ok(not e and p1 and p1 != intake and "Spec part P1" in t, "ship_start(spec) starts P1", t)
-ok("ship_next" in t and "ship_wave" not in t and "AC1" in t and "T3" in t, "P1 starts with its criteria and tasks loaded and Next says ship_next", t)
-t, _ = lead.call("ship_wave", item=p1)
-pk = dict(INVOKE.findall(t))
-ok(set(pk) == {"T1", "T2"}, "wave 1 starts two Builders (T1 and T2)", t)
-b = MCP(r, "--role", "builder")
+r3 = mkrepo("crew", SPEC.replace(" [NEEDS CLARIFICATION: should d.txt end with a newline?]", ""), role=True, charter='{"schema":"ship.charter/1","team":{"parallel":"on"}}')
+crew = MCP(r3)
+t = plan_simple(crew, r3, PARTS)
+ok(t.startswith("SPEC PLANNED"), "the plan is accepted in a second repository", t)
+n = nxt(crew, r3)
+pk = packets(n)
+ok(set(pk) == {"T1", "T2"}, "wave 1 starts two Builders (T1 and T2)", str(n))
+b = MCP(r3, "--role", "builder")
 packet, rep = fake_builder(b, pk["T1"], {"a.txt": "alpha\n", "a2.txt": "alpha two\n"})
 ok("## Global constraints" in packet and "Test command: ./check.sh FILE WORD" in packet, "the Builder packet carries the Global constraints", packet)
 ok(re.search(r"docs/ship/spec-design\.md:\d+-\d+ \(Data model\)", packet) is not None, "the Builder packet names a design line range", packet)
 ok("a.txt contains the word alpha" in packet, "the Builder packet quotes the covered accept line", packet)
 ok("Report accepted for T1" in rep, "T1 reports", rep)
 fake_builder(b, pk["T2"], {"b.txt": "beta\n", "b2.txt": "beta two\n"})
-t, _ = lead.call("ship_wave", item=p1)
-ok("Wave 1 integrated" in t, "wave 1 integrates", t)
-pk2 = dict(INVOKE.findall(t))
-ok(set(pk2) == {"T3"}, "wave 2 starts T3 (depends on T1)", t)
-fake_builder(b, pk2["T3"], {"c.txt": "gamma\n", "c2.txt": "gamma two\n"})
-t, _ = lead.call("ship_wave", item=p1)
-ok("Applied the crew's work" in t, "the crew's work is applied", t)
+n = nxt(crew, r3)
+pk = packets(n)
+ok(set(pk) == {"T3"} and n["step"] == "P1 wave 2", "wave 1 integrates and wave 2 starts T3 (depends on T1)", str(n))
+fake_builder(b, pk["T3"], {"c.txt": "gamma\n", "c2.txt": "gamma two\n"})
+n = nxt(crew, r3)
+ok(open(os.path.join(r3, "a.txt")).read() + open(os.path.join(r3, "c.txt")).read() == "alpha\ngamma\n", "the crew's work is applied", str(n))
+ok(re.search(r"P1 (checked|verified): 6 files, 3 checks, committed to ship/spec", n["say"]) and n["step"].startswith("P2"), "P1 is finished and committed, and P2 is next", str(n))
 b.close()
-lead.call("ship_run", item=p1, criterion="all")
-t, _ = lead.call("ship_finish", item=p1, summary="first words by a crew", disclosures="none")
-ok(t.startswith("CHECKED") or t.startswith("VERIFIED"), "P1 finishes CHECKED (review off) or VERIFIED", t)
-ok("## " not in t and "# Handoff" not in t and "Full handoff: ship_status" in t and len(t) < 1600, "the result is the short resume pointer, not the full handoff", t)
-ok("ship_next" in t and "Next part: P2" in t and "ship_start" not in t, "the finish says Next part and ship_next (keep going)", t)
-lead.close()
+crew.close()
 
-# ---------------------------------------------------------------- P2 (solo, new session)
+# ---------------------------------------------------------------- P1 and P2 by hand
 def solo_part(lead, partid, writes, summary):
     t, e = lead.call("ship_start", project=r, **{"continue": True})
     it = item_of(t)
@@ -294,6 +311,17 @@ def solo_part(lead, partid, writes, summary):
     ok("pass" in t.lower(), f"{partid} GREEN", t)
     return it
 
+
+t, e = lead.call("ship_start", project=r, spec=SPECPATH)
+p1 = item_of(t)
+ok(not e and p1 and p1 != intake and "Spec part P1" in t, "ship_start(spec) starts P1", t)
+ok("ship_next" in t and "AC1" in t and "T3" in t, "P1 starts with its criteria and tasks loaded and Next says ship_next", t)
+ok(solo_part(lead, "P1", {"a.txt": "alpha\n", "b.txt": "beta\n", "c.txt": "gamma\n"}, "") == p1, "continue=true keeps P1's item")
+t, _ = lead.call("ship_finish", item=p1, summary="first words", disclosures="none")
+ok(t.startswith("CHECKED") or t.startswith("VERIFIED"), "P1 finishes CHECKED (review off) or VERIFIED", t)
+ok("## " not in t and "# Handoff" not in t and "Full handoff: ship_status" in t and len(t) < 1600, "the result is the short resume pointer, not the full handoff", t)
+ok("ship_next" in t and "Next part: P2" in t and "ship_start" not in t, "the finish says Next part and ship_next (keep going)", t)
+lead.close()
 
 lead = MCP(r)
 p2 = solo_part(lead, "P2", {"d.txt": "delta\n"}, "")
@@ -376,7 +404,7 @@ ok("Stop here" in t and "Start it now" not in t, "spec.pause_between_parts=true:
 lead.close()
 
 # ---------------------------------------------------------------- 9. ship_next on a planned spec
-r9 = mkrepo("next", SPEC8, role=True, charter='{"schema":"ship.charter/1","preset":"none"}')
+r9 = mkrepo("next", SPEC8, role=True, charter='{"schema":"ship.charter/1","preset":"none","team":{"parallel":"on"}}')
 lead = MCP(r9)
 t = plan_simple(lead, r9, parts8)
 ok(t.startswith("SPEC PLANNED") and "Spec health:" in t, "a second small spec is planned with its health line", t)
@@ -390,6 +418,7 @@ t2, e = lead.call("ship_next", project=r9, spec=SPECPATH, wait_s=1)
 ok(not e and '"action":"wait"' in t2.replace(" ", ""), "a second ship_next call waits and starts nothing", t2)
 lead.close()
 
+offers.done()
 print(f"{len(failed)} failed" if failed else "all checks passed")
 if not failed:
     shutil.rmtree(W, ignore_errors=True)

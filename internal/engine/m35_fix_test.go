@@ -10,17 +10,29 @@ import (
 	"github.com/iD024/ship/internal/spec"
 )
 
-// 0.3.5 fix: a client that can't send objects in an array may send each element, or the
+// A client that can't send objects in an array may send each element, or the
 // whole array, as a JSON string. Both decode; unknown fields are still refused.
-func TestM35StrictJSONAcceptsEncodedElements(t *testing.T) {
+func TestM35EncodedElementsAreAccepted(t *testing.T) {
+	t.Parallel()
+	decode := func(raw string) (got []spec.DoneCheck, err error) {
+		elems, err := elementsOf(json.RawMessage(raw))
+		for _, el := range elems {
+			var d spec.DoneCheck
+			if err == nil {
+				err = decodeStrict(el, &d)
+			}
+			got = append(got, d)
+		}
+		return got, err
+	}
 	want := []spec.DoneCheck{{Name: "test", Command: "flutter test"}, {Name: "lint", Command: "flutter analyze"}}
 	for _, raw := range []string{
 		`[{"name":"test","command":"flutter test"},{"name":"lint","command":"flutter analyze"}]`,
 		`["{\"name\":\"test\",\"command\":\"flutter test\"}","{\"name\":\"lint\",\"command\":\"flutter analyze\"}"]`,
 		`"[{\"name\":\"test\",\"command\":\"flutter test\"},{\"name\":\"lint\",\"command\":\"flutter analyze\"}]"`,
 	} {
-		var got []spec.DoneCheck
-		if err := strictJSON(json.RawMessage(raw), &got); err != nil {
+		got, err := decode(raw)
+		if err != nil {
 			t.Fatalf("%s: %v", raw, err)
 		}
 		if len(got) != 2 || got[0] != want[0] || got[1] != want[1] {
@@ -28,17 +40,17 @@ func TestM35StrictJSONAcceptsEncodedElements(t *testing.T) {
 		}
 	}
 	for _, raw := range []string{`["{\"name\":\"t\",\"command\":\"x\",\"bogus\":1}"]`, `[true]`, `"not json"`} {
-		var got []spec.DoneCheck
-		if err := strictJSON(json.RawMessage(raw), &got); err == nil {
+		if got, err := decode(raw); err == nil {
 			t.Fatalf("%s: accepted %+v", raw, got)
 		}
 	}
 }
 
-// 0.3.5 fix: `ship record` run through ship_run was refused because the MCP session
+// `ship record` run through ship_run was refused because the MCP session
 // held the item's lease. ship_run now hands its session to the command
 // (SHIP_SESSION), and a CLI with that session writes as the same holder.
 func TestM35RunHandsItsSessionToTheCommand(t *testing.T) {
+	t.Parallel()
 	repo, home := fixture(t), t.TempDir()
 	e := newEngine(t, home)
 	item := start(t, e, repo, "build", "routine")
@@ -64,10 +76,11 @@ func TestM35RunHandsItsSessionToTheCommand(t *testing.T) {
 	}
 }
 
-// 0.3.5 fix: a Builder whose check writes tool output (.dart_tool/, build/) and a
+// A Builder whose check writes tool output (.dart_tool/, build/) and a
 // lockfile is accepted: the output is ignored, and the lockfile belongs to the task
 // that writes its manifest. Another task's stray lockfile is still refused.
 func TestM35BuilderReportIgnoresToolOutput(t *testing.T) {
+	t.Parallel()
 	repo, home := crewRepo(t), t.TempDir()
 	e := newEngine(t, home)
 	item := start(t, e, repo, "build", "standard")
@@ -86,7 +99,7 @@ func TestM35BuilderReportIgnoresToolOutput(t *testing.T) {
 		}
 	}
 	p := pk["t1"]
-	wt := taskWorktree(repo, item, "t1")
+	wt := TW(e, repo, item, "t1")
 	b.BuilderPacket(ctx, p)
 	b.BuilderRun(ctx, BuilderRunInput{Packet: p, Criterion: "AC1", Purpose: "red"})
 	b.BuilderWrite(ctx, p, "pubspec.yaml", "name: app\n")
@@ -104,7 +117,7 @@ func TestM35BuilderReportIgnoresToolOutput(t *testing.T) {
 	}
 
 	p = pk["t2"]
-	wt = taskWorktree(repo, item, "t2")
+	wt = TW(e, repo, item, "t2")
 	b.BuilderPacket(ctx, p)
 	b.BuilderRun(ctx, BuilderRunInput{Packet: p, Criterion: "AC2", Purpose: "red"})
 	b.BuilderWrite(ctx, p, "b.txt", "beta\n")
@@ -116,10 +129,11 @@ func TestM35BuilderReportIgnoresToolOutput(t *testing.T) {
 	}
 }
 
-// 0.3.5 fix: on ship-bench, ship_start(spec) said "3/3 parts done, verified" after a
+// On ship-bench, ship_start(spec) said "3/3 parts done, verified" after a
 // commit had deleted the app, and the Lead told the user it was built. A complete spec
 // whose files are gone from the checkout says so and names the commit that removed them.
 func TestM35CompleteSpecNoticesDeletedCode(t *testing.T) {
+	t.Parallel()
 	repo := specRepo(t)
 	e := newEngine(t, t.TempDir())
 	planned(t, e, repo, true)
@@ -159,17 +173,18 @@ func TestM35CompleteSpecNoticesDeletedCode(t *testing.T) {
 // refused before it wrote real JSON. The examples SHIP shows are valid JSON that the
 // engine accepts as they are.
 func TestM35IntakeExamplesAreValidJSON(t *testing.T) {
-	s := &State{SpecSrc: &specSource{Bytes: 1000}}
-	for name, text := range map[string]string{"next": intakeNext(s), "format": spec.Format} {
-		i := strings.Index(text, `parts=[`)
+	t.Parallel()
+	_, briefing := specIntake(t, newEngine(t, t.TempDir()), specRepo(t))
+	for name, text := range map[string]string{"briefing": briefing, "format": spec.Format} {
+		i := strings.Index(text, `{"parts":[`)
 		if i < 0 {
-			t.Fatalf("%s: no parts example:\n%s", name, text)
+			t.Fatalf("%s: no example of a plan:\n%s", name, text)
 		}
-		var parts []spec.Part
-		d := json.NewDecoder(strings.NewReader(text[i+len("parts="):]))
+		var p spec.Plan
+		d := json.NewDecoder(strings.NewReader(text[i:]))
 		d.DisallowUnknownFields()
-		if err := d.Decode(&parts); err != nil || len(parts) != 1 || len(parts[0].Tasks) != 1 || len(parts[0].Tasks[0].Criteria) != 1 {
-			t.Fatalf("%s: example isn't valid JSON for spec.Part (%v):\n%s", name, err, text)
+		if err := d.Decode(&p); err != nil || len(p.Parts) != 1 || len(p.Parts[0].Tasks) != 1 || len(p.Parts[0].Tasks[0].Criteria) != 1 {
+			t.Fatalf("%s: example isn't valid JSON for spec.Plan (%v):\n%s", name, err, text)
 		}
 	}
 }
@@ -177,13 +192,14 @@ func TestM35IntakeExamplesAreValidJSON(t *testing.T) {
 // A refusal for arguments that arrived as bare strings or true says the call's JSON was
 // malformed, instead of only quoting Go's decoder.
 func TestM35MalformedSpecArgsSayWhy(t *testing.T) {
+	t.Parallel()
 	repo := specRepo(t)
 	e := newEngine(t, t.TempDir())
 	item, _ := specIntake(t, e, repo)
 	for _, raw := range []string{`["{command:","name:","npm test","}"]`, `[true]`} {
-		_, err := e.Record(ctx, RecordInput{Item: item, Kind: "spec", DoneChecks: json.RawMessage(raw)})
-		if err == nil || !strings.Contains(err.Error(), "not JSON objects") {
-			t.Fatalf("%s: %v", raw, err)
+		out, err := e.Record(ctx, RecordInput{Item: item, Kind: "spec", DoneChecks: json.RawMessage(raw)})
+		if err != nil || !strings.HasPrefix(out, "NOT RECORDED") || !strings.Contains(out, "not JSON objects") {
+			t.Fatalf("%s: %v %s", raw, err, out)
 		}
 	}
 }
@@ -191,6 +207,7 @@ func TestM35MalformedSpecArgsSayWhy(t *testing.T) {
 // The intake records its design before it asks, so the one message the user sees shows
 // the proposed design and plan with the questions, and "just build it" can be the yes.
 func TestM35IntakeAsksWithTheProposedDesign(t *testing.T) {
+	t.Parallel()
 	repo := specRepo(t)
 	e := newEngine(t, t.TempDir())
 	item, _ := specIntake(t, e, repo)
@@ -222,6 +239,7 @@ func TestM35IntakeAsksWithTheProposedDesign(t *testing.T) {
 // whose session is gone is closed and a new one starts; one with a plan, or one held by
 // this session, is resumed.
 func TestM35StaleEmptyIntakeIsReplaced(t *testing.T) {
+	t.Parallel()
 	repo := specRepo(t)
 	home := t.TempDir()
 	old := newEngine(t, home)
@@ -271,6 +289,7 @@ func expire(t *testing.T, e *Engine, item string) {
 // replanned with parts P4–P6, because a kept id kept its finished item. A replan while the
 // built files are gone is a fresh plan: earlier parts don't carry over, ids restart at P1.
 func TestM35ReplanAfterDeletedCodeStartsFresh(t *testing.T) {
+	t.Parallel()
 	repo := specRepo(t)
 	e := newEngine(t, t.TempDir())
 	planned(t, e, repo, true)
@@ -309,24 +328,24 @@ func TestM35ReplanAfterDeletedCodeStartsFresh(t *testing.T) {
 // 0.3.5 fix (third ship-bench run): every check ran ./gradlew, which didn't exist, and
 // Builders can't make it (they write text files only: no generator commands, no binary
 // wrapper jar, no executable bit). The Builder's RED was a "command not found", and the
-// Lead dropped the crew. ship_wave now refuses to start until the checks' scripts exist
+// Lead dropped the crew. ship_next now asks before it starts them until the checks' scripts exist
 // and are executable, and says how to make them.
 func TestM35WaveNeedsTheChecksScripts(t *testing.T) {
+	t.Parallel()
 	repo := crewRepoWithRole(t)
 	crit := []Criterion{{ID: "AC1", Expect: "a.txt says alpha", Check: "./gradlew :app:testDebugUnitTest --tests A", ExpectRed: true}, crewCriteria()[1]}
 	tasks := []Task{{ID: "t1", Title: "Alpha", Criteria: []string{"AC1"}, Writes: []string{"a.txt", "gradlew"}}, crewTasks()[1]}
 	f := newCrew(t, repo, crit, tasks)
-	_, err := f.e.Wave(ctx, WaveInput{Item: f.item})
-	if err == nil || !strings.Contains(err.Error(), "./gradlew") || !strings.Contains(err.Error(), "gradle wrapper") {
-		t.Fatalf("want a refusal naming ./gradlew: %v", err)
+	if r := f.next(t, NextInput{}); r.Action != "ask" || !strings.Contains(r.Ask, "./gradlew") || !strings.Contains(r.Ask, "gradle wrapper") {
+		t.Fatalf("want an ask naming ./gradlew: %+v", r)
 	}
 	write(t, repo, "gradlew", "#!/bin/sh\nexec ./check.sh a.txt alpha\n") // not executable yet
-	if _, err := f.e.Wave(ctx, WaveInput{Item: f.item}); err == nil || !strings.Contains(err.Error(), "not executable") {
-		t.Fatalf("non-executable script: %v", err)
+	if r := f.next(t, NextInput{}); r.Action != "ask" || !strings.Contains(r.Ask, "not executable") {
+		t.Fatalf("non-executable script: %+v", r)
 	}
 	sh(t, repo, "chmod +x gradlew")
-	if out := f.wave(t, WaveInput{}); !strings.Contains(out, "Wave 1 of 1 started") {
-		t.Fatalf("%s", out)
+	if pk := invoked(t, f.next(t, NextInput{})); len(pk) != 2 {
+		t.Fatalf("%v", pk)
 	}
 }
 
@@ -334,6 +353,7 @@ func TestM35WaveNeedsTheChecksScripts(t *testing.T) {
 // older plan whose code had been deleted, and refused P7 for 9 missing test files. Only
 // parts of the current plan are guarded.
 func TestM35GuardOnlyCurrentPlanParts(t *testing.T) {
+	t.Parallel()
 	repo := specRepo(t)
 	e := newEngine(t, t.TempDir())
 	planned(t, e, repo, true)
@@ -362,22 +382,5 @@ func TestM35GuardOnlyCurrentPlanParts(t *testing.T) {
 	p4 := reItem.FindString(c)
 	if res := verifyPart(t, e, p4); res.Status != StVerified && res.Status != StChecked {
 		t.Fatalf("P4 refused for a part of the old plan: %+v", res.Missing)
-	}
-}
-
-// 0.3.5 fix (ship-bench P4 and P7): both parts lost their crew because the first task
-// needed a command (gradle wrapper, flutter create, removing leftovers) that Builders
-// can't run, and the Lead's only way out was solo=true, which takes the whole part. The
-// crew's start line says that setup is the Lead's, before ship_wave.
-func TestM35CrewStartSaysSetupIsTheLeads(t *testing.T) {
-	f := newCrew(t, crewRepoWithRole(t), crewCriteria(), crewTasks())
-	for _, c := range crewCriteria() {
-		run(t, f.e, f.item, c.Check, "red", c.ID)
-	}
-	n := NextAction(f.state(t), policyOf(t, f.repo), "")
-	for _, want := range []string{"start the crew: ship_wave", "flutter create", "before ship_wave", "solo"} {
-		if !strings.Contains(n, want) {
-			t.Fatalf("missing %q in:\n%s", want, n)
-		}
 	}
 }

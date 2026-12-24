@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"os/exec"
-	"slices"
 	"strings"
 	"time"
 
@@ -52,6 +51,10 @@ func nextAction(s *State, c policy.Charter, snap string) string {
 		return "The spec is planned. Call ship_next(project=" + s.Root + ", spec=" + s.Spec + ")."
 	case Terminal(s.Status) && s.SpecRole == "part" && (s.Status == StVerified || s.Status == StChecked):
 		return partTerminalNext(s, c)
+	case s.restarted():
+		return "The owner asked to start " + s.SpecPart + " again: call ship_next(project=" + s.Root + ", spec=" + s.Spec + ")."
+	case s.SpecRole == "part" && s.Status == StCancelled:
+		return s.SpecPart + " was cancelled. When the owner wants it built again: " + chatCall(s.Item, "restart") + ", then call ship_next."
 	case Terminal(s.Status):
 		next := "Nothing: the item is " + s.Status + ". Start a new item for new work."
 		if (s.Status == StVerified || s.Status == StChecked) && (s.Mode == "build" || s.Mode == "debug") {
@@ -59,13 +62,13 @@ func nextAction(s *State, c policy.Charter, snap string) string {
 		}
 		return next
 	case s.PolicyPending && !readOnly(s.Mode):
-		return policyMessage(s.Item)
+		return policyMessage(s)
 	case allCutOff(s, ""):
 		return "A command was cut off when its SHIP server stopped. SHIP cleans it up on the next ship_finish or ship_next; rerun the command if you still need its result."
 	case len(s.Open) > 0:
 		return "A command is unresolved. Wait for it or resume after interruption."
 	case reviewCurrent(s, c, snap):
-		return fmt.Sprintf("Waiting for the user's review: they run `ship decide %s review-accept` (or ask for changes).", s.Item)
+		return acceptNext(s, c, snap)
 	}
 	if b := s.OpenBlockers(); len(b) > 0 {
 		return "Blocked: " + b[len(b)-1].Text + " Resolve it (or ask the user), then ship_record(kind=unblock)."
@@ -87,7 +90,7 @@ func nextAction(s *State, c policy.Charter, snap string) string {
 		if s.Mode != "build" {
 			return record + " Debug: AC1 is the reproduction."
 		}
-		// M2.7: one design ask, then criteria. The test runs showed the design question
+		// One design ask, then criteria. The test runs showed the design question
 		// asked twice around a status lookup; the next action now matches the skill.
 		if s.SpecRole == "part" {
 			return record + " Take them from the part's acceptance lines and tasks (Spec part section above). The spec, the design and the user's answers are the design: don't ask again; ask only about a question marked OPEN."
@@ -97,7 +100,7 @@ func nextAction(s *State, c policy.Charter, snap string) string {
 		}
 		return "If a design choice is open, show one short proposal in chat and end your turn; don't call ship_status while you wait. When the user agrees, record their exact words with ship_record(kind=decision, source=user_chat, text=…), then the criteria. If the request is already specific (or the user said \"just build it\"), state your assumptions and " + strings.ToLower(record[:1]) + record[1:]
 	}
-	// 0.3.7: a part the Conductor drives (it has conduct steps) moves on only through
+	// A part the Conductor drives (it has conduct steps) moves on only through
 	// ship_next, never a hand-made finish: after an ask the owner's words go there too.
 	if s.SpecRole == "part" && s.LastStep != nil {
 		n := "Call ship_next(project=" + s.Root + ", spec=" + s.Spec + "): the engine runs the part's checks, fixes and commit."
@@ -161,7 +164,7 @@ func reviewNext(s *State, c policy.Charter, snap, prefix string) string {
 	case "owner_question":
 		return prefix + capitalize(r.describe()) + ". Don't start a fix round: call ship_finish, which hands these questions to the owner (READY FOR REVIEW)."
 	case "fail", "disputed":
-		return prefix + capitalize(r.describe()) + fmt.Sprintf(". Fix the blocking findings, then call ship_review_request again: it reruns stale checks and the next Reviewer sees only what changed. To contest or escalate a finding, ship_record(kind=finding). Only the owner can dismiss one: `ship decide %s dismiss-finding <ID> --reason \"…\"`.", s.Item)
+		return prefix + capitalize(r.describe()) + fmt.Sprintf(". Fix the blocking findings, then call ship_review_request again: it reruns stale checks and the next Reviewer sees only what changed. To contest or escalate a finding, ship_record(kind=finding). Only the owner can dismiss one: %s.", dismissOffer(s, r))
 	case "timed_out":
 		return prefix + capitalize(r.describe()) + ". Request it again once (ship_review_request); if it times out again, finish and let the owner review."
 	}
@@ -209,7 +212,7 @@ func designNext(s *State, snap string) string {
 	}
 	if designApproval(s, snap) == "" {
 		if s.Risk == "sensitive" {
-			return fmt.Sprintf("Design review passed. Ask the owner to approve in a terminal: `ship decide %s approve-design --reason \"…\"`, then call ship_finish.", s.Item)
+			return fmt.Sprintf("Design review passed. Ask the owner to approve in a terminal: %s, then call ship_finish.", offer(s, policy.Charter{}, snap, "approve-design", ""))
 		}
 		return "Design review passed. Show the owner the design and the review result and ask for approval; record their exact words with ship_record(kind=design_approval, source=user_chat), then call ship_finish."
 	}
@@ -221,6 +224,11 @@ func critLine(s *State, c policy.Charter, cr Criterion, snap string) string {
 	red := "RED –"
 	if st.red != nil {
 		red = "RED ✓"
+		if st.red.Derived != "" {
+			red = "RED derived"
+		}
+	} else if strings.HasPrefix(proofNote(s, cr, st), "weak proof") {
+		red = "RED weak"
 	} else if !cr.ExpectRed {
 		red = "RED n/a"
 	} else if s.Waived("red:"+cr.ID, "") != nil {
@@ -272,7 +280,7 @@ func RenderBriefing(s *State, c policy.Charter, snap string, extra []string) str
 		snap, _ = latest(s)
 	}
 	var b strings.Builder
-	// M2.7: stable lines first (repo, guard, charter, skills), then the item's state.
+	// Stable lines first (repo, guard, charter, skills), then the item's state.
 	fmt.Fprintf(&b, "SHIP item %s — %s / %s — %s\n", s.Item, s.Mode, s.Risk, displayedStatus(s, c, snap))
 	fmt.Fprintf(&b, "Repo: %s\n", s.Root)
 	b.WriteString(guardText(s) + "\n")
@@ -346,7 +354,7 @@ func RenderBriefing(s *State, c policy.Charter, snap string, extra []string) str
 		r := s.Runs[n-1]
 		fmt.Fprintf(&b, "Last run: %s %s `%s` → %s (%s, %s ago)\n", r.ID, r.Purpose, clip(r.Command, 80), r.Verdict, testCount(r.Tests), s.Now.Sub(r.Started).Round(time.Minute))
 	}
-	fmt.Fprintf(&b, "Runs used: %d of %d\n", len(s.Runs), s.runLimit(c.Budgets.MaxRuns))
+	fmt.Fprintf(&b, "Runs used: %d of %d\n", s.ran(), s.runLimit(c.Budgets.MaxRuns))
 	if d := latestUserDecision(s); d != nil && !readOnly(s.Mode) {
 		fmt.Fprintf(&b, "Latest user decision: %s\n", clip(d.Text, 200))
 	}
@@ -406,7 +414,9 @@ func renderHandoffAt(s *State, c policy.Charter, snap, tree string) string {
 			cps = append(cps, fmt.Sprintf("RED %s (%s)", r.Criterion, r.ID))
 		}
 		if r.Purpose == "green" && evidence.IsPass(r) {
-			cps = append(cps, fmt.Sprintf("GREEN %s (%s)", r.Criterion, r.ID))
+			for _, id := range provenWith(s, r) {
+				cps = append(cps, fmt.Sprintf("GREEN %s (%s)", id, r.ID))
+			}
 		}
 	}
 	if len(cps) == 0 {
@@ -438,10 +448,16 @@ func renderHandoffAt(s *State, c policy.Charter, snap, tree string) string {
 			fmt.Fprintf(&b, "- %s %s\n", p.ID, p.Title)
 		}
 	}
+	b.WriteString(soloNote(s))
+	if who := s.builtBy(); who != "" {
+		fmt.Fprintf(&b, "Built by: %s.\n", who)
+	}
 	b.WriteString(crewBlock(s))
 
 	b.WriteString("\n## 4. What changed, and what is not saved\n")
-	if files, err := snapshot.ChangedFiles(context.Background(), s.Root, s.BaseTree, tree); err != nil {
+	if s.SpecReady != nil && s.SpecReady.Git { // planned before the folder had git
+		b.WriteString("No file changes: this item planned the build.\n")
+	} else if files, err := snapshot.ChangedFiles(context.Background(), s.Root, s.BaseTree, tree); err != nil {
 		fmt.Fprintf(&b, "Could not read changed files: %v\n", err)
 	} else if len(files) > 0 {
 		fmt.Fprintf(&b, "Changed since the item started: %s\n", strings.Join(firstN(files, 20), ", "))
@@ -454,13 +470,16 @@ func renderHandoffAt(s *State, c policy.Charter, snap, tree string) string {
 	for _, cr := range s.Criteria {
 		b.WriteString(critLine(s, c, cr, snap) + "\n")
 	}
+	if s.Accepted != nil && finished(s) {
+		b.WriteString("The owner's review: " + s.Accepted.String() + ".\n")
+	}
 	if f := s.LastFinish; f != nil {
 		fmt.Fprintf(&b, "Last finish attempt on %s (historical):\n", f.Snapshot)
 		for _, p := range f.Proof {
-			fmt.Fprintf(&b, "- %s\n", clip(p, 300))
+			fmt.Fprintf(&b, "- %s\n", clipText(p, 300))
 		}
 		for _, m := range f.Missing {
-			fmt.Fprintf(&b, "- NOT PROVEN: %s\n", clip(m, 300))
+			fmt.Fprintf(&b, "- NOT PROVEN: %s\n", clipText(m, 300))
 		}
 	}
 	if len(s.Criteria) == 0 && s.LastFinish == nil {
@@ -477,7 +496,7 @@ func renderHandoffAt(s *State, c policy.Charter, snap, tree string) string {
 		q++
 	}
 	if reviewCurrent(s, c, snap) {
-		fmt.Fprintf(&b, "- Review needed: `ship decide %s review-accept`\n", s.Item)
+		fmt.Fprintf(&b, "- Review needed: %s\n", offer(s, c, snap, "review-accept", ""))
 		q++
 	}
 	for _, target := range []string{"code", "design"} {
@@ -488,7 +507,7 @@ func renderHandoffAt(s *State, c policy.Charter, snap, tree string) string {
 			}
 		} else if r.Status == "owner_question" {
 			for _, f := range r.Blocking {
-				fmt.Fprintf(&b, "- Question for the owner (low-confidence %s) %s: %s (%s:%d). Dismiss it (`ship decide %s dismiss-finding %s`) or ask for a fix.\n", f.Severity, f.ID, clip(f.Title, 160), f.File, f.Line, s.Item, f.ID)
+				fmt.Fprintf(&b, "- Question for the owner (low-confidence %s) %s: %s (%s:%d). Dismiss it (%s) or ask for a fix.\n", f.Severity, f.ID, clip(f.Title, 160), f.File, f.Line, cmpOr(offer(s, c, snap, "dismiss-finding", f.ID), "in a terminal"))
 				q++
 			}
 		}
@@ -555,17 +574,26 @@ func guardText(s *State) string {
 	return "Guard: OFF (checked mode: the engine enforces its gates through ship_* tools). Run every build/test command with ship_run, never in the terminal."
 }
 
-// crewNext is the next action while a crew item's work isn't in the checkout yet, or
-// right after it landed; "" when the ordinary rules apply (no crew, solo, or proven).
+// crewNext is the next action while a crew's work isn't in the checkout yet, or right after
+// it landed; "" when the ordinary rules apply (no crew, solo, or proven).
 func crewNext(s *State, c policy.Charter, snap string) string {
-	if !s.CrewPlanned || s.Crew != nil && s.Crew.Solo != "" {
+	cr := s.Crew
+	if s.oldCrewOut() {
+		return "The Builders' work isn't in your checkout yet: " + takeOverCall(s) + "."
+	}
+	if s.leadBuilds() || cr != nil && cr.Solo != "" || s.SpecRole != "part" && cr == nil || !s.CrewPlanned {
 		return ""
 	}
-	cr := s.Crew
-	if cr != nil && cr.Apply != nil {
-		if !cr.Apply.Applied {
-			return fmt.Sprintf("The crew's work is held on branch %s (%s). Tell the user: they merge it themselves, or put those files back and run `ship decide %s apply-integration`.", cr.Apply.Branch, cr.Apply.Reason, s.Item)
+	held := cr != nil && cr.Apply != nil && !cr.Apply.Applied
+	if s.mixed() && !held {
+		if n, _ := s.turn(); n > 0 {
+			return "Call ship_next(project): the engine hands out each wave, to Builders or to you, and runs the checks and the commit itself."
 		}
+	}
+	if held {
+		return fmt.Sprintf("The crew's work is held on branch %s (%s). Tell the user: they merge it themselves, or put those files back and run %s.", cr.Apply.Branch, cr.Apply.Reason, offer(s, c, snap, "apply-integration", ""))
+	}
+	if cr != nil && cr.Apply != nil {
 		for _, k := range s.Criteria {
 			if st := statusOf(s, k, snap, c.EnvKeys); st.current == nil && !st.needsRed(s, k) {
 				return "The crew's work is applied to your checkout: prove it there with ship_run(criterion=all, purpose=green), then fix anything that fails in your checkout."
@@ -576,44 +604,18 @@ func crewNext(s *State, c policy.Charter, snap string) string {
 	own := map[string]bool{}
 	for _, t := range s.Tasks {
 		for _, id := range t.Criteria {
-			own[id] = true
-		}
-	}
-	var lead []string
-	for _, t := range s.Tasks {
-		if t.LeadFirst {
-			lead = append(lead, t.ID)
+			own[id] = !t.LeadFirst // the Lead proves a lead-first task's in the checkout
 		}
 	}
 	for _, k := range s.Criteria {
-		if own[k.ID] && !slices.Contains(leadOwned(s), k.ID) {
+		if own[k.ID] {
 			continue
 		}
 		if st := statusOf(s, k, snap, c.EnvKeys); st.needsRed(s, k) {
 			return fmt.Sprintf("Before the crew starts, write the failing test for %s (%s) in your checkout and run `%s` with ship_run(purpose=red, criterion=%s).", k.ID, k.Expect, k.Check, k.ID)
 		}
 	}
-	if s.SpecRole == "part" {
-		return "Call ship_next(project): the engine runs setup, the Builders' waves, the checks and the commit itself."
-	}
-	if cr == nil || len(cr.Waves) == 0 {
-		if len(lead) > 0 {
-			return fmt.Sprintf("Do the lead-first task(s) %s in your checkout first (dependency changes), then start the crew: ship_wave(item=%s).", strings.Join(lead, ", "), s.Item)
-		}
-		return fmt.Sprintf("Setup a task needs that runs a command (flutter create, gradle wrapper, npm install, removing leftover files) is yours: do it with ship_run before ship_wave, since Builders only write their task's files. Then start the crew: ship_wave(item=%s). Send each Builder its message, then wait for their replies. solo=true hands you the whole item, not one task: only when Builders truly can't work.", s.Item)
-	}
-	return fmt.Sprintf("The crew is working: wait for the Builders' replies, then call ship_wave(item=%s).", s.Item)
-}
-
-// leadOwned are the criteria of lead-first tasks, which the Lead proves in the checkout.
-func leadOwned(s *State) []string {
-	var out []string
-	for _, t := range s.Tasks {
-		if t.LeadFirst {
-			out = append(out, t.Criteria...)
-		}
-	}
-	return out
+	return "Call ship_next(project): the engine runs setup, the Builders' waves, the checks and the commit itself."
 }
 
 // crewBlock is the handoff's view of a crew: where it stands and each task's state.
@@ -624,11 +626,23 @@ func crewBlock(s *State) string {
 	var b strings.Builder
 	c := s.Crew
 	switch {
+	case (s.leadBuilds() || s.SpecRole != "part") && (c == nil || len(c.Waves) == 0):
+		return "" // the Lead builds it: a part's "Built by" line says so
+	case s.mixed():
+		if n, by := s.turn(); n > 0 && (c == nil || c.Apply == nil || c.Apply.Applied) {
+			fmt.Fprintf(&b, "Waves: %d of %d is next or running, by %s.\n", n, len(s.PartBuilder.Waves), map[string]string{byLead: "the Lead", byBuilders: "Builders"}[by])
+			break
+		}
+		if c != nil && c.Apply != nil && !c.Apply.Applied {
+			fmt.Fprintf(&b, "Crew: work held on branch %s (%s).\n", c.Apply.Branch, c.Apply.Reason)
+			break
+		}
+		b.WriteString("Waves: all built; their work is in the checkout.\n")
 	case !s.CrewPlanned:
 		fmt.Fprintf(&b, "Crew: not used (%s); the Lead builds the tasks in order.\n", orUnknown(s.CrewWhy))
 		return b.String()
 	case c == nil || len(c.Waves) == 0:
-		b.WriteString("Crew: planned, not started (ship_wave).\n")
+		b.WriteString("Crew: planned, not started.\n")
 		return b.String()
 	case c.Solo != "":
 		fmt.Fprintf(&b, "Crew: stopped (%s); the Lead builds what's left.\n", c.Solo)
@@ -641,9 +655,17 @@ func crewBlock(s *State) string {
 		fmt.Fprintf(&b, "Crew: wave %d of %d running.\n", len(c.Waves), plan)
 	}
 	for _, t := range s.Tasks {
-		a := c.Latest(t.ID)
+		var a *TaskAttempt
+		if c != nil {
+			a = c.Latest(t.ID)
+		}
 		state := "not started"
 		switch {
+		case s.leadTask(t.ID) && (a == nil || a.Wave == 0):
+			state = "the Lead's"
+			if s.Issued["done:"+t.ID] {
+				state += ", done"
+			}
 		case t.LeadFirst:
 			state = "lead-first (the Lead's)"
 		case a == nil:
@@ -651,6 +673,10 @@ func crewBlock(s *State) string {
 			state = fmt.Sprintf("reported, attempt %d (%s)", a.Attempt, listFiles(a.Report.Files, 6))
 		case a.Superseded != "":
 			state = fmt.Sprintf("attempt %d stopped (%s)", a.Attempt, a.Superseded)
+		case a.HandIn != nil:
+			state = fmt.Sprintf("attempt %d is built, but SHIP couldn't take its files: %s", a.Attempt, clip(a.HandIn.Error, 300))
+		case a.Claimed.IsZero():
+			state = fmt.Sprintf("attempt %d open (%s, not started yet)", a.Attempt, a.Packet)
 		default:
 			state = fmt.Sprintf("attempt %d open (%s, due %s)", a.Attempt, a.Packet, a.Deadline.Local().Format("15:04"))
 		}

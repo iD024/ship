@@ -79,6 +79,7 @@ func reviewer(e *Engine) *Engine {
 var missedCaller = Finding{Severity: "P1", Title: "Total still subtracts Discount as an amount", Impact: "Total(200) charges 185 instead of 170", File: "total.go", Line: 4, Quote: "return price - Discount(price)"}
 
 func TestReviewPacketShowsChangeAndCallers(t *testing.T) {
+	t.Parallel()
 	e, item, _ := provenStandard(t, "standard")
 	pk := requestReview(t, e, item, "")
 	txt, err := reviewer(e).ReviewPacketText(ctx, pk)
@@ -106,6 +107,7 @@ func TestReviewPacketShowsChangeAndCallers(t *testing.T) {
 }
 
 func TestStandardReviewPassVerifies(t *testing.T) {
+	t.Parallel()
 	e, item, _ := provenStandard(t, "standard")
 	if r := finish(t, e, item); r.Status != StReadyForReview {
 		t.Fatalf("without a review standard work waits for the owner: %+v", r)
@@ -122,6 +124,7 @@ func TestStandardReviewPassVerifies(t *testing.T) {
 
 // Exit test: the missed caller is caught and the item can't verify until fixed and re-reviewed.
 func TestMissedCallerBlocksUntilFixedAndReReviewed(t *testing.T) {
+	t.Parallel()
 	e, item, repo := provenStandard(t, "standard")
 	pk := requestReview(t, e, item, "")
 	out, err := reviewer(e).Report(ctx, ReportInput{Packet: pk, Verdict: "fail", Summary: "Caller not updated.", Findings: []Finding{missedCaller}})
@@ -155,6 +158,7 @@ func TestMissedCallerBlocksUntilFixedAndReReviewed(t *testing.T) {
 }
 
 func TestOwnerDismissalOverrulesFinding(t *testing.T) {
+	t.Parallel()
 	e, item, _ := provenStandard(t, "standard")
 	pk := requestReview(t, e, item, "")
 	reviewer(e).Report(ctx, ReportInput{Packet: pk, Verdict: "fail", Summary: "x", Findings: []Finding{missedCaller}})
@@ -170,6 +174,7 @@ func TestOwnerDismissalOverrulesFinding(t *testing.T) {
 }
 
 func TestReportRejections(t *testing.T) {
+	t.Parallel()
 	e, item, repo := provenStandard(t, "standard")
 	rv := reviewer(e)
 	pk := requestReview(t, e, item, "")
@@ -219,6 +224,7 @@ func TestReportRejections(t *testing.T) {
 }
 
 func TestCitationsDisputeAndCorrection(t *testing.T) {
+	t.Parallel()
 	e, item, _ := provenStandard(t, "standard")
 	rv := reviewer(e)
 	pk := requestReview(t, e, item, "")
@@ -267,6 +273,7 @@ func mustTree(t *testing.T, e *Engine, item string) string {
 
 // Exit test: a timed-out reviewer can't clear the gate, and a late report is no verdict.
 func TestTimedOutReviewCannotClear(t *testing.T) {
+	t.Parallel()
 	e, item, _ := provenStandard(t, "sensitive")
 	pk := requestReview(t, e, item, "")
 	now := time.Now().Add(ReviewDeadline + time.Minute)
@@ -283,6 +290,7 @@ func TestTimedOutReviewCannotClear(t *testing.T) {
 }
 
 func TestSensitiveNeedsReviewThenOwner(t *testing.T) {
+	t.Parallel()
 	e, item, _ := provenStandard(t, "sensitive")
 	requireMissing(t, finish(t, e, item), "independent review")
 	pk := requestReview(t, e, item, "")
@@ -303,6 +311,7 @@ func TestSensitiveNeedsReviewThenOwner(t *testing.T) {
 
 // Exit test: a sensitive path touched mid-task raises risk and adds the review requirement.
 func TestRiskRaisedByPathAddsReview(t *testing.T) {
+	t.Parallel()
 	e, item, repo := provenStandard(t, "routine")
 	write(t, repo, "auth/session.go", "package auth\n")
 	r := finish(t, e, item)
@@ -314,6 +323,7 @@ func TestRiskRaisedByPathAddsReview(t *testing.T) {
 }
 
 func TestReviewFailAfterFinishCancelsPendingOwnerReview(t *testing.T) {
+	t.Parallel()
 	e, item, _ := provenStandard(t, "standard")
 	if r := finish(t, e, item); r.Status != StReadyForReview {
 		t.Fatal(r)
@@ -327,6 +337,7 @@ func TestReviewFailAfterFinishCancelsPendingOwnerReview(t *testing.T) {
 
 // The Reviewer appends without the lease and never fences the Lead.
 func TestReviewerDoesNotFenceLead(t *testing.T) {
+	t.Parallel()
 	e, item, repo := provenStandard(t, "standard")
 	pk := requestReview(t, e, item, "")
 	if _, err := reviewer(e).Report(ctx, ReportInput{Packet: pk, Verdict: "pass", Summary: "x"}); err != nil {
@@ -339,6 +350,7 @@ func TestReviewerDoesNotFenceLead(t *testing.T) {
 }
 
 func TestPacketTamperingDetected(t *testing.T) {
+	t.Parallel()
 	e, item, _ := provenStandard(t, "standard")
 	pk := requestReview(t, e, item, "")
 	m, _ := filepath.Glob(filepath.Join(e.Home, "projects", "*", "packets", pk+".json"))
@@ -350,6 +362,7 @@ func TestPacketTamperingDetected(t *testing.T) {
 }
 
 func TestReviewRoundsBudget(t *testing.T) {
+	t.Parallel()
 	// Standard work: rounds that reach a verdict are budgeted at two (one full review,
 	// one delta round). Requests without a verdict are capped at twice that. M2.7: a
 	// narrow delta round counts half, so one full and two narrow delta rounds fit.
@@ -381,6 +394,7 @@ func TestReviewRoundsBudget(t *testing.T) {
 }
 
 func TestReviewModeEndToEnd(t *testing.T) {
+	t.Parallel()
 	repo, home := shopRepo(t), t.TempDir()
 	sh(t, repo, "git checkout -qb feature && git branch -qf main HEAD~0")
 	write(t, repo, "price.go", priceV2)
@@ -411,6 +425,7 @@ func TestReviewModeEndToEnd(t *testing.T) {
 }
 
 func TestReviewModeStillRequiresReportAfterDrift(t *testing.T) {
+	t.Parallel()
 	repo, home := shopRepo(t), t.TempDir()
 	sh(t, repo, "git branch -q base HEAD && echo x >> price.go && git commit -qam change")
 	e := newEngine(t, home)
@@ -427,6 +442,7 @@ func TestReviewModeStillRequiresReportAfterDrift(t *testing.T) {
 }
 
 func TestDesignModeGate(t *testing.T) {
+	t.Parallel()
 	repo, home := shopRepo(t), t.TempDir()
 	e := newEngine(t, home)
 	b, err := e.Start(ctx, StartInput{Project: repo, Request: "Percent discounts", Mode: "design", Risk: "standard", Reason: "callers change"})
@@ -478,6 +494,7 @@ func TestDesignModeGate(t *testing.T) {
 }
 
 func TestSensitiveDesignNeedsTerminalApproval(t *testing.T) {
+	t.Parallel()
 	repo, home := shopRepo(t), t.TempDir()
 	e := newEngine(t, home)
 	b, _ := e.Start(ctx, StartInput{Project: repo, Request: "auth design", Mode: "design", Risk: "sensitive", Reason: "auth"})
@@ -502,6 +519,7 @@ func TestSensitiveDesignNeedsTerminalApproval(t *testing.T) {
 // Once the repository has the ship-reviewer role file, only its own server (role
 // reviewer) can report; the Lead's server cannot.
 func TestReportsOnlyFromReviewerServer(t *testing.T) {
+	t.Parallel()
 	e, item, repo := provenStandard(t, "standard")
 	os.MkdirAll(filepath.Join(repo, ".agents", "agents"), 0o755)
 	os.WriteFile(filepath.Join(repo, ".agents", "agents", "ship-reviewer.md"), []byte("mcpServers:\n  - name: ship_review\n    args: [mcp, --role, reviewer]\n"), 0o644)

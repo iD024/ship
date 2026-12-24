@@ -14,12 +14,12 @@ import (
 	"github.com/iD024/ship/internal/fsx"
 )
 
-// Workspace opt-in (M2): `ship connect antigravity --project DIR` writes these files into
+// Workspace opt-in: `ship connect antigravity --project DIR` writes these files into
 // the repository, and only there:
 //
 //	DIR/.agents/hooks.json                the ship_guard_m2 hook group (`ship hook <event>`)
 //	DIR/.agents/agents/ship-reviewer.md   the isolated Reviewer subagent
-//	DIR/.agents/agents/ship-builder.md    the Builder subagent of a crew (M3)
+//	DIR/.agents/agents/ship-builder.md    the Builder subagent of a crew
 //
 // Other hook groups in hooks.json are kept. Every change is journaled in the SHIP store
 // before it happens; --undo removes SHIP's group (keeping later edits to other groups)
@@ -388,4 +388,14 @@ func (m *WorkspaceManifest) undo(home string, dry bool) ([]string, error) {
 		}
 	}
 	return acts, os.Remove(workspaceManifestPath(home, m.Root))
+}
+
+// Wrote reports whether data is what the opt-in of root wrote to its file rel.
+func Wrote(home, root, rel string, data []byte) bool {
+	root, err := filepath.Abs(root)
+	if err != nil {
+		return false
+	}
+	m, err := loadWorkspace(home, root)
+	return err == nil && m.wrote(filepath.Join(root, filepath.FromSlash(rel)), data)
 }

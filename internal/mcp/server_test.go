@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -40,7 +41,7 @@ func serveClient(t *testing.T, s *Server) *client {
 	c := &client{t: t, w: inW, r: bufio.NewScanner(outR), srv: make(chan error, 1)}
 	c.r.Buffer(make([]byte, 1<<20), 16<<20)
 	done := make(chan struct{})
-	go func() { c.srv <- s.Serve(inR, outW); outW.Close(); close(done) }()
+	go func() { c.srv <- s.ServeContext(context.Background(), inR, outW); outW.Close(); close(done) }()
 	t.Cleanup(func() {
 		inW.Close()
 		outR.Close()
@@ -266,7 +267,7 @@ func TestReviewerRoleServer(t *testing.T) {
 	}
 }
 
-// M2.5: criterion=all, ship_status full, hidden 0.2.0 tools still callable, and every
+// Criterion=all, ship_status full, hidden 0.2.0 tools still callable, and every
 // call counted against its item.
 func TestLighterSurfaceAndCallCounting(t *testing.T) {
 	e := engine.New(t.TempDir(), "lead")
@@ -290,7 +291,6 @@ func TestLighterSurfaceAndCallCounting(t *testing.T) {
 		t.Fatalf("the hidden 0.2.0 tool still works: %s", out)
 	}
 	c.tool("ship_finish", map[string]any{"item": item})
-	time.Sleep(100 * time.Millisecond) // the counter is written after the reply
 	st, err := e.Stats(item)
 	if err != nil || !strings.Contains(st, "SHIP tool calls: 6 (1 returned an error)") || !strings.Contains(st, "ship_run 2") {
 		t.Fatalf("%v\n%s", err, st)

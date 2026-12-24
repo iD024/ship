@@ -7,7 +7,7 @@ import (
 	"strings"
 )
 
-// 0.3.5: tool output that never counts as work. A check like `flutter test` or
+// Tool output that never counts as work. A check like `flutter test` or
 // `npm test` writes caches into the repository; without a .gitignore they used to enter
 // snapshots, void the proof the check had just produced, and fail a Builder's report as
 // "files outside this task". Only untracked files are ever passed in: a tracked file is

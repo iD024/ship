@@ -19,7 +19,7 @@ type Part struct {
 	Risk      string   `json:"risk,omitempty"`
 	// 0.3.6: commands the engine runs in the checkout before the part's first wave.
 	Setup []SetupCmd `json:"setup,omitempty"`
-	// 0.3.5: the part's task plan, written at intake and loaded into the part item.
+	// The part's task plan, written at intake and loaded into the part item.
 	Tasks []Task `json:"tasks,omitempty"`
 }
 
@@ -33,10 +33,13 @@ type TaskCriterion struct {
 	Covers []int  `json:"covers,omitempty"`
 	// Floor lists the preset floor ids (e.g. "F-tap") this criterion proves.
 	Floor []string `json:"floor,omitempty"`
+	// ExpectRed overrides the RED rule: true makes the Builder record a test RED even for
+	// a command that isn't a test runner; false asks for no RED at all.
+	ExpectRed *bool `json:"expect_red,omitempty"`
 }
 
-// SetupCmd is a command the engine runs: a part's setup in the checkout, a task's pre in
-// its worktree.
+// SetupCmd is a command the engine runs: a part's setup in the checkout, a task's pre and
+// run in its worktree.
 type SetupCmd struct {
 	Command  string `json:"command"`
 	Cwd      string `json:"cwd,omitempty"`
@@ -67,6 +70,9 @@ type Task struct {
 	Design    []string        `json:"design,omitempty"`
 	// Pre runs in the task's worktree before its Builder starts.
 	Pre []SetupCmd `json:"pre,omitempty"`
+	// Run makes the task's generated files: the engine runs it once the task's
+	// files are written, before its checks.
+	Run []SetupCmd `json:"run,omitempty"`
 }
 
 // DoneCheck is a check proposed for the charter's done_checks.
@@ -91,14 +97,17 @@ type Plan struct {
 	Parts     []Part     `json:"parts,omitempty"`
 	Context   []string   `json:"context,omitempty"`
 	Questions []Question `json:"questions,omitempty"`
-	// 0.3.5: global constraints for every Builder, and proposed done checks.
+	// Global constraints for every Builder, and proposed done checks.
 	Constraints []string    `json:"constraints,omitempty"`
 	DoneChecks  []DoneCheck `json:"done_checks,omitempty"`
-	// 0.3.6: gaps found at intake (at most MaxGaps), the acceptance lines only a person
+	// Gaps found at intake (at most MaxGaps), the acceptance lines only a person
 	// can judge (numbered 1.. across the parts in plan order), and the stack preset.
 	Gaps   []Gap  `json:"gaps,omitempty"`
 	Manual []int  `json:"manual,omitempty"`
 	Preset string `json:"preset,omitempty"`
+	// Untracked or ignored folders the spec or plan names. Builder worktrees link
+	// them in read-only, like share_dirs, and a change to one voids proof.
+	Assets []string `json:"assets,omitempty"`
 }
 
 // Limits and formats, named so refusals can quote them.
@@ -111,8 +120,9 @@ const (
 	contextMinSize = 80 // lines; a short spec may be mostly context
 )
 
-// Format is the exact shape the engine accepts, shown with a refusal.
-const Format = `Valid JSON objects with quoted keys, for example parts=[{"id":"P1","title":"Cart","goal":"Add items to a cart","sections":["S3"],"accept":["Items can be added"],"depends_on":[],"risk":"routine","setup":[{"command":"npm ci"}],"tasks":[{"id":"T1","title":"Cart model","writes":["src/cart.ts"],"design":["Data model"],"pre":[{"command":"npm i zod"}],"criteria":[{"id":"AC1","expect":"items can be added","check":"npm test -- cart","covers":[1],"floor":["F-tap"]}]}]}] context=["S2"] questions=[{"id":"Q1","text":"Max items?","line":8,"assume":"10","blocks":["P1"]}] done_checks=[{"name":"test","command":"npm test"}] gaps=[{"id":"G1","line":3,"kind":"state","text":"…","recommended":"…","changes_build":false}] constraints=["Stack: …"]. Limits: title<=80, goal<=400, accept<=12 lines quoted from the spec, text and assume<=300 (leave assume out to ask the user), constraints<=20 lines of <=200 chars.`
+// Format is the exact shape the engine accepts: what docs/ship/plan.json holds. It is shown
+// once before the plan is written, and with a refusal; the tool schema doesn't describe it.
+const Format = `The file is one JSON object, for example {"parts":[{"id":"P1","title":"Cart","goal":"Add items to a cart","sections":["S3"],"accept":["Items can be added"],"depends_on":[],"risk":"routine","setup":[{"command":"npm ci"}],"tasks":[{"id":"T1","title":"Cart model","writes":["src/cart.ts"],"consumes":[],"produces":["addItem"],"depends_on":[],"design":["Data model"],"pre":[{"command":"npm i zod"}],"run":[{"command":"node scripts/gen.mjs"}],"criteria":[{"id":"AC1","expect":"items can be added","check":"npm test -- cart","covers":[1],"floor":["F-tap"]}]}]}],"context":["S2"],"questions":[{"id":"Q1","text":"Max items?","line":8,"assume":"10","blocks":["P1"]}],"constraints":["Stack: …"],"done_checks":[{"name":"test","command":"npm test"}],"gaps":[{"id":"G1","line":3,"kind":"state","text":"…","recommended":"…","changes_build":false}],"manual":[2]}. Leave out what a part or task doesn't need; a criterion may also set expect_red, a command timeout_s, and both cwd. SHIP runs a task's run commands after its files are written and before its checks: list the command that makes any image or other generated file. manual = the accept lines only a person can judge, numbered from 1 across the parts. Limits: title<=80, goal<=400, accept<=12 lines quoted from the spec, text and assume<=300 (leave assume out to ask the user), constraints<=20 lines of <=200 chars.`
 
 var (
 	rePart    = regexp.MustCompile(`^P[0-9]{1,3}$`)
@@ -121,8 +131,7 @@ var (
 	reTaskID  = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_-]{0,15}$`)
 )
 
-// ValidPartID and ValidQuestionID report whether s has the form of an id.
-func ValidPartID(s string) bool     { return rePart.MatchString(s) }
+// ValidQuestionID reports whether s has the form of a question id.
 func ValidQuestionID(s string) bool { return reQuest.MatchString(s) }
 
 // Normalize fills defaults: an empty risk is routine.
@@ -158,7 +167,7 @@ func (p Plan) Question(id string) *Question {
 // Merge upserts parts and questions by id (the first sighting fixes the order) and takes
 // the new context when it has any.
 func Merge(old, add Plan) Plan {
-	out := Plan{Context: old.Context, Constraints: old.Constraints, DoneChecks: old.DoneChecks, Gaps: slices.Clone(old.Gaps), Manual: old.Manual, Preset: old.Preset}
+	out := Plan{Context: old.Context, Constraints: old.Constraints, DoneChecks: old.DoneChecks, Gaps: slices.Clone(old.Gaps), Manual: old.Manual, Preset: old.Preset, Assets: old.Assets}
 	for _, p := range old.Parts {
 		out.Parts = append(out.Parts, p)
 	}
@@ -235,6 +244,11 @@ func Validate(p Plan, o Outline, final bool) []string {
 	add := func(f string, a ...any) { out = append(out, fmt.Sprintf(f, a...)) }
 	seenP, seenQ := map[string]bool{}, map[string]bool{}
 	off := 0
+	for _, a := range p.Assets {
+		if a == "" || strings.HasPrefix(a, "/") || strings.HasPrefix(a, ".") || strings.Contains(a, "..") || strings.ContainsAny(a, "*?\\") || strings.HasSuffix(a, "/") {
+			add("asset %q: use a folder path inside the project like notes or assets/raw (no leading dot or slash, no wildcards)", a)
+		}
+	}
 	for i, x := range p.Parts {
 		id := x.ID
 		switch {
@@ -544,17 +558,6 @@ func Ready(p Plan, status func(partID string) PartState, answered func(qid strin
 	return next, blocked
 }
 
-// SortedKeys returns a map's keys in part order of p.
-func SortedKeys(p Plan, m map[string][]string) []string {
-	var out []string
-	for _, x := range p.Parts {
-		if _, ok := m[x.ID]; ok {
-			out = append(out, x.ID)
-		}
-	}
-	return out
-}
-
 // validateTasks checks one part's tasks: the shape always, the whole-part rules (at
 // least one task, depends_on, cycles, accept coverage) only when final.
 func validateTasks(pid string, x Part, final bool, manual map[int]bool) []string {
@@ -576,9 +579,10 @@ func validateTasks(pid string, x Part, final bool, manual map[int]bool) []string
 			add("task %s: title must be 1-80 characters", id)
 		}
 		if len(t.Writes) == 0 {
-			add("task %s: writes needs at least one file or glob", id)
+			add("task %s: writes is empty; name the files or globs this task changes, e.g. \"writes\":[\"src/cart.ts\"]", id)
 		}
 		out = append(out, setupProblems(fmt.Sprintf("part %s: task %s: pre", pid, id), t.Pre)...)
+		out = append(out, setupProblems(fmt.Sprintf("part %s: task %s: run", pid, id), t.Run)...)
 		if len(t.Criteria) == 0 {
 			add("task %s: needs at least one criterion {id, expect, check, covers}", id)
 		}
@@ -677,10 +681,7 @@ func findTaskCycle(ts []Task) []string {
 	return nil
 }
 
-// ValidateTasks checks one part's tasks. Final adds the whole-part rules.
-func ValidateTasks(x Part, final bool) []string { return validateTasks(x.ID, x, final, nil) }
-
-// PartProblems is ValidateTasks(x, true) for a part of p, which knows the plan's manual lines.
+// PartProblems checks the tasks of part x of p with the whole-part rules; p knows the plan's manual lines.
 func (p Plan) PartProblems(x Part) []string {
 	off := 0
 	for i := range p.Parts {
@@ -736,7 +737,7 @@ func gapProblems(gs []Gap) []string {
 	return out
 }
 
-// setupProblems checks the shape of setup or pre commands; the engine's deny list checks
+// setupProblems checks the shape of setup, pre or run commands; the engine's deny list checks
 // what they may do.
 func setupProblems(where string, cs []SetupCmd) []string {
 	var out []string

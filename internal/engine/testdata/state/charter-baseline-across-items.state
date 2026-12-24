@@ -1,0 +1,75 @@
+.ScopeSeq = "3"
+.Item = "it_01MAJ98JW3MK8WS1SN3N"
+.Project = "pr_8B5AB04F4E4288C5"
+.Root = "/tmp/TestCharterBaselineAcrossItems512342805/001"
+.Request = "auth change"
+.Mode = "build"
+.Risk = "routine"
+.Reason = "fixture"
+.Status = "verified"
+.Created = 2026-12-23T20:25:11.820348845Z
+.Updated = 2026-12-23T20:25:11.928270096Z
+.BaseTree = "54c38daceef640a622b3e333b9d0e47af6f1341e"
+.StartSnapshot = "sn_16b9a8e7464d9c040e8b"
+.StartTree = "54c38daceef640a622b3e333b9d0e47af6f1341e"
+.Approved.Schema = "ship.charter/1"
+.Approved.Scratch[0]
+.Approved.Scratch[0] = "notes/**"
+.Approved.Scratch[1]
+.Approved.Scratch[1] = "scratch/**"
+.Approved.Scratch[2]
+.Approved.Scratch[2] = "**/*.notes.md"
+.Approved.Budgets.MaxRuns = "80"
+.Approved.Budgets.MaxSameFailure = "3"
+.Approved.Budgets.DefaultTimeoutS = "600"
+.Approved.Budgets.MaxTimeoutS = "3600"
+.Approved.Budgets.IdleTimeoutS = "300"
+.Approved.Budgets.MaxOutputMB = "16"
+.CriterionSeq[AC1]
+.CriterionSeq[AC1] = "3"
+.Criteria[0]
+.Criteria[0].ID = "AC1"
+.Criteria[0].Expect = "ok"
+.Criteria[0].Check = "true"
+.Criteria[0].Cwd = "."
+.Runs[0]
+.Runs[0].Schema = "ship.evidence/1"
+.Runs[0].ID = "ev_01MAJ98JZ5XH0ZK5SKW6"
+.Runs[0].Item = "it_01MAJ98JW3MK8WS1SN3N"
+.Runs[0].Command = "true"
+.Runs[0].CommandKey = "ck_66084e71afa826ee"
+.Runs[0].Cwd = "."
+.Runs[0].Snapshot = "sn_3bce5afd05d49f2e5e42"
+.Runs[0].Tree = "1ef32bb2a71accbdfaff4e218799df4be4085f26"
+.Runs[0].Env = "en_16cc04e31fd37e39c0f5"
+.Runs[0].Purpose = "green"
+.Runs[0].Criterion = "AC1"
+.Runs[0].Verdict = "pass"
+.Runs[0].Tests.Selected = "-1"
+.Runs[0].Started = 2026-12-23T20:25:11.90759047Z
+.Runs[0].DurationMs = "2"
+.Runs[0].OutputBlob = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+.Runs[0].Source = "engine"
+.RunSeq[ev_01MAJ98JZ5XH0ZK5SKW6]
+.RunSeq[ev_01MAJ98JZ5XH0ZK5SKW6] = "9"
+.LastFinish.Status = "verified"
+.LastFinish.Proof[0]
+.LastFinish.Proof[0] = "AC1: pass on current snapshot (ev_01MAJ98JZ5XH0ZK5SKW6, no test counts)."
+.LastFinish.Proof[1]
+.LastFinish.Proof[1] = "Charter has no done_checks (only criteria were checked)."
+.LastFinish.Proof[2]
+.LastFinish.Proof[2] = "Secrets scan: 1 added lines clean (built-in scanner)."
+.LastFinish.Snapshot = "sn_3bce5afd05d49f2e5e42"
+.LastFinish.Tree = "1ef32bb2a71accbdfaff4e218799df4be4085f26"
+.LastFinish.EvidenceIDs[0]
+.LastFinish.EvidenceIDs[0] = "ev_01MAJ98JZ5XH0ZK5SKW6"
+.LastFinish.PolicyID = "aed2abf0f349e215c7e106c9b276a23ce8255220aaa3f40515a4ad152aafa1b7"
+.LastFinish.Seq = "10"
+.LastFinish.At = 2026-12-23T20:25:11.926007229Z
+.Events = "11"
+.LastSeq = "11"
+.LeaseSession = "ses_01MAJ98JTAGK4B7JVT3C"
+.MapSource = "builtin"
+.Skills[0]
+.Skills[0] = "brainstorming"
+after each of 11 events: 0096b8daa8e832e2e4e14a0b928d455cec575be1545d88c1f6eb980d750e1345

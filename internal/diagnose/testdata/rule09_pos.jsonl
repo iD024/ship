@@ -1,0 +1,2 @@
+{"ts": "2026-12-19T10:00:00Z", "kind": "git", "event": "refused", "item": "it_A", "text": "fatal: Your local changes to the following files would be overwritten by checkout", "ref": "trace.jsonl:4"}
+{"ts": "2026-12-19T10:00:05Z", "kind": "gate", "event": "finish", "item": "it_A", "text": "blocked: untracked working tree files would be overwritten by merge"}

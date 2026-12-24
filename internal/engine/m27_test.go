@@ -14,10 +14,11 @@ import (
 	"github.com/iD024/ship/internal/snapshot"
 )
 
-// M2.7: the search budget holds across processes. Two Reviewer servers (two engines,
+// The search budget holds across processes. Two Reviewer servers (two engines,
 // each with its own session) share one packet's 15 searches, and a restarted server
 // still sees the slots spent.
 func TestSearchBudgetAcrossServers(t *testing.T) {
+	t.Parallel()
 	e, item, _ := provenStandard(t, "standard")
 	pk := requestReview(t, e, item, "")
 	a, b := New(e.Home, ActorReviewer), New(e.Home, ActorReviewer)
@@ -48,6 +49,7 @@ func TestSearchBudgetAcrossServers(t *testing.T) {
 
 // Of many searches racing from two servers, exactly maxSearches are accepted.
 func TestSearchBudgetRace(t *testing.T) {
+	t.Parallel()
 	e, item, _ := provenStandard(t, "standard")
 	pk := requestReview(t, e, item, "")
 	servers := []*Engine{New(e.Home, ActorReviewer), New(e.Home, ActorReviewer)}
@@ -82,6 +84,7 @@ func TestSearchBudgetRace(t *testing.T) {
 }
 
 func TestSearchFrozenLines(t *testing.T) {
+	t.Parallel()
 	e, item, repo := provenStandard(t, "standard")
 	write(t, repo, "page.html", "<div>\n```\ninside a fence\n```\n<p>token: ghp_"+strings.Repeat("a", 36)+"</p>\n</div>\n")
 	os.MkdirAll(filepath.Join(repo, "web"), 0o755)
@@ -154,6 +157,7 @@ func TestSearchFrozenLines(t *testing.T) {
 // A caller on an unchanged line of a changed file is listed; the definition and the
 // changed lines are not.
 func TestReferencesIncludeSameFileCallers(t *testing.T) {
+	t.Parallel()
 	e, item, repo := provenStandard(t, "standard")
 	write(t, repo, "price.go", priceV2+"\n// Net is a second caller in the same file.\nfunc Net(p int) int { return p - Discount(p) }\n")
 	sh(t, repo, "git add price.go && git commit -qm net")
@@ -180,29 +184,33 @@ func TestReferencesIncludeSameFileCallers(t *testing.T) {
 	_ = e
 }
 
-// A fresh graphify map adds labelled callers, re-checked against the frozen tree.
-func TestPacketMergesGraphifyCallers(t *testing.T) {
+// codebase-memory's callers are added to the packet and labelled; a name the frozen tree
+// doesn't have is dropped and counted.
+func TestPacketMergesIndexCallers(t *testing.T) {
 	e, item, repo := provenStandard(t, "standard")
 	write(t, repo, "audit.go", "package shop\n\n// Audit logs a discount.\nfunc Audit(p int) int {\n\tx := Discount(p)\n\treturn x\n}\n")
-	write(t, repo, ".ship/project.json", `{"schema":"ship.project/1","id":"`+loadState(t, e, item).Project+`","context":{"provider":"graphify"}}`)
-	g := `{"nodes":[{"id":"price_discount","label":"Discount","source_file":"price.go","source_location":"L4"},
-	{"id":"audit_audit","label":"Audit","source_file":"audit.go","source_location":"L4"},
-	{"id":"ghost","label":"Ghost","source_file":"ghost.go","source_location":"L1"}],
-	"links":[{"source":"audit_audit","target":"price_discount","relation":"calls","source_location":"L6"},
-	{"source":"ghost","target":"price_discount","relation":"calls","source_location":"L1"}]}`
-	write(t, repo, "graphify-out/graph.json", g)
-	sh(t, repo, "echo graphify-out/ >> .git/info/exclude")
-	future := time.Now().Add(time.Hour)
-	os.Chtimes(filepath.Join(repo, "graphify-out/graph.json"), future, future)
+	write(t, repo, ".ship/project.json", `{"schema":"ship.project/1","id":"`+loadState(t, e, item).Project+`","context":{"provider":"codebase-memory"}}`)
+	bin := t.TempDir()
+	write(t, bin, "codebase-memory-mcp", `#!/bin/sh
+in=$(cat)
+case "$3$in" in
+index_status*) printf '{"content":[{"text":"{\\"status\\":\\"ready\\",\\"root_path\\":\\"%s\\"}"}]}\n' "$INDEX_ROOT" ;;
+trace_path*'"Discount"'*) printf '{"content":[{"text":"callers: 2\\nshop:\\n  Audit 1\\n  Ghost 1\\n"}]}\n' ;;
+*) echo '{"content":[{"text":"callers: 0\\n"}]}' ;;
+esac
+`)
+	os.Chmod(filepath.Join(bin, "codebase-memory-mcp"), 0o755)
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("INDEX_ROOT", repo)
 	pk := requestReview(t, e, item, "")
 	txt, err := reviewer(e).ReviewPacketText(ctx, pk)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(txt, "Discount → audit.go:5:x := Discount(p) (graphify)") && !strings.Contains(txt, "Discount → audit.go:5:") {
-		t.Fatalf("graphify caller missing:\n%s", txt)
+	if !strings.Contains(txt, "Discount ← called by Audit (codebase-memory; no location given, use ship_search)") {
+		t.Fatalf("the index's caller is missing:\n%s", txt)
 	}
-	if !strings.Contains(txt, "graphify hints dropped: 1") {
+	if !strings.Contains(txt, "codebase-memory hints dropped: 1") || strings.Contains(txt, "Ghost") {
 		t.Fatalf("a hint outside the frozen tree must be dropped and counted:\n%s", txt)
 	}
 }
@@ -210,6 +218,7 @@ func TestPacketMergesGraphifyCallers(t *testing.T) {
 // A test edited after its RED run is listed in the packet with its hunk; a rename shows
 // both paths.
 func TestPacketListsTestsChangedAfterRed(t *testing.T) {
+	t.Parallel()
 	e, item, repo := provenStandard(t, "standard")
 	weakened := strings.Replace(priceTest, "Discount(200) != 15", "Discount(200) == -1", 1)
 	write(t, repo, "price_test.go", weakened)
@@ -227,6 +236,7 @@ func TestPacketListsTestsChangedAfterRed(t *testing.T) {
 }
 
 func TestTestsChangedAfterRedRename(t *testing.T) {
+	t.Parallel()
 	e, item, repo := provenStandard(t, "standard")
 	sh(t, repo, "git add -A && git commit -qm proven")
 	// A new RED baseline is the committed tree; then rename the test.
@@ -261,6 +271,7 @@ func lowP1(conf string) Finding {
 // Low-confidence P1s at standard risk become owner questions: READY FOR REVIEW, never
 // VERIFIED. Sensitive work, a P0, or a finding without confidence keeps the fix round.
 func TestLowConfidenceP1RoutesToOwner(t *testing.T) {
+	t.Parallel()
 	e, item, _ := provenStandard(t, "standard")
 	pk := requestReview(t, e, item, "")
 	if _, err := reviewer(e).Report(ctx, ReportInput{Packet: pk, Verdict: "fail", Summary: "unsure", Findings: []Finding{lowP1("low")}}); err != nil {
@@ -305,6 +316,7 @@ func TestLowConfidenceP1RoutesToOwner(t *testing.T) {
 // Delta rounds: a narrow delta counts half, a wide one counts full, and three actual
 // rounds stop regardless.
 func TestDeltaRoundAccounting(t *testing.T) {
+	t.Parallel()
 	e, item, repo := provenStandard(t, "standard")
 	report := func(pk string, f ...Finding) {
 		t.Helper()
@@ -359,6 +371,7 @@ func TestDeltaRoundAccounting(t *testing.T) {
 
 // A rejected report names a root note and where notes go; scratch off says so.
 func TestNotesHint(t *testing.T) {
+	t.Parallel()
 	e, item, repo := provenStandard(t, "standard")
 	pk := requestReview(t, e, item, "")
 	write(t, repo, "test-2.md", "")
@@ -376,6 +389,7 @@ func TestNotesHint(t *testing.T) {
 
 // Disclosures are optional context: shown in the packet and handoff, never a gate.
 func TestDisclosures(t *testing.T) {
+	t.Parallel()
 	e, item, _ := provenStandard(t, "standard")
 	out, err := e.RequestReview(ctx, ReviewRequestInput{Item: item, Disclosures: "Special cases: Discount caps at 15."})
 	if err != nil {
@@ -386,13 +400,15 @@ func TestDisclosures(t *testing.T) {
 		t.Fatalf("packet:\n%s", txt)
 	}
 	reviewer(e).Report(ctx, ReportInput{Packet: rePk.FindString(out), Verdict: "pass", Summary: "ok"})
-	r, h, err := e.Finish(ctx, FinishInput{Item: item, Summary: "done"})
+	r, _, err := e.Finish(ctx, FinishInput{Item: item, Summary: "done"})
+	h, _ := e.Handoff(ctx, item)
 	if err != nil || r.Status != StVerified || !strings.Contains(h, "Disclosures (the Lead's own account; not checked by the engine): Special cases: Discount caps at 15.") {
 		t.Fatalf("finish %v %+v\n%s", err, r, h)
 	}
 	// Without disclosures, finish still works and says so.
 	e2, item2, _ := provenStandard(t, "routine")
-	r, h, err = e2.Finish(ctx, FinishInput{Item: item2, Summary: "done"})
+	r, _, err = e2.Finish(ctx, FinishInput{Item: item2, Summary: "done"})
+	h, _ = e2.Handoff(ctx, item2)
 	if err != nil || r.Status != StVerified || !strings.Contains(h, "Disclosures: not given.") {
 		t.Fatalf("finish without disclosures %v %+v\n%s", err, r, h)
 	}
@@ -411,6 +427,7 @@ func policyScratch() []string { return policy.DefaultScratch }
 // The meter records one content-free line per tool call, attributed to the single open
 // item when stats are read.
 func TestMeterClassesAndStats(t *testing.T) {
+	t.Parallel()
 	repo, home := shopRepo(t), t.TempDir()
 	e := newEngine(t, home)
 	writeHooks(t, repo)
@@ -470,6 +487,7 @@ func TestMeterClassesAndStats(t *testing.T) {
 }
 
 func TestMeterOffAndFailureKeepDecisions(t *testing.T) {
+	t.Parallel()
 	repo, home := shopRepo(t), t.TempDir()
 	e := newEngine(t, home)
 	item := start(t, e, repo, "build", "routine")
@@ -564,7 +582,7 @@ func TestInstallHintAndUsageHint(t *testing.T) {
 	if strings.Contains(strings.Join(out.Notes, "\n"), "usage") {
 		t.Fatalf("spurious usage hint: %v", out.Notes)
 	}
-	if _, err := e.Run(ctx, RunInput{Item: item, Purpose: "setup", Command: "npm ci"}, nil); err == nil || !strings.Contains(err.Error(), `got "setup"`) {
+	if _, err := e.Run(ctx, RunInput{Item: item, Purpose: "bogus", Command: "npm ci"}, nil); err == nil || !strings.Contains(err.Error(), `got "bogus"`) {
 		t.Fatalf("unknown purpose: %v", err)
 	}
 	_ = repo

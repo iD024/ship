@@ -98,6 +98,7 @@ func deadPID(t *testing.T) int {
 
 // Acceptance 1 + 3 + 7: a real debug task from RED to verified, with a handoff.
 func TestDebugTaskEndToEnd(t *testing.T) {
+	t.Parallel()
 	repo, home := fixture(t), t.TempDir()
 	e := newEngine(t, home)
 	item := start(t, e, repo, "debug", "routine")
@@ -122,6 +123,11 @@ func TestDebugTaskEndToEnd(t *testing.T) {
 	if res.Status != StVerified {
 		t.Fatalf("status %s missing %v", res.Status, res.Missing)
 	}
+	// The finish reply carries the next step; the full handoff is one call away.
+	if !strings.Contains(handoff, "Next: ") || strings.Contains(handoff, "## 1. Goal") {
+		t.Fatalf("short finish reply:\n%s", handoff)
+	}
+	handoff, _ = e.Handoff(ctx, item)
 	for _, h := range []string{"## 1. Goal", "## 2. Mode", "## 3. Plan", "## 4. What changed", "## 5. What has been proven", "## 6. Open questions", "## 7. Lessons", "## 8. Dead ends", "## 9. Recommended next step"} {
 		if !strings.Contains(handoff, h) {
 			t.Fatalf("handoff missing %q:\n%s", h, handoff)
@@ -137,6 +143,7 @@ func TestDebugTaskEndToEnd(t *testing.T) {
 }
 
 func TestFinishRefusesWithoutRed(t *testing.T) {
+	t.Parallel()
 	repo, home := fixture(t), t.TempDir()
 	e := newEngine(t, home)
 	item := start(t, e, repo, "build", "routine")
@@ -155,6 +162,7 @@ func TestFinishRefusesWithoutRed(t *testing.T) {
 
 // Acceptance 4: stale evidence after a code change is rejected.
 func TestStaleEvidenceRejected(t *testing.T) {
+	t.Parallel()
 	repo, home := fixture(t), t.TempDir()
 	e := newEngine(t, home)
 	item := start(t, e, repo, "debug", "routine")
@@ -191,10 +199,11 @@ func TestStaleEvidenceRejected(t *testing.T) {
 		t.Fatalf("missing line should carry the assertion message: %+v", res.Missing)
 	}
 	write(t, repo, "calc.go", fixed)
-	res, ho, _ = e.Finish(ctx, FinishInput{Item: item})
+	res, _, _ = e.Finish(ctx, FinishInput{Item: item})
 	if res.Status != StVerified {
 		t.Fatalf("fixed tree should verify: %+v", res)
 	}
+	ho, _ = e.Handoff(ctx, item)
 	// Restoring the fixed content makes the earlier pass current again (content-addressed).
 	if strings.Contains(ho, "GREEN stale") || !strings.Contains(ho, "GREEN ✓ current") {
 		t.Fatalf("verified handoff must show current proof:\n%s", ho)
@@ -203,6 +212,7 @@ func TestStaleEvidenceRejected(t *testing.T) {
 
 // Acceptance 2 + 3: resume an interrupted task in a fresh session; the RED checkpoint survives.
 func TestResumeInFreshSessionPreservesRed(t *testing.T) {
+	t.Parallel()
 	repo, home := fixture(t), t.TempDir()
 	e1 := newEngine(t, home)
 	e1.PID = deadPID(t) // the first conversation's MCP process is gone
@@ -266,6 +276,7 @@ func fmtInt(n int) string {
 }
 
 func TestLiveLeaseBlocksSecondSessionAndTakeoverFences(t *testing.T) {
+	t.Parallel()
 	repo, home := fixture(t), t.TempDir()
 	e1 := newEngine(t, home)
 	item := start(t, e1, repo, "debug", "routine")
@@ -284,6 +295,7 @@ func TestLiveLeaseBlocksSecondSessionAndTakeoverFences(t *testing.T) {
 }
 
 func TestSameFailureLoopIsStopped(t *testing.T) {
+	t.Parallel()
 	repo, home := fixture(t), t.TempDir()
 	e := newEngine(t, home)
 	item := start(t, e, repo, "debug", "routine")
@@ -326,6 +338,7 @@ func TestCommandPolicyAndHangs(t *testing.T) {
 }
 
 func TestAnswerModeReportsWorkspaceDrift(t *testing.T) {
+	t.Parallel()
 	repo, home := fixture(t), t.TempDir()
 	e := newEngine(t, home)
 	b, _ := e.Start(ctx, StartInput{Project: repo, Request: "What does Add do?", Mode: "answer", Risk: "routine", Reason: "question"})
@@ -343,6 +356,7 @@ func TestAnswerModeReportsWorkspaceDrift(t *testing.T) {
 }
 
 func TestSecretsAndRiskFloorAndReview(t *testing.T) {
+	t.Parallel()
 	repo, home := fixture(t), t.TempDir()
 	e := newEngine(t, home)
 	item := start(t, e, repo, "debug", "routine")
@@ -386,6 +400,7 @@ func TestSecretsAndRiskFloorAndReview(t *testing.T) {
 }
 
 func TestZeroTestsNeverCount(t *testing.T) {
+	t.Parallel()
 	repo, home := fixture(t), t.TempDir()
 	e := newEngine(t, home)
 	item := start(t, e, repo, "debug", "routine")
@@ -426,3 +441,10 @@ func TestEnvironmentChangeMakesProofStale(t *testing.T) {
 		t.Fatalf("status must blame the environment:\n%s", st)
 	}
 }
+
+// TW and MW are the task and merge worktree paths an engine uses for a repository.
+func TW(e *Engine, repo, item, task string) string {
+	pid, _ := projectIDAt(repo)
+	return e.taskWorktree(pid, repo, item, task)
+}
+func MW(e *Engine, repo, item string) string { return TW(e, repo, item, "_merge") }

@@ -174,7 +174,7 @@ func namedInText(request string, i, j int) bool {
 	return k >= 0 && !strings.ContainsRune(".!?:;\n", rune(request[k]))
 }
 
-// Overlap counts the search terms two requests share (M2.8), to spot a new request that
+// Overlap counts the search terms two requests share, to spot a new request that
 // repeats an open item.
 func Overlap(a, b string) int {
 	tb := Terms(b)
@@ -205,7 +205,7 @@ type fileScore struct {
 	nameHit []string       // terms matched in the file name
 	dirHit  []string       // terms matched in the directory
 	decl    []string       // declarations or selectors that matched, as written
-	at      map[string]int // M2.8: the line of each decl, when found
+	at      map[string]int // the line of each decl, when found
 	storage string
 	changed bool
 }

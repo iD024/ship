@@ -1,0 +1,3 @@
+{"ts": "2026-12-19T10:00:00Z", "kind": "run", "event": "start", "role": "lead", "item": "it_A", "run.id": "run_1", "pgid": 4242, "synth": "events", "ref": "it_A/events.jsonl#7"}
+{"ts": "2026-12-19T10:00:10Z", "kind": "call", "role": "lead", "mcp.method.name": "initialize", "server.pid": 10, "synth": "servers", "ref": "servers.jsonl"}
+{"ts": "2026-12-19T10:05:00Z", "kind": "run", "event": "end", "role": "lead", "item": "it_A", "orphaned": true, "text": "abandoned", "run.id": "run_1", "synth": "events", "ref": "it_A/events.jsonl#9"}

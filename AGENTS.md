@@ -1,41 +1,39 @@
 # Working on SHIP
 
-SHIP is a personal engineering workflow for Antigravity, backed by a Go engine on Arch Linux in WSL2. The same engine will later power Keel. The current goal is reliable daily use. The owner plans to make the project public after proving it in practice.
+SHIP is an engineering workflow for coding agents: a local Go engine that runs the checks, ties each result to the code it tested and saves a handoff for the next session. This file is for whoever changes SHIP itself. [PROJECT_CONTEXT.md](PROJECT_CONTEXT.md) explains how it is built and where things are; [README.md](README.md) explains how to use it.
 
-## Start here
+Follow the current request. A plan, roadmap entry or example command in a document describes possible work. It doesn't schedule anything, authorize an install or give the owner's approval. When a document and the code disagree, the code and its tests are right: fix the document. Everything in [docs/history](docs/history) was true when it was written and isn't kept up to date.
 
-1. Read the **Current baseline** and **Next decision** in [PROJECT_CONTEXT.md](PROJECT_CONTEXT.md). Check the current branch, working changes and recent commits before relying on that snapshot.
-2. For actual behavior, follow the code, tests and latest observations. [M1 status](docs/m1-status.md) records acceptance results. [M0 findings](docs/m0-findings.md) explains the machine and legacy failures. Consult the relevant section of the [final design](docs/ship-final-design.md) for intent and future milestones.
-3. Follow the current user request. A roadmap entry or an example command in a document describes possible work. It does not schedule a milestone, authorize an install or grant a human approval.
+## Changing the engine
 
-## Developing the engine
+- Decisions belong in `internal/engine` and the packages it uses. The CLI (`cmd/ship`) and the MCP server (`internal/mcp`) stay thin and share the same rules.
+- Old event logs, project files and clients must keep working. State is computed from the logs, so a changed fold changes the past: `state_golden_test.go` compares recorded logs. Add a reader for the old form instead of rewriting a log.
+- Tables say what exists: `folds` (event kinds), `recordKinds` (`ship_record`), `commands` (the CLI), the tool list in `internal/mcp/tools.go`. Add an entry and a function; don't grow a switch.
+- For a bug, write the test that fails first. For new behavior, write what must be observable, then the failing test. Never skip or weaken a test to get green.
+- Treat verification, policy, storage, installation, evidence and what an agent may do as sensitive. Test the refusal, the interruption and the retry too.
+- Every byte in a tool schema, the skill or a reply is read by an agent again and again. The size tests hold the limits; put long explanations into the reply that needs them. The App keeps one SHIP server for several conversations and SHIP can't tell them apart, so never leave out what the agent needs because it was "given before".
+- A source file is named for what it does. A comment says why, and names a version only when the version matters.
+- The module uses only the standard library. Run tools with `go run package@version`, so `go.mod` stays as it is.
+- The repository is public. No names of people, home paths, private project names, logs, transcripts or credentials in code, tests, docs or commit messages.
 
-- Keep the CLI and MCP server thin. Put shared decisions in `internal/engine` and the relevant packages. Keep agent-specific behavior in adapters, connection code and the skill.
-- Preserve existing event logs, project files, commands and client behavior when changing a contract. Add a versioned migration or a backward-compatible reader when required.
-- For a bug, reproduce it and add a focused regression case. For new behavior, specify observable acceptance criteria. Exercise the normal CLI or MCP path when it changes.
-- Treat changes to verification, policy, storage, authorization, installation or evidence as sensitive. Test rejection and recovery paths, including interruption and retries.
-- Keep the installed SHIP release separate from the working build. Test installation changes with temporary homes and fixture repositories. A build alone does not update the installed skill or binary.
-- Keep private logs, transcripts, credentials, local paths and personal project data out of reusable fixtures and public examples.
-
-## Local development checks
-
-Use the Linux toolchain in the repository root. The M1 module targets Go 1.27.5 and uses the standard library. If the SDK is missing from PATH, see M0 §6 for the original installation location.
+## Checks
 
 ```sh
-go test ./...
+gofmt -l cmd internal assets
 go vet ./...
+go test ./...
 go build -o bin/ship ./cmd/ship
 ```
 
-Run the checks relevant to the change. For concurrency, runner or recovery changes, also run `go test -race ./...`. For timing-sensitive work, repeat the affected package tests with `-count`. Keep the results of local development checks distinct from an engine-issued SHIP verdict.
+- `go test -race ./...` for concurrency, runner or recovery changes. CI runs it, and also fails on a function nothing reaches and on one that is more complex than today's worst.
+- `python3 scripts/e2e-NAME.py` drives a built binary over MCP and the CLI with scripted agents. NAME is `spec`, `next`, `crew`, `fresh`, `shop`, `debug` or `npm`; each file's first lines say what it covers and how to call it.
+- `python3 scripts/compat-check.py OLD_BINARY bin/ship` when records, tools or commands change.
+- In WSL, take the `/mnt/...` entries out of `PATH` first; looking up commands on the Windows drive can make tests hang.
 
-## Using the installed workflow
+Tests and scripts use temporary homes and stores. A build never changes the installed SHIP; only `ship connect` does, and that is the owner's to run. So are pushing, tagging and releasing ([RELEASING](docs/RELEASING.md)).
 
-When the user requests `/ship`, follow [the runtime skill](assets/skill/SKILL.md) and the tool schemas in [tools.go](internal/mcp/tools.go). Ordinary repository development can use the development checks above.
+Scripted agents show that the engine works. They don't show how Antigravity behaves: say which parts of a change still need a run in the App.
 
-- M1 supports **Answer**, **Build** and **Debug**. Start or resume through `ship_start`. Prefer the explicit item ID when several items are open. Check the returned goal and working directory before editing.
-- Use `ship_run` for recorded checks. Wait on an existing run with `ship_run_wait`. A timeout, setup failure or empty test selection cannot prove the intended regression.
-- Report the actual `ship_finish` outcome. **Ready for review** means human review is outstanding. Only the owner may accept a review, waive a check, lower risk, take over another live session or expand a budget.
-- Preserve an intentional RED checkpoint across sessions. A later edit or environment change can make a passing result stale. The latest handoff should identify the next useful action.
+## Using SHIP on a repository
 
-When reporting work, give the change, the checks actually run, remaining limitations and the next meaningful step. For an active SHIP item include its ID and current gate state. Update the context file when a milestone or durable decision changes.
+When the user types `/ship`, follow the [skill](assets/skill/SKILL.md) and each reply's **Next:** line. Report what `ship_finish` returned, as it is. Only the owner accepts a review, waives a check, lowers a risk, extends a budget or takes over another live session.

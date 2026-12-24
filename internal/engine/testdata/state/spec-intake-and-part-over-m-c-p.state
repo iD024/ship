@@ -1,0 +1,99 @@
+.ScopeSeq = "6"
+.Item = "it_01MAJ982WC8YJH69R10V"
+.Project = "pr_87E1C37109AB4ADD"
+.Root = "/tmp/TestSpecIntakeAndPartOverMCP1398569345/002"
+.Request = "Spec docs/app.md part P1: Login. Users sign in"
+.Mode = "build"
+.Risk = "routine"
+.Reason = "spec part P1"
+.Status = "active"
+.Created = 2026-12-23T20:24:55.446186816Z
+.Updated = 2026-12-23T20:24:55.450410613Z
+.BaseCommit = "c592361c195ab031783e917d82a74e090c3cd69a"
+.BaseTree = "b4b49074bacbf46c773c6715c7587b7e7cc363c0"
+.StartSnapshot = "sn_d8992c049b7a94816e6e"
+.StartTree = "b4b49074bacbf46c773c6715c7587b7e7cc363c0"
+.Approved.Schema = "ship.charter/1"
+.Approved.Sensitive[0]
+.Approved.Sensitive[0] = "**/auth/**"
+.Approved.Sensitive[1]
+.Approved.Sensitive[1] = "**/*auth*.*"
+.Approved.Sensitive[2]
+.Approved.Sensitive[2] = "**/*permission*"
+.Approved.Sensitive[3]
+.Approved.Sensitive[3] = "**/*secret*"
+.Approved.Sensitive[4]
+.Approved.Sensitive[4] = "**/payments/**"
+.Approved.Sensitive[5]
+.Approved.Sensitive[5] = "**/billing/**"
+.Approved.Sensitive[6]
+.Approved.Sensitive[6] = "**/migrations/**"
+.Approved.Sensitive[7]
+.Approved.Sensitive[7] = ".github/workflows/**"
+.Approved.Sensitive[8]
+.Approved.Sensitive[8] = ".gitlab-ci.yml"
+.Approved.Sensitive[9]
+.Approved.Sensitive[9] = ".ship/**"
+.Approved.Sensitive[10]
+.Approved.Sensitive[10] = "**/.env*"
+.Approved.Scratch[0]
+.Approved.Scratch[0] = "notes/**"
+.Approved.Scratch[1]
+.Approved.Scratch[1] = "scratch/**"
+.Approved.Scratch[2]
+.Approved.Scratch[2] = "**/*.notes.md"
+.Approved.Budgets.MaxRuns = "80"
+.Approved.Budgets.MaxSameFailure = "3"
+.Approved.Budgets.DefaultTimeoutS = "600"
+.Approved.Budgets.MaxTimeoutS = "3600"
+.Approved.Budgets.IdleTimeoutS = "300"
+.Approved.Budgets.MaxOutputMB = "16"
+.CriterionSeq[AC1]
+.CriterionSeq[AC1] = "5"
+.Criteria[0]
+.Criteria[0].ID = "AC1"
+.Criteria[0].Expect = "signs in"
+.Criteria[0].Check = "true"
+.Criteria[0].Cwd = "."
+.Criteria[0].ExpectRed = "true"
+.Criteria[0].Class = "check"
+.Plan[0]
+.Plan[0].ID = "T1"
+.Plan[0].Title = "Login form"
+.Plan[0].Status = "todo"
+.Tasks[0]
+.Tasks[0].ID = "T1"
+.Tasks[0].Title = "Login form"
+.Tasks[0].Criteria[0]
+.Tasks[0].Criteria[0] = "AC1"
+.Tasks[0].Writes[0]
+.Tasks[0].Writes[0] = "src/login.txt"
+.CrewWhy = "Builders can't be used here"
+.Events = "7"
+.LastSeq = "7"
+.LeaseSession = "ses_01MAJ982TW88573X5H9K"
+.MapSource = "builtin"
+.Map[0]
+.Map[0] = "docs/app.md"
+.Map[1]
+.Map[1] = "docs/notes.txt"
+.Map[2]
+.Map[2] = "docs/ship/app-design.md"
+.Spec = "docs/app.md"
+.SpecRole = "part"
+.SpecPart = "P1"
+.SpecIntake = "it_01MAJ982VBZSC3J0D3AA"
+.Run = "it_01MAJ982VBZSC3J0D3AA"
+.PartBuilder.Who = "lead"
+.PartBuilder.Why = "Builders can't be used here"
+.PartBuilder.Waves[0]
+.PartBuilder.Waves[0].Tasks[0]
+.PartBuilder.Waves[0].Tasks[0] = "T1"
+.PartBuilder.Waves[0].By = "lead"
+.PartBuilder.Waves[0].Why = "Builders can't be used here"
+.PartBuilder.Session = "ses_01MAJ982TW88573X5H9K"
+.PartBuilder.TS = 2026-12-23T20:24:55.450410613Z
+.RunChecks[0]
+.RunChecks[0].Name = "t"
+.RunChecks[0].Command = "true"
+after each of 7 events: 704af6d0dbf4f8a5aaae7a17158ff6353d141e214ef9d80260c1ec756fdcab5d

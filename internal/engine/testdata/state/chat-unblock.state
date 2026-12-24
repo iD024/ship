@@ -1,0 +1,143 @@
+.ScopeSeq = "3"
+.Item = "it_01MAJ98NK4PYX4W9ZADS"
+.Project = "pr_AE54D568D4F85842"
+.Root = "/tmp/TestM310ChatUnblock3382149559/001"
+.Request = "Make Discount return a percentage"
+.Mode = "build"
+.Risk = "standard"
+.Reason = "callers depend on Discount"
+.Status = "active"
+.Created = 2026-12-23T20:25:14.625619219Z
+.Updated = 2026-12-23T20:25:15.147537526Z
+.BaseCommit = "5809b62a85ef4e12f395a06f89804aaa7350a59d"
+.BaseTree = "377b777075f239928763fe1d69a4b035b5d33fed"
+.StartSnapshot = "sn_749976cb8b76cb74994d"
+.StartTree = "377b777075f239928763fe1d69a4b035b5d33fed"
+.Approved.Schema = "ship.charter/1"
+.Approved.Sensitive[0]
+.Approved.Sensitive[0] = "**/auth/**"
+.Approved.Sensitive[1]
+.Approved.Sensitive[1] = "**/*auth*.*"
+.Approved.Sensitive[2]
+.Approved.Sensitive[2] = "**/*permission*"
+.Approved.Sensitive[3]
+.Approved.Sensitive[3] = "**/*secret*"
+.Approved.Sensitive[4]
+.Approved.Sensitive[4] = "**/payments/**"
+.Approved.Sensitive[5]
+.Approved.Sensitive[5] = "**/billing/**"
+.Approved.Sensitive[6]
+.Approved.Sensitive[6] = "**/migrations/**"
+.Approved.Sensitive[7]
+.Approved.Sensitive[7] = ".github/workflows/**"
+.Approved.Sensitive[8]
+.Approved.Sensitive[8] = ".gitlab-ci.yml"
+.Approved.Sensitive[9]
+.Approved.Sensitive[9] = ".ship/**"
+.Approved.Sensitive[10]
+.Approved.Sensitive[10] = "**/.env*"
+.Approved.Scratch[0]
+.Approved.Scratch[0] = "notes/**"
+.Approved.Scratch[1]
+.Approved.Scratch[1] = "scratch/**"
+.Approved.Scratch[2]
+.Approved.Scratch[2] = "**/*.notes.md"
+.Approved.Budgets.MaxRuns = "80"
+.Approved.Budgets.MaxSameFailure = "3"
+.Approved.Budgets.DefaultTimeoutS = "600"
+.Approved.Budgets.MaxTimeoutS = "3600"
+.Approved.Budgets.IdleTimeoutS = "300"
+.Approved.Budgets.MaxOutputMB = "16"
+.Approved.Review = "on"
+.CriterionSeq[AC1]
+.CriterionSeq[AC1] = "3"
+.Criteria[0]
+.Criteria[0].ID = "AC1"
+.Criteria[0].Expect = "Discount(200) == 15"
+.Criteria[0].Check = "go test -run TestDiscountPercent ./..."
+.Criteria[0].Cwd = "."
+.Criteria[0].ExpectRed = "true"
+.Runs[0]
+.Runs[0].Schema = "ship.evidence/1"
+.Runs[0].ID = "ev_01MAJ98NVH05BPSW4HYQ"
+.Runs[0].Item = "it_01MAJ98NK4PYX4W9ZADS"
+.Runs[0].Command = "go test -run TestDiscountPercent ./..."
+.Runs[0].CommandKey = "ck_613b96abd6a0d3d7"
+.Runs[0].Cwd = "."
+.Runs[0].Snapshot = "sn_0359b80853e8d9fe8d71"
+.Runs[0].Tree = "0f62fe0c855213b1a33b36bc77a34c38165fba4e"
+.Runs[0].Env = "en_fd5c4362aff8201046a4"
+.Runs[0].Purpose = "red"
+.Runs[0].Criterion = "AC1"
+.Runs[0].Exit = "1"
+.Runs[0].Verdict = "fail"
+.Runs[0].Tests.Runner = "go"
+.Runs[0].Tests.Parsed = "true"
+.Runs[0].Tests.Selected = "1"
+.Runs[0].Tests.Failed = "1"
+.Runs[0].Tests.Failing[0]
+.Runs[0].Tests.Failing[0] = "TestDiscountPercent"
+.Runs[0].Started = 2026-12-23T20:25:14.666646072Z
+.Runs[0].DurationMs = "199"
+.Runs[0].OutputBlob = "3a7335653ad069aa8641bbfe683abdcdb239d780de45b4602a69079ebe45c6ff"
+.Runs[0].OutputBytes = "114"
+.Runs[0].Signature = "fs_15119bd60083"
+.Runs[0].Source = "engine"
+.Runs[1]
+.Runs[1].Schema = "ship.evidence/1"
+.Runs[1].ID = "ev_01MAJ98P3J3JTJHEZGS3"
+.Runs[1].Item = "it_01MAJ98NK4PYX4W9ZADS"
+.Runs[1].Command = "go test -run TestDiscountPercent ./..."
+.Runs[1].CommandKey = "ck_613b96abd6a0d3d7"
+.Runs[1].Cwd = "."
+.Runs[1].Snapshot = "sn_594123b54ec3ecd2a1b0"
+.Runs[1].Tree = "df0c9a930e11f5ecbd3372a5c00e8748973c7933"
+.Runs[1].Env = "en_fd5c4362aff8201046a4"
+.Runs[1].Purpose = "green"
+.Runs[1].Criterion = "AC1"
+.Runs[1].Verdict = "pass"
+.Runs[1].Tests.Runner = "go"
+.Runs[1].Tests.Parsed = "true"
+.Runs[1].Tests.Selected = "-1"
+.Runs[1].Started = 2026-12-23T20:25:14.912616525Z
+.Runs[1].DurationMs = "209"
+.Runs[1].OutputBlob = "03b96352d5e9b0126ad5b42fdefaca40baecc45bca8e91c511a64e994b993e2f"
+.Runs[1].OutputBytes = "29"
+.Runs[1].Source = "engine"
+.RunSeq[ev_01MAJ98NVH05BPSW4HYQ]
+.RunSeq[ev_01MAJ98NVH05BPSW4HYQ] = "5"
+.RunSeq[ev_01MAJ98P3J3JTJHEZGS3]
+.RunSeq[ev_01MAJ98P3J3JTJHEZGS3] = "7"
+.Notes[0]
+.Notes[0].Seq = "8"
+.Notes[0].TS = 2026-12-23T20:25:15.136087655Z
+.Notes[0].Actor = "lead"
+.Notes[0].Kind = "blocker"
+.Notes[0].Text = "needs a key"
+.Notes[0].Source = "lead"
+.Notes[1]
+.Notes[1].Seq = "9"
+.Notes[1].TS = 2026-12-23T20:25:15.146294695Z
+.Notes[1].Actor = "lead"
+.Notes[1].Kind = "decision"
+.Notes[1].Text = "the key is in place now"
+.Notes[1].Source = "user_chat"
+.Notes[1].Ref = "unblock"
+.Notes[1].Snapshot = "sn_594123b54ec3ecd2a1b0"
+.Notes[2]
+.Notes[2].Seq = "10"
+.Notes[2].TS = 2026-12-23T20:25:15.147537526Z
+.Notes[2].Actor = "lead"
+.Notes[2].Kind = "unblocked"
+.Notes[2].Text = "the key is in place now"
+.Notes[2].Source = "user_chat"
+.Notes[2].Snapshot = "sn_594123b54ec3ecd2a1b0"
+.Events = "10"
+.LastSeq = "10"
+.LeaseSession = "ses_01MAJ98NK3MPDTT067J0"
+.MapSource = "builtin"
+.Map[0]
+.Map[0] = "price.go"
+.Skills[0]
+.Skills[0] = "brainstorming"
+after each of 10 events: 6d13547f5c899cea8bb60d696be00aa14e0daadd8cf948c67095cd37454c331d

@@ -1,0 +1,30 @@
+{
+  "schema": "ship.charter/1",
+  "done_checks": [],
+  "sensitive": [
+    "**/auth/**",
+    "**/*auth*.*",
+    "**/*permission*",
+    "**/*secret*",
+    "**/payments/**",
+    "**/billing/**",
+    "**/migrations/**",
+    ".github/workflows/**",
+    ".gitlab-ci.yml",
+    ".ship/**",
+    "**/.env*"
+  ],
+  "scratch": [
+    "notes/**",
+    "scratch/**",
+    "**/*.notes.md"
+  ],
+  "budgets": {
+    "max_runs": 80,
+    "max_same_failure": 3,
+    "default_timeout_s": 600,
+    "max_timeout_s": 3600,
+    "idle_timeout_s": 300,
+    "max_output_mb": 16
+  }
+}

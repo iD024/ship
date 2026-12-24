@@ -349,10 +349,10 @@ func TestInspect(t *testing.T) {
 	if c, _ := r.RefCommit(ctx, "ship/it/none"); c != "" {
 		t.Fatal("missing branch")
 	}
-	if ok, _ := r.CommitExists(ctx, b); !ok {
+	if c, _ := r.RefCommit(ctx, b); c != b {
 		t.Fatal("base exists")
 	}
-	if ok, _ := r.CommitExists(ctx, strings.Repeat("0", 40)); ok {
+	if c, _ := r.RefCommit(ctx, strings.Repeat("0", 40)); c != "" {
 		t.Fatal("bogus commit")
 	}
 	if err := r.SetRef(ctx, "refs/ship/it/base", b); err != nil {
@@ -380,7 +380,7 @@ func TestInspect(t *testing.T) {
 	}
 }
 
-// 0.3.5 fix: a Builder's commit leaves untracked tool output out.
+// A Builder's commit leaves untracked tool output out.
 func TestM35CommitLeavesToolOutputOut(t *testing.T) {
 	r, d := newRepo(t)
 	if err := r.EnsureExclude(ctx); err != nil {

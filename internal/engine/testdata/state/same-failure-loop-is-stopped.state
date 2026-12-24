@@ -1,0 +1,195 @@
+.ScopeSeq = "3"
+.Item = "it_01MAJ98MQCH24BX1MWY9"
+.Project = "pr_4142C450BC459CCF"
+.Root = "/tmp/TestSameFailureLoopIsStopped2359736054/001"
+.Request = "Fix Add: it subtracts"
+.Mode = "debug"
+.Risk = "routine"
+.Reason = "one function, existing package"
+.Status = "active"
+.Created = 2026-12-23T20:25:13.722012924Z
+.Updated = 2026-12-23T20:25:14.49341629Z
+.BaseCommit = "cf8c206da35a45cb5d08969364584c1c4cdd3715"
+.BaseTree = "522e3ecebb5a53621c367dc0f28ddd8dbd271af5"
+.StartSnapshot = "sn_e683053b98532917b906"
+.StartTree = "522e3ecebb5a53621c367dc0f28ddd8dbd271af5"
+.Approved.Schema = "ship.charter/1"
+.Approved.DoneChecks[0]
+.Approved.DoneChecks[0].Name = "go-test"
+.Approved.DoneChecks[0].Command = "go test ./..."
+.Approved.DoneChecks[1]
+.Approved.DoneChecks[1].Name = "go-vet"
+.Approved.DoneChecks[1].Command = "go vet ./..."
+.Approved.Sensitive[0]
+.Approved.Sensitive[0] = "**/auth/**"
+.Approved.Sensitive[1]
+.Approved.Sensitive[1] = "**/*auth*.*"
+.Approved.Sensitive[2]
+.Approved.Sensitive[2] = "**/*permission*"
+.Approved.Sensitive[3]
+.Approved.Sensitive[3] = "**/*secret*"
+.Approved.Sensitive[4]
+.Approved.Sensitive[4] = "**/payments/**"
+.Approved.Sensitive[5]
+.Approved.Sensitive[5] = "**/billing/**"
+.Approved.Sensitive[6]
+.Approved.Sensitive[6] = "**/migrations/**"
+.Approved.Sensitive[7]
+.Approved.Sensitive[7] = ".github/workflows/**"
+.Approved.Sensitive[8]
+.Approved.Sensitive[8] = ".gitlab-ci.yml"
+.Approved.Sensitive[9]
+.Approved.Sensitive[9] = ".ship/**"
+.Approved.Sensitive[10]
+.Approved.Sensitive[10] = "**/.env*"
+.Approved.Scratch[0]
+.Approved.Scratch[0] = "notes/**"
+.Approved.Scratch[1]
+.Approved.Scratch[1] = "scratch/**"
+.Approved.Scratch[2]
+.Approved.Scratch[2] = "**/*.notes.md"
+.Approved.Budgets.MaxRuns = "80"
+.Approved.Budgets.MaxSameFailure = "3"
+.Approved.Budgets.DefaultTimeoutS = "600"
+.Approved.Budgets.MaxTimeoutS = "3600"
+.Approved.Budgets.IdleTimeoutS = "300"
+.Approved.Budgets.MaxOutputMB = "16"
+.CriterionSeq[AC1]
+.CriterionSeq[AC1] = "3"
+.Criteria[0]
+.Criteria[0].ID = "AC1"
+.Criteria[0].Expect = "Add(2,3) == 5"
+.Criteria[0].Check = "go test -run TestAdd ./..."
+.Criteria[0].Cwd = "."
+.Criteria[0].ExpectRed = "true"
+.Runs[0]
+.Runs[0].Schema = "ship.evidence/1"
+.Runs[0].ID = "ev_01MAJ98MXHYQJ7JGEBWB"
+.Runs[0].Item = "it_01MAJ98MQCH24BX1MWY9"
+.Runs[0].Command = "go test -run TestAdd ./..."
+.Runs[0].CommandKey = "ck_c67f8e7e286392e8"
+.Runs[0].Cwd = "."
+.Runs[0].Snapshot = "sn_861a7114b579e57ab9ef"
+.Runs[0].Tree = "1d710b63a6a3200d1b466726e28618a009613b9f"
+.Runs[0].Env = "en_fd5c4362aff8201046a4"
+.Runs[0].Purpose = "check"
+.Runs[0].Exit = "1"
+.Runs[0].Verdict = "fail"
+.Runs[0].Tests.Runner = "go"
+.Runs[0].Tests.Parsed = "true"
+.Runs[0].Tests.Selected = "1"
+.Runs[0].Tests.Failed = "1"
+.Runs[0].Tests.Failing[0]
+.Runs[0].Tests.Failing[0] = "TestAdd"
+.Runs[0].Started = 2026-12-23T20:25:13.742562363Z
+.Runs[0].DurationMs = "162"
+.Runs[0].OutputBlob = "cadb485dfe0d616ddc9dd3024148079ccf2e8a0c4e094b815cb3700b37a68c1b"
+.Runs[0].OutputBytes = "107"
+.Runs[0].Signature = "fs_b7ff8ccf7190"
+.Runs[0].Source = "engine"
+.Runs[1]
+.Runs[1].Schema = "ship.evidence/1"
+.Runs[1].ID = "ev_01MAJ98N2NKJSKAVRYAB"
+.Runs[1].Item = "it_01MAJ98MQCH24BX1MWY9"
+.Runs[1].Command = "go test -run TestAdd ./..."
+.Runs[1].CommandKey = "ck_c67f8e7e286392e8"
+.Runs[1].Cwd = "."
+.Runs[1].Snapshot = "sn_861a7114b579e57ab9ef"
+.Runs[1].Tree = "1d710b63a6a3200d1b466726e28618a009613b9f"
+.Runs[1].Env = "en_fd5c4362aff8201046a4"
+.Runs[1].Purpose = "check"
+.Runs[1].Exit = "1"
+.Runs[1].Verdict = "fail"
+.Runs[1].Tests.Runner = "go"
+.Runs[1].Tests.Parsed = "true"
+.Runs[1].Tests.Selected = "1"
+.Runs[1].Tests.Failed = "1"
+.Runs[1].Tests.Failing[0]
+.Runs[1].Tests.Failing[0] = "TestAdd"
+.Runs[1].Started = 2026-12-23T20:25:13.935660472Z
+.Runs[1].DurationMs = "134"
+.Runs[1].OutputBlob = "cadb485dfe0d616ddc9dd3024148079ccf2e8a0c4e094b815cb3700b37a68c1b"
+.Runs[1].OutputBytes = "107"
+.Runs[1].Signature = "fs_b7ff8ccf7190"
+.Runs[1].Source = "engine"
+.Runs[2]
+.Runs[2].Schema = "ship.evidence/1"
+.Runs[2].ID = "ev_01MAJ98N98B9MSQZR4YN"
+.Runs[2].Item = "it_01MAJ98MQCH24BX1MWY9"
+.Runs[2].Command = "go test -run TestAdd ./..."
+.Runs[2].CommandKey = "ck_c67f8e7e286392e8"
+.Runs[2].Cwd = "."
+.Runs[2].Snapshot = "sn_861a7114b579e57ab9ef"
+.Runs[2].Tree = "1d710b63a6a3200d1b466726e28618a009613b9f"
+.Runs[2].Env = "en_fd5c4362aff8201046a4"
+.Runs[2].Purpose = "check"
+.Runs[2].Exit = "1"
+.Runs[2].Verdict = "fail"
+.Runs[2].Tests.Runner = "go"
+.Runs[2].Tests.Parsed = "true"
+.Runs[2].Tests.Selected = "1"
+.Runs[2].Tests.Failed = "1"
+.Runs[2].Tests.Failing[0]
+.Runs[2].Tests.Failing[0] = "TestAdd"
+.Runs[2].Started = 2026-12-23T20:25:14.115919141Z
+.Runs[2].DurationMs = "164"
+.Runs[2].OutputBlob = "cadb485dfe0d616ddc9dd3024148079ccf2e8a0c4e094b815cb3700b37a68c1b"
+.Runs[2].OutputBytes = "107"
+.Runs[2].Signature = "fs_b7ff8ccf7190"
+.Runs[2].Source = "engine"
+.Runs[3]
+.Runs[3].Schema = "ship.evidence/1"
+.Runs[3].ID = "ev_01MAJ98NFXN0469TJN0E"
+.Runs[3].Item = "it_01MAJ98MQCH24BX1MWY9"
+.Runs[3].Command = "go test -run TestAdd ./..."
+.Runs[3].CommandKey = "ck_c67f8e7e286392e8"
+.Runs[3].Cwd = "."
+.Runs[3].Snapshot = "sn_861a7114b579e57ab9ef"
+.Runs[3].Tree = "1d710b63a6a3200d1b466726e28618a009613b9f"
+.Runs[3].Env = "en_fd5c4362aff8201046a4"
+.Runs[3].Purpose = "check"
+.Runs[3].Exit = "1"
+.Runs[3].Verdict = "fail"
+.Runs[3].Tests.Runner = "go"
+.Runs[3].Tests.Parsed = "true"
+.Runs[3].Tests.Selected = "1"
+.Runs[3].Tests.Failed = "1"
+.Runs[3].Tests.Failing[0]
+.Runs[3].Tests.Failing[0] = "TestAdd"
+.Runs[3].Started = 2026-12-23T20:25:14.314659918Z
+.Runs[3].DurationMs = "178"
+.Runs[3].OutputBlob = "cadb485dfe0d616ddc9dd3024148079ccf2e8a0c4e094b815cb3700b37a68c1b"
+.Runs[3].OutputBytes = "107"
+.Runs[3].Signature = "fs_b7ff8ccf7190"
+.Runs[3].Source = "engine"
+.RunSeq[ev_01MAJ98MXHYQJ7JGEBWB]
+.RunSeq[ev_01MAJ98MXHYQJ7JGEBWB] = "5"
+.RunSeq[ev_01MAJ98N2NKJSKAVRYAB]
+.RunSeq[ev_01MAJ98N2NKJSKAVRYAB] = "7"
+.RunSeq[ev_01MAJ98N98B9MSQZR4YN]
+.RunSeq[ev_01MAJ98N98B9MSQZR4YN] = "9"
+.RunSeq[ev_01MAJ98NFXN0469TJN0E]
+.RunSeq[ev_01MAJ98NFXN0469TJN0E] = "13"
+.Notes[0]
+.Notes[0].Seq = "11"
+.Notes[0].TS = 2026-12-23T20:25:14.286859537Z
+.Notes[0].Actor = "lead"
+.Notes[0].Kind = "dead_end"
+.Notes[0].Text = "rerunning without changes"
+.Notes[0].Source = "lead"
+.BudgetHits[0]
+.BudgetHits[0].Seq = "10"
+.BudgetHits[0].TS = 2026-12-23T20:25:14.284405695Z
+.BudgetHits[0].Actor = "lead"
+.BudgetHits[0].Kind = "budget_hit"
+.BudgetHits[0].Text = "same failure 3 times: go test -run TestAdd ./..."
+.BudgetHits[0].Ref = "loop:fs_b7ff8ccf7190"
+.Events = "13"
+.LastSeq = "13"
+.LeaseSession = "ses_01MAJ98MQB6SBJPASWMS"
+.MapSource = "builtin"
+.Map[0]
+.Map[0] = "calc.go"
+.Skills[0]
+.Skills[0] = "systematic-debugging"
+after each of 13 events: ac2820a22d06eae228899166db36f0129c91d33861d97455074eb23958b37d9f

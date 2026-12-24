@@ -8,8 +8,9 @@ import (
 	"time"
 )
 
-// M2.6: notes saved in the repo during a review don't void it (run 3 of the M2.5 tests).
+// Notes saved in the repo during a review don't void it (run 3 of the M2.5 tests).
 func TestScratchNotesKeepReview(t *testing.T) {
+	t.Parallel()
 	e, item, repo := provenStandard(t, "standard")
 	os.MkdirAll(filepath.Join(repo, "notes"), 0o755)
 	write(t, repo, "notes/test-3.md", "written before the review")
@@ -30,6 +31,7 @@ func TestScratchNotesKeepReview(t *testing.T) {
 }
 
 func TestRejectedReportNamesFiles(t *testing.T) {
+	t.Parallel()
 	e, item, repo := provenStandard(t, "standard")
 	pk := requestReview(t, e, item, "")
 	write(t, repo, "test-3.md", "notes at the repo root count")
@@ -40,6 +42,7 @@ func TestRejectedReportNamesFiles(t *testing.T) {
 }
 
 func TestExploreRunThatChangesFilesWarns(t *testing.T) {
+	t.Parallel()
 	e, item, repo := provenStandard(t, "standard")
 	write(t, repo, "old_test.js", "x")
 	out, err := e.Run(ctx, RunInput{Item: item, Purpose: "explore", Command: "rm -f old_test.js"}, nil)
@@ -53,6 +56,7 @@ func TestExploreRunThatChangesFilesWarns(t *testing.T) {
 }
 
 func TestSearchBudgetPerPacket(t *testing.T) {
+	t.Parallel()
 	e, item, _ := provenStandard(t, "standard")
 	pk := requestReview(t, e, item, "")
 	rv := reviewer(e)
@@ -77,6 +81,7 @@ func TestSearchBudgetPerPacket(t *testing.T) {
 }
 
 func TestStatsExplainsReviewerConnection(t *testing.T) {
+	t.Parallel()
 	e, item, repo := provenStandard(t, "standard")
 	e.RecordServer("initialize", 0) // the Lead's server, before the request
 	os.MkdirAll(filepath.Join(repo, ".agents", "agents"), 0o755)
@@ -110,6 +115,7 @@ func TestStatsExplainsReviewerConnection(t *testing.T) {
 }
 
 func TestUntrackedPlanHasNoStatus(t *testing.T) {
+	t.Parallel()
 	repo, home := shopRepo(t), t.TempDir()
 	e := newEngine(t, home)
 	b, err := e.Start(ctx, StartInput{Project: repo, Request: "Make Discount a percentage", Mode: "build", Risk: "routine", Reason: "new code",
@@ -134,6 +140,7 @@ func TestUntrackedPlanHasNoStatus(t *testing.T) {
 }
 
 func TestStatsWithoutItem(t *testing.T) {
+	t.Parallel()
 	e, item, repo := provenStandard(t, "routine")
 	out, err := e.ProjectStats(ctx, repo, false)
 	if err != nil || !strings.Contains(out, "Newest item") || !strings.Contains(out, "Item "+item) {

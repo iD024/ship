@@ -87,13 +87,23 @@ To restore the previous Antigravity configuration, run `ship connect antigravity
 /ship build from docs/requirements.md
 ```
 
-SHIP outlines the document. The agent asks its questions in one batch, then records a design and a plan with tasks per part, a spec health line and a preset floor of checks, and waits for your one yes. After that the agent only calls `ship_next`. The engine runs setup commands, hands out one Builder per task (several at once when a part splits cleanly), merges their work, runs the checks, gives a failing check one fix step, and commits each part to the branch `ship/<spec>`. Your checkout and HEAD are not touched. The run ends with **SPEC VERIFIED** and a report. To take the work, run `ship commit --spec docs/requirements.md` (add `--dry-run` to preview): when your branch hasn't moved and the files match, it moves your branch to `ship/<spec>` with no new commits.
+SHIP outlines the document. The agent asks its questions in one batch, then records a design and a plan with tasks per part, a spec health line and a preset floor of checks, and waits for your one yes. The same message says which parts get an independent review. After that the agent only calls `ship_next`. The engine runs setup commands, hands out one Builder per task (several at once when a part splits cleanly), merges their work, runs the checks, gives a failing check one fix step, and commits each part to the branch `ship/<spec>`. Your checkout and HEAD are not touched. The run ends with a report that names the proof for each acceptance line, and lists the lines that need your own eyes. The verdict is **SPEC VERIFIED**, or **SPEC CHECKED, NOT REVIEWED** when a part had no review (the default for standard parts). To take the work, run `ship commit --spec docs/requirements.md` (add `--dry-run` to preview): when your branch hasn't moved and the files match, it moves your branch to `ship/<spec>` with no new commits.
 
-If a check still fails after the fix step, the agent asks you. Say "fix it" and the agent passes your words to a Builder through `ship_next`, instead of editing the code itself.
+The folder can hold just the spec. SHIP checks for a git repository, a first commit, the agent files and the commands the plan needs before it asks, lists what is missing in the same message as the plan, and sets it up after your yes. Its first commit holds only the spec, a `.gitignore` and SHIP's own files; everything else stays untracked. An existing repository's history is never changed. When SHIP has just installed the agent files, it asks you once to open a new conversation and type `/ship continue`, because the App may not know them before that.
 
-The plan's done checks gate every part after your yes. Use `ship spec docs/requirements.md` to see progress and `ship stats --spec docs/requirements.md` for figures per part. `ship conduct docs/requirements.md --runner agy` runs the same loop with headless agents and no chat.
+A task can list `run` commands that make files an agent can't write, such as images. You approve them with the plan, and SHIP runs them after the task's files are written and before its checks.
+
+If a check still fails after the fix step, the agent asks you. Say "fix it" and the agent passes your words to a Builder through `ship_next`, instead of editing the code itself. Only you can switch the rest of a run to the agent building alone: say so, and it passes your words as `ship_next(solo=…)`. Each part is still committed on its own. You can also answer these in the chat: waive a missing failing test, go solo, try a task again, restart or cancel a part, unblock, and accept a part that the Reviewer passed. The final report lists them with your words and says how an accept was checked. Waiving a review, risk, charter changes and the final `ship commit` stay in the terminal.
+
+If a crash damages git's files, the next `ship_next` rebuilds the lost commit from SHIP's records and says so, or names the file it can't get back.
+
+Folders the spec names that git doesn't track (source PDFs, raw data) are listed in the plan, and Builders see them read-only. Builder worktrees live in the SHIP store, outside your repository, so your test runner and linter never pick them up.
+
+The plan's done checks run at every part. Each one is advisory until it first passes, then it gates every later part, and it always gates the last part. Use `ship spec docs/requirements.md` to see progress and `ship stats --spec docs/requirements.md` for figures per part.
 
 Optional charter keys: `team.parallel` (`auto`, `on`, `off`), `team.builder_model` (`auto`, `inherit`, `flash`), `spec.commit` (`branch`, `off`), `spec.pause_between_parts` and `conduct.fix_attempts` (0 to 2).
+
+With `team.parallel` on `auto`, your agent builds a wave of one task itself and sends a wave of two or more to Builders. `on` always uses Builders and `off` never does. The choice is fixed when a part starts, and `ship stats --spec` shows it with its reason.
 
 ## Verification
 
@@ -118,7 +128,7 @@ ship connect antigravity --project .
 ```
 
 - **Reviewer** inspects a frozen copy of the goal, criteria, evidence, and diff. SHIP checks quoted lines against that snapshot.
-- **Builders** can work on independent tasks in separate Git worktrees. SHIP merges their changes, reruns checks, and holds the result if it overlaps your edits.
+- **Builders** work on the tasks of a spec build in separate Git worktrees. SHIP merges their changes, reruns checks, and holds the result if it overlaps your edits. Other work is always built by your agent itself.
 - **Workspace hooks** can block direct terminal commands and writes to protected files. Hooks can fail open. The engine enforces its rules on operations it receives.
 
 The first Build, Debug, or Design item creates `.ship/project.json` and `.ship/charter.json`. Commit these files to share the project rules. To remove the repository integration, run `ship connect antigravity --project . --undo`.
@@ -136,6 +146,12 @@ Run `ship status` in your repository to find an item ID. Substitute it for `ITEM
 | `ship spec PATH` | See completed parts, dependencies, and open questions. |
 | `ship commit ITEM --dry-run` | Preview the files SHIP would commit for a finished item. |
 | `ship doctor` | Diagnose environment and integration issues. |
+| `ship timeline --last` | Read what happened in the last run, in order, with problems marked. |
+| `ship diagnose --last` | Find why a run stalled or failed: evidence, likely cause, next step. |
+| `ship debug bundle --last` | Write one redacted report to attach to a bug. |
+| `ship clean --old-versions --dry-run` | See which old SHIP binaries nothing uses any more. Without `--dry-run` they are removed. |
+
+SHIP keeps a debug trace beside its records (`trace.jsonl` in the SHIP store, rotated at 8 MB). It never reaches the agent, never stores file contents and never changes a result. `SHIP_TRACE=off`, `ship debug off` or `"trace": false` in `.ship/project.json` turns it off.
 
 Run `ship commit ITEM` yourself to commit the previewed changes. SHIP checks that the checkout still matches the finished item and never pushes.
 
@@ -143,7 +159,7 @@ Run `ship` without arguments for the full command list, including `ship start`, 
 
 ## Development
 
-This checkout contains **SHIP 0.3.7**. The project is pre-1.0 and interfaces may change. See [Releases](https://github.com/iD024/ship/releases) for published builds.
+This checkout contains **SHIP 0.3.11** ([changelog](CHANGELOG.md)). The project is pre-1.0 and interfaces may change. See [Releases](https://github.com/iD024/ship/releases) for published builds.
 
 With **Go 1.27.5 or newer**, run the following from the repository root.
 
@@ -154,8 +170,8 @@ go build -o bin/ship ./cmd/ship
 ./bin/ship version
 ```
 
-Run `go test -race ./...` for concurrency, runner, or recovery changes. The local build stays separate from your installed release. To use it with Antigravity, run `./bin/ship connect antigravity`.
+Read [AGENTS.md](AGENTS.md) before changing the engine. Run `go test -race ./...` for concurrency, runner, or recovery changes. The local build stays separate from your installed release. To use it with Antigravity, run `./bin/ship connect antigravity`.
 
 The [CLI](cmd/ship) and [MCP server](internal/mcp) share the same [engine](internal/engine). Start with the [skill](assets/skill/SKILL.md) for agent behavior or follow a check through the [runner](internal/runner), [snapshots](internal/snapshot), and [evidence rules](internal/evidence).
 
-[Design](docs/ship-final-design.md) · [Parallel builds](docs/m3-status.md) · [Review policy](docs/m31-status.md) · [Spec intake](docs/m34-status.md) · [Conductor fixes](docs/m37-status.md) · [Releasing](docs/RELEASING.md) · [MIT license](LICENSE)
+[How it is built](PROJECT_CONTEXT.md) · [Changelog](CHANGELOG.md) · [Design](docs/ship-final-design.md) · [History](docs/history) · [Releasing](docs/RELEASING.md) · [MIT license](LICENSE)

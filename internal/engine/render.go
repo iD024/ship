@@ -33,7 +33,7 @@ func RenderRun(o *RunOutput) string {
 	for _, n := range o.Notes {
 		b.WriteString("Note: " + n + "\n")
 	}
-	// 0.3.3: the output is re-read on every later turn, so show only what a reader needs.
+	// The output is re-read on every later turn, so show only what a reader needs.
 	// A passing run with parsed test counts needs a few lines; a failure keeps the most
 	// useful part of its tail. The whole output stays in the evidence blob.
 	tail := o.Tail
@@ -73,9 +73,9 @@ func RenderFinish(r *FinishResult, handoff string) string {
 	case r.Status == StVerified:
 		b.WriteString("VERIFIED. The item is done; tell the user what was proven.\n")
 	case r.Status == StChecked:
-		b.WriteString("CHECKED, NOT REVIEWED. Every check passed on the current files, but the independent Reviewer is off for this repository, so this is not VERIFIED. Say \"checked, not reviewed\" to the user, not \"verified\".\n")
+		b.WriteString("CHECKED, NOT REVIEWED. Every check passed on the current files, but nobody independent reviewed the change, so this is not VERIFIED. Say \"checked, not reviewed\" to the user, not \"verified\".\n")
 	case r.Status == StAnswered && r.Spec != "" && strings.HasPrefix(r.Spec, "SPEC PLANNED"):
-		// 0.3.4: an intake that planned its parts (Spec carries the headline and table).
+		// An intake that planned its parts (Spec carries the headline and table).
 	case r.Status == StAnswered:
 		b.WriteString("ANSWERED.\n")
 	case r.Status == StReviewed:
@@ -83,7 +83,7 @@ func RenderFinish(r *FinishResult, handoff string) string {
 	case r.Status == statusDesignApproved:
 		b.WriteString("DESIGN APPROVED. Continue this item in Build mode.\n")
 	case r.Status == StReadyForReview:
-		b.WriteString("READY FOR REVIEW: every check passed; the user must review (risk requires it).\n")
+		b.WriteString("READY FOR REVIEW: every check passed; the user must review (risk requires it).\n" + r.Accept)
 	default:
 		b.WriteString("Status: " + r.Status + "\n")
 	}

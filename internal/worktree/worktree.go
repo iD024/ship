@@ -17,6 +17,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -30,8 +31,8 @@ import (
 // ExcludeLine keeps SHIP's worktrees out of the owner's git status and snapshots.
 const ExcludeLine = ".ship/wt/"
 
-// RunsExcludeLine keeps `ship conduct`'s run logs (.ship/runs/<run>/conduct.log) out of
-// snapshots: a log written during a review would otherwise change the code under review.
+// RunsExcludeLine keeps the run logs older versions wrote (.ship/runs/<run>/conduct.log)
+// out of snapshots.
 const RunsExcludeLine = ".ship/runs/"
 
 // Identity of commits SHIP makes.
@@ -92,10 +93,10 @@ func identity(name string) []string {
 // run executes git in dir and returns its stdout. A non-zero exit is an error carrying
 // stderr; a deadline kills the whole process group.
 func (r Repo) run(ctx context.Context, dir string, timeout time.Duration, env []string, stdin []byte, args ...string) ([]byte, error) {
-	full := append([]string{"-c", "core.pager=cat", "-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false", "-c", "core.hooksPath=/dev/null"}, args...)
+	full := slices.Concat([]string{"-c", "core.pager=cat", "-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false", "-c", "core.hooksPath=/dev/null"}, fsx.GitDurable, args)
 	c := exec.Command(r.bin(), full...)
 	c.Dir = dir
-	c.Env = append(append(os.Environ(), baseEnv...), env...)
+	c.Env = slices.Concat(os.Environ(), baseEnv, fsx.GitEnv(dir), env)
 	if stdin != nil {
 		c.Stdin = bytes.NewReader(stdin)
 	}
@@ -197,7 +198,11 @@ func (r Repo) EnsureExclude(ctx context.Context) error {
 func (r Repo) Base(ctx context.Context, tree, parent, msg string) (string, error) {
 	args := []string{"commit-tree", tree, "-m", msg}
 	if parent != "" {
-		if p, _ := r.RefCommit(ctx, parent); p != "" {
+		p, err := r.RefCommit(ctx, parent)
+		if err != nil {
+			return "", err
+		}
+		if p != "" {
 			args = append(args, "-p", p)
 		}
 	}
@@ -219,21 +224,47 @@ func (r Repo) DeleteRef(ctx context.Context, ref string) error {
 	return err
 }
 
-// RefCommit returns the commit a ref, branch or commit id names, or "" if none.
+var reHexID = regexp.MustCompile(`^[0-9a-f]{7,64}$`)
+
+// RefCommit returns the commit a ref, branch or commit id names, or "" if none. A ref that
+// exists but whose file or commit git can't read (a crash damaged it) is an error, so it is
+// never taken for a missing one.
 func (r Repo) RefCommit(ctx context.Context, ref string) (string, error) {
 	out, err := r.git(ctx, r.Root, 0, nil, "rev-parse", "--verify", "-q", ref+"^{commit}")
 	var ee *ExitError
-	if errors.As(err, &ee) {
+	if !errors.As(err, &ee) {
+		return out, err
+	}
+	if reHexID.MatchString(ref) {
 		return "", nil
 	}
-	return out, err
+	id, err := r.git(ctx, r.Root, 0, nil, "rev-parse", "--verify", "-q", ref)
+	if err == nil {
+		return "", &UnreadableRef{Ref: ref, Err: fmt.Errorf("it points at commit %.12s, which is damaged or missing", id)}
+	}
+	if errors.As(err, &ee) && !strings.Contains(ee.Stderr, "broken") {
+		if ref != "HEAD" {
+			return "", nil
+		}
+		// An unborn branch still has a name; a damaged branch file doesn't resolve at all.
+		if _, serr := r.git(ctx, r.Root, 0, nil, "symbolic-ref", "-q", "HEAD"); serr == nil {
+			return "", nil
+		}
+	}
+	if !errors.As(err, &ee) {
+		return "", err
+	}
+	return "", &UnreadableRef{Ref: ref, Err: err}
 }
 
-// CommitExists reports whether id names a commit in the repository.
-func (r Repo) CommitExists(ctx context.Context, id string) (bool, error) {
-	c, err := r.RefCommit(ctx, id)
-	return c != "", err
+// UnreadableRef is a ref that exists but that git can't follow to a commit.
+type UnreadableRef struct {
+	Ref string
+	Err error
 }
+
+func (e *UnreadableRef) Error() string { return e.Ref + " can't be read: " + e.Err.Error() }
+func (e *UnreadableRef) Unwrap() error { return e.Err }
 
 func sameDir(a, b string) bool {
 	ra, err1 := filepath.EvalSymlinks(a)
@@ -284,10 +315,12 @@ func (r Repo) Add(ctx context.Context, path, branch, base string, share []string
 			return err
 		}
 	}
+	share = slices.Clone(share)
+	slices.Sort(share) // an outer folder before one inside it
 	for _, d := range share {
 		src := filepath.Join(r.Root, d)
 		dst := filepath.Join(path, d)
-		if fi, err := os.Stat(src); err != nil || !fi.IsDir() {
+		if fi, err := os.Stat(src); err != nil || !fi.IsDir() || throughLink(path, d) {
 			continue
 		}
 		if _, err := os.Lstat(dst); err == nil {
@@ -303,6 +336,17 @@ func (r Repo) Add(ctx context.Context, path, branch, base string, share []string
 	return nil
 }
 
+// throughLink reports whether a folder above rel in the worktree at path is a link: rel is
+// there already, and a path below a link means nothing to git.
+func throughLink(path, rel string) bool {
+	for d := filepath.Dir(filepath.Clean(rel)); d != "." && d != string(filepath.Separator); d = filepath.Dir(d) {
+		if fi, err := os.Lstat(filepath.Join(path, d)); err == nil && fi.Mode()&os.ModeSymlink != 0 {
+			return true
+		}
+	}
+	return false
+}
+
 func (r Repo) checkLock(ctx context.Context, dir string) error {
 	gd, err := r.git(ctx, dir, 0, nil, "rev-parse", "--absolute-git-dir")
 	if err != nil {
@@ -315,32 +359,36 @@ func (r Repo) checkLock(ctx context.Context, dir string) error {
 	return nil
 }
 
-// Commit commits everything changed in the worktree at path as the SHIP builder,
-// leaving out the shared directories. It returns the branch's commit and whether a
-// new commit was made.
+// Commit commits everything changed in the worktree at path as the SHIP builder. The
+// shared folders stay as they are at HEAD, linked or not. It returns the branch's commit
+// and whether a new commit was made.
+//
+// The new files are named to git one by one. Asking for everything except the shared
+// folders does not work: git refuses an exclude below a link and one that is ignored.
 func (r Repo) Commit(ctx context.Context, path, msg string, share []string) (string, bool, error) {
 	if err := r.checkLock(ctx, path); err != nil {
 		return "", false, err
 	}
-	args := []string{"add", "-A", "--", "."}
-	for _, d := range share {
-		args = append(args, ":(exclude)"+d)
-	}
-	// 0.3.5: untracked tool output stays out of the commit, as it stays out of snapshots.
-	others, err := r.git(ctx, path, 0, nil, "ls-files", "-z", "--others", "--exclude-standard")
+	out, err := r.git(ctx, path, 0, nil, "ls-files", "-z", "--others", "--exclude-standard")
 	if err != nil {
 		return "", false, err
 	}
-	skip := policy.ToolArtifacts(path, strings.Split(others, "\x00"))
-	if _, err := r.git(ctx, path, 0, nil, args...); err != nil {
+	others := strings.Split(out, "\x00")
+	skip := map[string]bool{"": true}
+	for _, f := range policy.ToolArtifacts(path, others) { // as it stays out of snapshots
+		skip[f] = true
+	}
+	others = slices.DeleteFunc(others, func(f string) bool { return skip[f] || inAny(f, share) })
+	if _, err := r.git(ctx, path, 0, nil, "add", "-u", "--", "."); err != nil {
 		return "", false, err
 	}
-	for len(skip) > 0 {
-		n := min(len(skip), 200)
-		if _, err := r.git(ctx, path, 0, nil, append([]string{"--literal-pathspecs", "rm", "-q", "--cached", "--ignore-unmatch", "--"}, skip[:n]...)...); err != nil {
+	if len(others) > 0 {
+		if _, err := r.run(ctx, path, 0, nil, []byte(strings.Join(others, "\x00")+"\x00"), "--literal-pathspecs", "add", "--pathspec-from-file=-", "--pathspec-file-nul"); err != nil {
 			return "", false, err
 		}
-		skip = skip[n:]
+	}
+	if err := r.unstage(ctx, path, nil, "HEAD", share); err != nil {
+		return "", false, err
 	}
 	staged, err := r.git(ctx, path, 0, nil, "diff", "--cached", "--name-only")
 	if err != nil {
@@ -353,6 +401,42 @@ func (r Repo) Commit(ctx context.Context, path, msg string, share []string) (str
 	}
 	head, err := r.git(ctx, path, 0, nil, "rev-parse", "HEAD")
 	return head, staged != "", err
+}
+
+// inAny reports whether file f is one of the folders or lies in one.
+func inAny(f string, folders []string) bool {
+	f = strings.TrimSuffix(f, "/")
+	return slices.ContainsFunc(folders, func(d string) bool { return f == d || strings.HasPrefix(f, d+"/") })
+}
+
+// unstage gives the shared folders in an index the content they have at rev.
+func (r Repo) unstage(ctx context.Context, dir string, env []string, rev string, share []string) error {
+	if len(share) == 0 {
+		return nil
+	}
+	_, err := r.git(ctx, dir, 0, env, slices.Concat([]string{"--literal-pathspecs", "reset", "-q", rev, "--"}, share)...)
+	return err
+}
+
+// WithoutShared is tree with the shared folders as they are at rev: a snapshot of a
+// worktree may hold the links SHIP made there.
+func (r Repo) WithoutShared(ctx context.Context, tree, rev string, share []string) (string, error) {
+	if len(share) == 0 {
+		return tree, nil
+	}
+	tmp, err := os.MkdirTemp("", "ship-index-")
+	if err != nil {
+		return "", err
+	}
+	defer os.RemoveAll(tmp)
+	env := []string{"GIT_INDEX_FILE=" + filepath.Join(tmp, "index")}
+	if _, err := r.git(ctx, r.Root, 0, env, "read-tree", tree); err != nil {
+		return "", err
+	}
+	if err := r.unstage(ctx, r.Root, env, rev, share); err != nil {
+		return "", err
+	}
+	return r.git(ctx, r.Root, 0, env, "write-tree")
 }
 
 // Merge merges branches, in order, into the worktree at path with --no-ff. On a
@@ -377,13 +461,13 @@ func (r Repo) Merge(ctx context.Context, path string, branches []string) (string
 			r.git(ctx, path, 0, nil, "reset", "-q", "--hard", start)
 			return "", nil, err
 		}
-		conflicts, _ := r.git(ctx, path, 0, nil, "diff", "--name-only", "--diff-filter=U")
+		conflicts, _ := r.git(ctx, path, 0, nil, "diff", "--name-only", "-z", "--diff-filter=U")
 		r.git(ctx, path, 0, nil, "merge", "--abort")
 		if _, rerr := r.git(ctx, path, 0, nil, "reset", "-q", "--hard", start); rerr != nil {
 			return "", nil, rerr
 		}
 		var out []string
-		for _, c := range strings.Split(conflicts, "\n") {
+		for _, c := range strings.Split(conflicts, "\x00") {
 			if c != "" {
 				out = append(out, c)
 			}
@@ -403,20 +487,61 @@ func (r Repo) ResetTo(ctx context.Context, path, commit string) error {
 	return err
 }
 
-// Diff returns a binary patch from one commit to another.
-func (r Repo) Diff(ctx context.Context, from, to string) ([]byte, error) {
-	return r.run(ctx, r.Root, 0, nil, nil, "diff", "--binary", "--full-index", "--no-color", "--no-ext-diff", from, to)
+// Diff returns a binary patch from one commit to another, of the given paths or of all.
+func (r Repo) Diff(ctx context.Context, from, to string, paths ...string) ([]byte, error) {
+	args := []string{"--literal-pathspecs", "diff", "--binary", "--full-index", "--no-color", "--no-ext-diff", from, to}
+	if len(paths) > 0 {
+		args = append(append(args, "--"), paths...)
+	}
+	return r.run(ctx, r.Root, 0, nil, nil, args...)
+}
+
+// PutBack makes files in the worktree at path what they are in tree, removing the ones the
+// tree doesn't have and the directories that leaves empty.
+func (r Repo) PutBack(ctx context.Context, path, tree string, files []string) error {
+	out, err := r.git(ctx, r.Root, 0, nil, "ls-tree", "-r", "--name-only", "-z", tree)
+	if err != nil {
+		return err
+	}
+	in := map[string]bool{}
+	for _, f := range strings.Split(out, "\x00") {
+		in[f] = true
+	}
+	var old []string
+	for _, f := range files {
+		if in[f] {
+			old = append(old, f)
+			continue
+		}
+		if err := os.RemoveAll(filepath.Join(path, filepath.FromSlash(f))); err != nil {
+			return err
+		}
+		for d := filepath.Dir(filepath.FromSlash(f)); d != "."; d = filepath.Dir(d) {
+			if os.Remove(filepath.Join(path, d)) != nil {
+				break
+			}
+		}
+	}
+	for len(old) > 0 {
+		n := min(len(old), 200)
+		args := append([]string{"--literal-pathspecs", "restore", "--source=" + tree, "--worktree", "--"}, old[:n]...)
+		if _, err := r.git(ctx, path, 0, nil, args...); err != nil {
+			return err
+		}
+		old = old[n:]
+	}
+	return nil
 }
 
 // ChangedPaths lists the paths changed from one commit to another, with renames split
 // into a deletion and an addition.
 func (r Repo) ChangedPaths(ctx context.Context, from, to string) ([]string, error) {
-	out, err := r.git(ctx, r.Root, 0, nil, "diff", "--name-only", "--no-renames", from, to)
+	out, err := r.git(ctx, r.Root, 0, nil, "diff", "--name-only", "--no-renames", "-z", from, to)
 	if err != nil {
 		return nil, err
 	}
 	var ps []string
-	for _, p := range strings.Split(out, "\n") {
+	for _, p := range strings.Split(out, "\x00") {
 		if p != "" {
 			ps = append(ps, p)
 		}

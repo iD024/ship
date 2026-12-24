@@ -1,0 +1,130 @@
+.ScopeSeq = "5"
+.Item = "it_01MAJ988QAD90HXT9CX5"
+.Project = "pr_62B91A3AE93A20E6"
+.Root = "/tmp/TestDesignModeGate3244031277/001"
+.Request = "Percent discounts"
+.Mode = "build"
+.Risk = "standard"
+.Reason = "callers change"
+.Status = "active"
+.Created = 2026-12-23T20:25:01.42980048Z
+.Updated = 2026-12-23T20:25:01.603871022Z
+.BaseCommit = "c76d62c532584d59ff98bc37636113a28e4bfa11"
+.BaseTree = "9417ab92e0a78fffb6fc285e74ffed29c75a7b4b"
+.StartSnapshot = "sn_f73e40aea8e50cb6c070"
+.StartTree = "9417ab92e0a78fffb6fc285e74ffed29c75a7b4b"
+.Approved.Schema = "ship.charter/1"
+.Approved.DoneChecks[0]
+.Approved.DoneChecks[0].Name = "go-test"
+.Approved.DoneChecks[0].Command = "go test ./..."
+.Approved.DoneChecks[1]
+.Approved.DoneChecks[1].Name = "go-vet"
+.Approved.DoneChecks[1].Command = "go vet ./..."
+.Approved.Sensitive[0]
+.Approved.Sensitive[0] = "**/auth/**"
+.Approved.Sensitive[1]
+.Approved.Sensitive[1] = "**/*auth*.*"
+.Approved.Sensitive[2]
+.Approved.Sensitive[2] = "**/*permission*"
+.Approved.Sensitive[3]
+.Approved.Sensitive[3] = "**/*secret*"
+.Approved.Sensitive[4]
+.Approved.Sensitive[4] = "**/payments/**"
+.Approved.Sensitive[5]
+.Approved.Sensitive[5] = "**/billing/**"
+.Approved.Sensitive[6]
+.Approved.Sensitive[6] = "**/migrations/**"
+.Approved.Sensitive[7]
+.Approved.Sensitive[7] = ".github/workflows/**"
+.Approved.Sensitive[8]
+.Approved.Sensitive[8] = ".gitlab-ci.yml"
+.Approved.Sensitive[9]
+.Approved.Sensitive[9] = ".ship/**"
+.Approved.Sensitive[10]
+.Approved.Sensitive[10] = "**/.env*"
+.Approved.Scratch[0]
+.Approved.Scratch[0] = "notes/**"
+.Approved.Scratch[1]
+.Approved.Scratch[1] = "scratch/**"
+.Approved.Scratch[2]
+.Approved.Scratch[2] = "**/*.notes.md"
+.Approved.Budgets.MaxRuns = "80"
+.Approved.Budgets.MaxSameFailure = "3"
+.Approved.Budgets.DefaultTimeoutS = "600"
+.Approved.Budgets.MaxTimeoutS = "3600"
+.Approved.Budgets.IdleTimeoutS = "300"
+.Approved.Budgets.MaxOutputMB = "16"
+.CriterionSeq[AC1]
+.CriterionSeq[AC1] = "4"
+.Criteria[0]
+.Criteria[0].ID = "AC1"
+.Criteria[0].Expect = "Discount(200)==15"
+.Criteria[0].Check = "go test -run TestDiscountPercent ./..."
+.Criteria[0].Cwd = "."
+.Criteria[0].ExpectRed = "true"
+.Plan[0]
+.Plan[0].ID = "S1"
+.Plan[0].Title = "Discount"
+.Plan[0].Status = "todo"
+.Plan[1]
+.Plan[1].ID = "S2"
+.Plan[1].Title = "Total"
+.Plan[1].Status = "todo"
+.Notes[0]
+.Notes[0].Seq = "11"
+.Notes[0].TS = 2026-12-23T20:25:01.534576891Z
+.Notes[0].Actor = "lead"
+.Notes[0].Kind = "decision"
+.Notes[0].Text = "yes, build it"
+.Notes[0].Source = "user_chat"
+.Notes[0].Ref = "approve-design"
+.Notes[0].Snapshot = "sn_13ae2ad11f1790c74130"
+.LastFinish.Status = "design_approved"
+.LastFinish.Proof[0]
+.LastFinish.Proof[0] = "Independent review pk_01MAJ988RYCJWS9J6GE1 passed (pass)."
+.LastFinish.Proof[1]
+.LastFinish.Proof[1] = "Owner approved this design: yes, build it (user_chat)"
+.LastFinish.Proof[2]
+.LastFinish.Proof[2] = "Secrets scan: 3 added lines clean (built-in scanner)."
+.LastFinish.Proof[3]
+.LastFinish.Proof[3] = "Design docs/discount.md, 1 criteria and a 2-step plan recorded."
+.LastFinish.Snapshot = "sn_13ae2ad11f1790c74130"
+.LastFinish.Tree = "2c0d3e6b602a0f726c15996ec150c68af989c1b1"
+.LastFinish.PolicyID = "af7385a1d6eb9179e35579fc3293420ca2490518db954f5c0e074006c0b1f12d"
+.LastFinish.ReviewPacket = "pk_01MAJ988RYCJWS9J6GE1"
+.LastFinish.Seq = "13"
+.LastFinish.At = 2026-12-23T20:25:01.599348651Z
+.Events = "15"
+.LastSeq = "15"
+.LeaseSession = "ses_01MAJ988Q8BMKMD1H9NB"
+.Design = "docs/discount.md"
+.DesignApproved.Seq = "14"
+.DesignApproved.Snapshot = "sn_13ae2ad11f1790c74130"
+.DesignApproved.Doc = "docs/discount.md"
+.DesignApproved.Packet = "pk_01MAJ988RYCJWS9J6GE1"
+.DesignApproved.Approval = "yes, build it (user_chat)"
+.Reviews[0]
+.Reviews[0].Scope = "8a15546dce847b462ddf6f710084b7f4139bf398c1ce7fd8c4b2eb52131712e3"
+.Reviews[0].Packet = "pk_01MAJ988RYCJWS9J6GE1"
+.Reviews[0].Target = "design"
+.Reviews[0].Round = "1"
+.Reviews[0].Snapshot = "sn_13ae2ad11f1790c74130"
+.Reviews[0].Tree = "2c0d3e6b602a0f726c15996ec150c68af989c1b1"
+.Reviews[0].BaseTree = "9417ab92e0a78fffb6fc285e74ffed29c75a7b4b"
+.Reviews[0].Deadline = 2026-12-23T20:40:01.470781527Z
+.Reviews[0].Digest = "d4e7f71d274bf9452a0161e6cd2a0c157e9db22fdfb6ffc70ac08f2dcb6e4e80"
+.Reviews[0].Seq = "7"
+.Reviews[0].Fetched = "1"
+.Reports[0]
+.Reports[0].Packet = "pk_01MAJ988RYCJWS9J6GE1"
+.Reports[0].Verdict = "pass"
+.Reports[0].Summary = "sound"
+.Reports[0].Session = "ses_01MAJ988SA44PP0ERQ47"
+.Reports[0].Provenance = "not observed (guard not on)"
+.Reports[0].Seq = "9"
+.Reports[0].Actor = "lead"
+.Skills[0]
+.Skills[0] = "brainstorming"
+.Skills[1]
+.Skills[1] = "writing-plans"
+after each of 15 events: 9e290667c18182a3c447551cf78ab87041761c620fe4b8345e17042ab712697c

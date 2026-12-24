@@ -43,6 +43,7 @@ func refused(t *testing.T, tasks []Task, cs []Criterion, files []string, want st
 }
 
 func TestPlanExampleWaves(t *testing.T) {
+	t.Parallel()
 	tasks, cs, files := examplePlan()
 	l := mustLayout(t, tasks, cs, files)
 	if want := [][]string{{"t1", "t3"}, {"t2"}}; !reflect.DeepEqual(l.Waves, want) {
@@ -51,12 +52,13 @@ func TestPlanExampleWaves(t *testing.T) {
 	if !strings.Contains(l.Why["t2"], "after t1") {
 		t.Fatalf("t2's reason: %q", l.Why["t2"])
 	}
-	if ok, why := Qualify(l, "auto", true); !ok {
-		t.Fatalf("the example qualifies: %s", why)
+	if ok, why := ParallelPart(l, tasks, "auto", nil); !ok {
+		t.Fatalf("the example runs in parallel: %s", why)
 	}
 }
 
 func TestPlanRefusesCycles(t *testing.T) {
+	t.Parallel()
 	cs := crits("AC1", "AC2")
 	refused(t, []Task{
 		{ID: "a", Title: "A", Criteria: []string{"AC1"}, Writes: []string{"a.js"}, DependsOn: []string{"b"}},
@@ -67,6 +69,7 @@ func TestPlanRefusesCycles(t *testing.T) {
 }
 
 func TestPlanRefusesCriterionOwnedTwice(t *testing.T) {
+	t.Parallel()
 	cs := crits("AC1")
 	refused(t, []Task{
 		{ID: "a", Title: "A", Criteria: []string{"AC1"}, Writes: []string{"a.js"}},
@@ -76,6 +79,7 @@ func TestPlanRefusesCriterionOwnedTwice(t *testing.T) {
 }
 
 func TestPlanRefusesBadTasks(t *testing.T) {
+	t.Parallel()
 	cs := crits("AC1", "AC2")
 	one := func(tk Task) []Task { return []Task{tk} }
 	refused(t, one(Task{ID: "a", Title: "A", Criteria: []string{"AC1"}}), cs, nil, "writes")
@@ -93,6 +97,7 @@ func TestPlanRefusesBadTasks(t *testing.T) {
 }
 
 func TestPlanRefusesSevenTasks(t *testing.T) {
+	t.Parallel()
 	var tasks []Task
 	var ids []string
 	for i := 1; i <= 7; i++ {
@@ -107,6 +112,7 @@ func TestPlanRefusesSevenTasks(t *testing.T) {
 }
 
 func TestPlanSequencesOverlappingGlobs(t *testing.T) {
+	t.Parallel()
 	files := []string{"src/a.js", "src/export.js", "lib/x.js"}
 	tasks := []Task{
 		{ID: "a", Title: "A", Criteria: []string{"AC1"}, Writes: []string{"src/**"}},
@@ -137,6 +143,7 @@ func TestPlanSequencesOverlappingGlobs(t *testing.T) {
 }
 
 func TestPlanSequencesSameNewFile(t *testing.T) {
+	t.Parallel()
 	tasks := []Task{
 		{ID: "a", Title: "A", Criteria: []string{"AC1"}, Writes: []string{"src/util.js", "a.js"}},
 		{ID: "b", Title: "B", Criteria: []string{"AC2"}, Writes: []string{"b.js", "src/util.js"}},
@@ -148,6 +155,7 @@ func TestPlanSequencesSameNewFile(t *testing.T) {
 }
 
 func TestPlanManifestTaskIsLeadFirst(t *testing.T) {
+	t.Parallel()
 	tasks := []Task{
 		{ID: "deps", Title: "Add the date library", Writes: []string{"package.json", "package-lock.json"}},
 		{ID: "a", Title: "A", Criteria: []string{"AC1"}, Writes: []string{"a.js"}, DependsOn: []string{"deps"}},
@@ -177,6 +185,7 @@ func TestPlanManifestTaskIsLeadFirst(t *testing.T) {
 }
 
 func TestPlanThirdParallelTaskSpills(t *testing.T) {
+	t.Parallel()
 	tasks := []Task{
 		{ID: "a", Title: "A", Criteria: []string{"AC1"}, Writes: []string{"a.js"}},
 		{ID: "b", Title: "B", Criteria: []string{"AC2"}, Writes: []string{"b.js"}},
@@ -192,6 +201,7 @@ func TestPlanThirdParallelTaskSpills(t *testing.T) {
 }
 
 func TestPlanSerialTaskRunsAlone(t *testing.T) {
+	t.Parallel()
 	tasks := []Task{
 		{ID: "a", Title: "A", Criteria: []string{"AC1"}, Writes: []string{"a.js"}, Serial: true},
 		{ID: "b", Title: "B", Criteria: []string{"AC2"}, Writes: []string{"b.js"}},
@@ -203,35 +213,10 @@ func TestPlanSerialTaskRunsAlone(t *testing.T) {
 }
 
 func TestPlanIntegrationCriteria(t *testing.T) {
+	t.Parallel()
 	tasks, _, files := examplePlan()
 	l := mustLayout(t, tasks, crits("AC1", "AC2", "AC3", "AC4", "AC5"), files)
 	if !reflect.DeepEqual(l.Integration, []string{"AC5"}) {
 		t.Fatalf("a criterion no task owns is an integration criterion: %v", l.Integration)
-	}
-}
-
-func TestPlanQualification(t *testing.T) {
-	// Three files in total: no crew.
-	small := []Task{
-		{ID: "a", Title: "A", Criteria: []string{"AC1"}, Writes: []string{"a.js", "a.test.js"}},
-		{ID: "b", Title: "B", Criteria: []string{"AC2"}, Writes: []string{"b.js"}},
-	}
-	l := mustLayout(t, small, crits("AC1", "AC2"), nil)
-	if ok, why := Qualify(l, "auto", true); ok || !strings.Contains(why, "3 files") {
-		t.Fatalf("a 3-file plan doesn't qualify: %v %q", ok, why)
-	}
-	// One task: no crew.
-	one := []Task{{ID: "a", Title: "A", Criteria: []string{"AC1"}, Writes: []string{"a.js", "b.js", "c.js", "d.js", "e.js"}}}
-	l = mustLayout(t, one, crits("AC1"), nil)
-	if ok, why := Qualify(l, "auto", true); ok || !strings.Contains(why, "no wave has two tasks") {
-		t.Fatalf("a one-task plan doesn't qualify: %v %q", ok, why)
-	}
-	tasks, cs, files := examplePlan()
-	l = mustLayout(t, tasks, cs, files)
-	if ok, why := Qualify(l, "off", true); ok || !strings.Contains(why, "parallel is off") {
-		t.Fatalf("parallel off: %v %q", ok, why)
-	}
-	if ok, why := Qualify(l, "auto", false); ok || !strings.Contains(why, "Builder role") {
-		t.Fatalf("role missing: %v %q", ok, why)
 	}
 }

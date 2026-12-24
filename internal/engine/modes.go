@@ -11,7 +11,7 @@ import (
 	"github.com/iD024/ship/internal/snapshot"
 )
 
-// Design and Review modes (M2).
+// Design and Review modes.
 //
 // Design ends with a recorded design document, criteria and a task plan. Standard and
 // sensitive designs also need an independent review of the design and the owner's
@@ -62,7 +62,7 @@ func (h *handle) recordDesignApproval(ctx context.Context, text, source string) 
 		return errors.New("design_approval: quote the owner's own words verbatim in text, with source=user_chat. Never write an approval yourself")
 	}
 	if h.st.Risk == "sensitive" {
-		return fmt.Errorf("sensitive designs are approved in the owner's terminal: `ship decide %s approve-design --reason \"…\"`", h.st.Item)
+		return fmt.Errorf("sensitive designs are approved in the owner's terminal: %s", offer(h.st, h.charter, "", "approve-design", ""))
 	}
 	snap, err := h.snapshot(ctx)
 	if err != nil {
@@ -144,7 +144,7 @@ func (h *handle) designGate(ctx context.Context, snap snapshot.Snapshot, res *Fi
 		if a := designApproval(s, snap.ID); a != "" {
 			res.Proof = append(res.Proof, "Owner approved this design: "+a)
 		} else if s.Risk == "sensitive" {
-			res.Missing = append(res.Missing, fmt.Sprintf("The owner must approve this design in a terminal: `ship decide %s approve-design --reason \"…\"` (after the review passes; any later edit needs a new approval).", s.Item))
+			res.Missing = append(res.Missing, fmt.Sprintf("The owner must approve this design in a terminal: %s (after the review passes; any later edit needs a new approval).", offer(s, h.charter, snap.ID, "approve-design", "")))
 		} else {
 			res.Missing = append(res.Missing, "The owner must approve this design. Show them the design and the review result; record their exact words with ship_record(kind=design_approval, source=user_chat). Any later edit needs a new approval.")
 		}
@@ -195,7 +195,11 @@ func (h *handle) concludeDesign(res FinishResult, summary string) (*FinishResult
 	if err := h.append("mode", res.Snapshot, map[string]string{"mode": "build", "reason": "design approved: " + clip(summary, 200)}); err != nil {
 		return nil, "", err
 	}
-	return &res, RenderHandoff(h.st, h.charter) + h.warning(), nil
+	handoff := RenderHandoff(h.st, h.charter)
+	if steps := buildSteps(h.st); steps != "" {
+		handoff = steps + "\n\n" + handoff
+	}
+	return &res, handoff + h.warning(), nil
 }
 
 // modeChangeProblem says why the Lead may not switch the item to mode m, or "".

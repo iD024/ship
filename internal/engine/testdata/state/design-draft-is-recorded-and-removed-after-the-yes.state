@@ -1,0 +1,164 @@
+.Item = "it_01MAJ992P6BDEN84JQQ3"
+.Project = "pr_034BBEF75C42027F"
+.Root = "/tmp/TestM310DesignDraftIsRecordedAndRemovedAfterTheYespath_as_text_3393441275/001"
+.Request = "Build from spec docs/shop.md"
+.Mode = "answer"
+.Risk = "routine"
+.Reason = "spec intake"
+.Status = "answered"
+.Created = 2026-12-23T20:25:28.01538114Z
+.Updated = 2026-12-23T20:25:28.07124056Z
+.BaseCommit = "f8199fbd47d83bb2423004014cff1d3702281f45"
+.BaseTree = "5406da39d0d3bddc760cc3bc593a959d17b57ca2"
+.StartSnapshot = "sn_79ec15dd31a90b795a7d"
+.StartTree = "5406da39d0d3bddc760cc3bc593a959d17b57ca2"
+.Approved.Schema = "ship.charter/1"
+.Approved.Sensitive[0]
+.Approved.Sensitive[0] = "**/auth/**"
+.Approved.Sensitive[1]
+.Approved.Sensitive[1] = "**/*auth*.*"
+.Approved.Sensitive[2]
+.Approved.Sensitive[2] = "**/*permission*"
+.Approved.Sensitive[3]
+.Approved.Sensitive[3] = "**/*secret*"
+.Approved.Sensitive[4]
+.Approved.Sensitive[4] = "**/payments/**"
+.Approved.Sensitive[5]
+.Approved.Sensitive[5] = "**/billing/**"
+.Approved.Sensitive[6]
+.Approved.Sensitive[6] = "**/migrations/**"
+.Approved.Sensitive[7]
+.Approved.Sensitive[7] = ".github/workflows/**"
+.Approved.Sensitive[8]
+.Approved.Sensitive[8] = ".gitlab-ci.yml"
+.Approved.Sensitive[9]
+.Approved.Sensitive[9] = ".ship/**"
+.Approved.Sensitive[10]
+.Approved.Sensitive[10] = "**/.env*"
+.Approved.Scratch[0]
+.Approved.Scratch[0] = "notes/**"
+.Approved.Scratch[1]
+.Approved.Scratch[1] = "scratch/**"
+.Approved.Scratch[2]
+.Approved.Scratch[2] = "**/*.notes.md"
+.Approved.Budgets.MaxRuns = "80"
+.Approved.Budgets.MaxSameFailure = "3"
+.Approved.Budgets.DefaultTimeoutS = "600"
+.Approved.Budgets.MaxTimeoutS = "3600"
+.Approved.Budgets.IdleTimeoutS = "300"
+.Approved.Budgets.MaxOutputMB = "16"
+.Approved.Preset = "none"
+.Notes[0]
+.Notes[0].Seq = "9"
+.Notes[0].TS = 2026-12-23T20:25:28.028394283Z
+.Notes[0].Actor = "lead"
+.Notes[0].Kind = "decision"
+.Notes[0].Text = "yes, build it"
+.Notes[0].Source = "user_chat"
+.LastFinish.Status = "answered"
+.LastFinish.Proof[0]
+.LastFinish.Proof[0] = "Workspace changed since start (author unknown). Starting snapshot sn_79ec15dd31a90b795a7d, current sn_53e232a13fa321e12bd5. Changes: docs/ship/design.md"
+.LastFinish.Snapshot = "sn_53e232a13fa321e12bd5"
+.LastFinish.Tree = "66e67badb1a66c65eb989731a01588ad3a98321a"
+.LastFinish.PolicyID = "3638a902dd3cc0175929cd1920fdaf194604c9dcc2c1b85c990e430f6b5d90d8"
+.LastFinish.Seq = "10"
+.LastFinish.At = 2026-12-23T20:25:28.052369367Z
+.Summary = "planned"
+.Events = "14"
+.LastSeq = "14"
+.LeaseSession = "ses_01MAJ992NYTXR5ADEWTE"
+.Skills[0]
+.Skills[0] = "brainstorming"
+.Skills[1]
+.Skills[1] = "writing-plans"
+.Spec = "docs/shop.md"
+.SpecRole = "intake"
+.SpecSrc.Path = "docs/shop.md"
+.SpecSrc.SHA = "981787a687af59f7fcbd6e52a8938c3a05cbf5d36c5042c1ff1ac7c30d4279e8"
+.SpecSrc.Bytes = "109"
+.SpecSrc.Lines = "14"
+.SpecSrc.Sections[0]
+.SpecSrc.Sections[0].ID = "S1"
+.SpecSrc.Sections[0].Level = "1"
+.SpecSrc.Sections[0].Title = "Shop"
+.SpecSrc.Sections[0].Path = "Shop"
+.SpecSrc.Sections[0].Start = "1"
+.SpecSrc.Sections[0].End = "14"
+.SpecSrc.Sections[0].Hash = "e65f2d49864283af"
+.SpecSrc.Sections[0].Bytes = "109"
+.SpecSrc.Sections[1]
+.SpecSrc.Sections[1].ID = "S2"
+.SpecSrc.Sections[1].Level = "2"
+.SpecSrc.Sections[1].Title = "Stack"
+.SpecSrc.Sections[1].Path = "Shop > Stack"
+.SpecSrc.Sections[1].Start = "4"
+.SpecSrc.Sections[1].End = "6"
+.SpecSrc.Sections[1].Hash = "ee2e54381992a4b9"
+.SpecSrc.Sections[1].Bytes = "19"
+.SpecSrc.Sections[2]
+.SpecSrc.Sections[2].ID = "S3"
+.SpecSrc.Sections[2].Level = "2"
+.SpecSrc.Sections[2].Title = "Cart"
+.SpecSrc.Sections[2].Path = "Shop > Cart"
+.SpecSrc.Sections[2].Start = "7"
+.SpecSrc.Sections[2].End = "9"
+.SpecSrc.Sections[2].Hash = "aa4727ecc5c9c34a"
+.SpecSrc.Sections[2].Bytes = "20"
+.SpecSrc.Sections[3]
+.SpecSrc.Sections[3].ID = "S4"
+.SpecSrc.Sections[3].Level = "2"
+.SpecSrc.Sections[3].Title = "Checkout"
+.SpecSrc.Sections[3].Path = "Shop > Checkout"
+.SpecSrc.Sections[3].Start = "10"
+.SpecSrc.Sections[3].End = "12"
+.SpecSrc.Sections[3].Hash = "197db5f2d464b838"
+.SpecSrc.Sections[3].Bytes = "26"
+.SpecSrc.Sections[4]
+.SpecSrc.Sections[4].ID = "S5"
+.SpecSrc.Sections[4].Level = "2"
+.SpecSrc.Sections[4].Title = "Reports"
+.SpecSrc.Sections[4].Path = "Shop > Reports"
+.SpecSrc.Sections[4].Start = "13"
+.SpecSrc.Sections[4].End = "14"
+.SpecSrc.Sections[4].Hash = "e5124f63b3057563"
+.SpecSrc.Sections[4].Bytes = "26"
+.SpecPlan.Parts[0]
+.SpecPlan.Parts[0].ID = "P1"
+.SpecPlan.Parts[0].Title = "Cart"
+.SpecPlan.Parts[0].Goal = "Add items"
+.SpecPlan.Parts[0].Sections[0]
+.SpecPlan.Parts[0].Sections[0] = "S3"
+.SpecPlan.Parts[0].Accept[0]
+.SpecPlan.Parts[0].Accept[0] = "Items can be added"
+.SpecPlan.Parts[0].Risk = "routine"
+.SpecPlan.Parts[0].Tasks[0]
+.SpecPlan.Parts[0].Tasks[0].ID = "T1"
+.SpecPlan.Parts[0].Tasks[0].Title = "Alpha"
+.SpecPlan.Parts[0].Tasks[0].Writes[0]
+.SpecPlan.Parts[0].Tasks[0].Writes[0] = "a.txt"
+.SpecPlan.Parts[0].Tasks[0].Criteria[0]
+.SpecPlan.Parts[0].Tasks[0].Criteria[0].ID = "AC1"
+.SpecPlan.Parts[0].Tasks[0].Criteria[0].Expect = "AC1 holds"
+.SpecPlan.Parts[0].Tasks[0].Criteria[0].Check = "grep -q alpha a.txt"
+.SpecPlan.Parts[0].Tasks[0].Criteria[0].Covers[0]
+.SpecPlan.Parts[0].Tasks[0].Criteria[0].Covers[0] = "1"
+.SpecPlan.Context[0]
+.SpecPlan.Context[0] = "S2"
+.SpecPlan.Preset = "none"
+.SpecDesign.Text = "# Design\n\n## Stack\nGo, stdlib only.\n\n## Data model\nA cart is a list of items."
+.SpecDesign.SHA = "c34014c188925fd8453f81dab56e7eeda6032f105f01508b8e4aa97f37f51fd6"
+.SpecFiles.Design.Path = "docs/ship/shop-design.md"
+.SpecFiles.Design.SHA = "2af98f5f0247480b8390d1a78f979e97813c42e5602c30b8bb8b14058a084ea5"
+.SpecFiles.Plan.Path = "docs/ship/shop-plan.md"
+.SpecFiles.Plan.SHA = "a7b4e09f55ccc7bd5d202d64261990ba7ad007adbcf2f6c9c982d6ca34fbdf37"
+.IntakeFiles[0]
+.IntakeFiles[0].Path = "docs/ship/design.md"
+.IntakeFiles[0].SHA = "b030de343771ed000c38637c6a1481769f8c7d9a164b941b9057283d7138aebe"
+.IntakeFiles[0].Removed = "true"
+.SpecSetup.NoAgents = "SHIP isn't connected to Antigravity on this machine (the owner can run `ship connect antigravity`)"
+.SpecReady.NoAgents = "SHIP isn't connected to Antigravity on this machine (the owner can run `ship connect antigravity`)"
+.SpecReady.Session = "ses_01MAJ992NYTXR5ADEWTE"
+.SpecReady.TS = 2026-12-23T20:25:28.07124056Z
+.SpecEditSeq = "8"
+.Run = "it_01MAJ992P6BDEN84JQQ3"
+after each of 14 events: f20869e5cb07904d829351beef7e8d092025a5c57ad00c856dea708ad73c5510

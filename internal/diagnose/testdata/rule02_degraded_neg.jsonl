@@ -1,0 +1,4 @@
+{"ts": "2026-12-19T10:00:00Z", "kind": "call", "role": "lead", "mcp.method.name": "initialize", "server.pid": 10, "synth": "servers"}
+{"ts": "2026-12-19T10:00:05Z", "kind": "run", "event": "start", "role": "lead", "item": "it_A", "run.id": "run_1", "synth": "events"}
+{"ts": "2026-12-19T10:00:20Z", "kind": "run", "event": "end", "role": "lead", "item": "it_A", "text": "pass", "run.id": "run_1", "synth": "events"}
+{"ts": "2026-12-19T10:00:30Z", "kind": "call", "role": "lead", "mcp.method.name": "initialize", "server.pid": 11, "synth": "servers"}

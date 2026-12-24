@@ -12,6 +12,7 @@ import (
 )
 
 func TestReadOnlyIdentityAndDrift(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"answer", "review"} {
 		t.Run(mode, func(t *testing.T) {
 			root := shopRepo(t)
@@ -61,6 +62,7 @@ func TestReadOnlyIdentityAndDrift(t *testing.T) {
 }
 
 func TestRequirementsAndCaveats(t *testing.T) {
+	t.Parallel()
 	e, item, _ := provenStandard(t, "standard")
 	pk := requestReview(t, e, item, "")
 	if _, err := e.Record(ctx, RecordInput{Item: item, Kind: "plan", Steps: []Step{{Title: "new scope"}}}); err != nil {
@@ -83,7 +85,7 @@ func TestRequirementsAndCaveats(t *testing.T) {
 	if err != nil || r.Status != StVerified {
 		t.Fatal(err, r)
 	}
-	for _, txt := range []string{status, h, strings.Join(r.Proof, " ")} {
+	for _, txt := range []string{status, RenderFinish(r, h), strings.Join(r.Proof, " ")} {
 		if !strings.Contains(txt, f.Title) || !strings.Contains(txt, "total.go:4") {
 			t.Errorf("missing caveat: %s", txt)
 		}
@@ -91,6 +93,7 @@ func TestRequirementsAndCaveats(t *testing.T) {
 }
 
 func TestReviewClock(t *testing.T) {
+	t.Parallel()
 	e, item, repo := task(t, "standard", "true", "")
 	write(t, repo, "change", "a")
 	now := time.Date(2040, 1, 1, 0, 0, 0, 0, time.UTC)
@@ -106,6 +109,7 @@ func TestReviewClock(t *testing.T) {
 }
 
 func TestOwnerRiskReductionScope(t *testing.T) {
+	t.Parallel()
 	e, item, root := task(t, "routine", "true", "")
 	write(t, root, "auth/x", "first")
 	run(t, e, item, "true", "check", "")
@@ -126,6 +130,7 @@ func TestOwnerRiskReductionScope(t *testing.T) {
 }
 
 func TestGuardPathsAndReadOnly(t *testing.T) {
+	t.Parallel()
 	root, store := shopRepo(t), t.TempDir()
 	alias := filepath.Join(t.TempDir(), "alias")
 	if err := os.Symlink(store, alias); err != nil {
@@ -156,6 +161,7 @@ func TestGuardPathsAndReadOnly(t *testing.T) {
 }
 
 func TestDismissalReplayAcrossTargets(t *testing.T) {
+	t.Parallel()
 	var events []record.Event
 	add := func(kind string, data any) {
 		payload, err := json.Marshal(data)
@@ -183,6 +189,7 @@ func TestDismissalReplayAcrossTargets(t *testing.T) {
 }
 
 func TestChangedCriteriaInvalidateDesign(t *testing.T) {
+	t.Parallel()
 	root := shopRepo(t)
 	e := New(t.TempDir(), "lead")
 	id := start(t, e, root, "design", "standard")
@@ -208,6 +215,7 @@ func TestChangedCriteriaInvalidateDesign(t *testing.T) {
 }
 
 func TestWorkspaceRefreshAndGuardHistory(t *testing.T) {
+	t.Parallel()
 	root := shopRepo(t)
 	e := New(t.TempDir(), "lead")
 	writeHooks(t, root)
@@ -246,6 +254,7 @@ func TestWorkspaceRefreshAndGuardHistory(t *testing.T) {
 }
 
 func TestReviewArrivesDuringFinish(t *testing.T) {
+	t.Parallel()
 	e, item, _ := provenStandard(t, "standard")
 	pk := requestReview(t, e, item, "")
 	h, err := e.open(item, true, false)
@@ -270,6 +279,7 @@ func TestReviewArrivesDuringFinish(t *testing.T) {
 }
 
 func TestReviewSearchStaysInOriginalCheckout(t *testing.T) {
+	t.Parallel()
 	root, other := shopRepo(t), shopRepo(t)
 	e := New(t.TempDir(), "lead")
 	for _, path := range []string{root, other} {
@@ -299,6 +309,7 @@ func TestReviewSearchStaysInOriginalCheckout(t *testing.T) {
 }
 
 func TestM2FinishLabels(t *testing.T) {
+	t.Parallel()
 	for status, label := range map[string]string{StReviewed: "REVIEWED.", statusDesignApproved: "DESIGN APPROVED."} {
 		if out := RenderFinish(&FinishResult{Status: status}, ""); !strings.HasPrefix(out, label) {
 			t.Errorf("%s: %s", status, out)

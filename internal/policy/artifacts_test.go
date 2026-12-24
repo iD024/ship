@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-// 0.3.5 fix: `flutter test` in a repo without a .gitignore leaves .dart_tool/ and
+// `flutter test` in a repo without a .gitignore leaves .dart_tool/ and
 // build/ untracked; they entered snapshots and Builder reports were refused. Known tool
 // output is left out. Directories with a common name (build, target) count only next
 // to the manifest of a tool that writes them.
