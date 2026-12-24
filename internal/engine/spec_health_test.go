@@ -277,3 +277,53 @@ func TestM36JustBuildItKeepsTheFloor(t *testing.T) {
 		t.Fatalf("only the owner's words waive a floor id: %v", probs)
 	}
 }
+
+// The agent can send a part again, and take every mark back with an empty list.
+func TestManualMarksFollowAResentPartAndCanBeCleared(t *testing.T) {
+	t.Parallel()
+	repo := specRepo(t)
+	e := newEngine(t, t.TempDir())
+	item, _ := specIntake(t, e, repo)
+	first := spec.Part{ID: "P1", Title: "One", Goal: "g", Sections: []string{"S2"}, Accept: []string{"it runs"}}
+	second := spec.Part{ID: "P2", Title: "Two", Goal: "g", Sections: []string{"S3"}, Accept: []string{"the tone is right"}}
+	rec := func(in RecordInput) {
+		t.Helper()
+		in.Item, in.Kind = item, "spec"
+		if _, err := e.Record(ctx, in); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rec(RecordInput{Parts: rawJSON(t, []spec.Part{first, second}), Manual: []int{2}})
+	first.Accept = []string{"it runs", "it stops"}
+	rec(RecordInput{Parts: rawJSON(t, []spec.Part{first})})
+	if got := manualLines(intakeState(t, e, item).SpecPlan); len(got) != 1 || !strings.Contains(got[0], "the tone is right") {
+		t.Fatalf("the mark moved to another line: %v", got)
+	}
+	write(t, repo, "docs/ship/clear.json", `{"manual":[]}`)
+	rec(RecordInput{File: "docs/ship/clear.json"})
+	if got := manualLines(intakeState(t, e, item).SpecPlan); len(got) != 0 {
+		t.Fatalf("an empty list clears the marks: %v", got)
+	}
+}
+
+// A refused part leaves the plan shorter than the file it came in, so the file's numbers
+// would mark other lines.
+func TestManualMarksWaitForARefusedPart(t *testing.T) {
+	t.Parallel()
+	repo := specRepo(t)
+	e := newEngine(t, t.TempDir())
+	item, _ := specIntake(t, e, repo)
+	bad := spec.Part{ID: "P1", Title: "", Goal: "g", Sections: []string{"S2"}, Accept: []string{"it runs"}}
+	good := spec.Part{ID: "P2", Title: "Two", Goal: "g", Sections: []string{"S3"}, Accept: []string{"it stops", "the tone is right"}}
+	out, err := e.Record(ctx, RecordInput{Item: item, Kind: "spec", Parts: rawJSON(t, []spec.Part{bad, good}), Manual: []int{3}})
+	if err != nil || !strings.Contains(out, "manual: not recorded") || !strings.Contains(out, "P2 1-2; a part you add starts at 3") {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	bad.Title = "One"
+	if _, err := e.Record(ctx, RecordInput{Item: item, Kind: "spec", Parts: rawJSON(t, []spec.Part{bad}), Manual: []int{2}}); err != nil {
+		t.Fatal(err)
+	}
+	if got := manualLines(intakeState(t, e, item).SpecPlan); len(got) != 1 || !strings.Contains(got[0], "the tone is right") {
+		t.Fatalf("%v", got)
+	}
+}

@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.3.12
+
+Plans cover more of what a spec leaves out, and planning no longer starts with two long skill files.
+
+**Changed**
+
+- A spec is planned with SHIP's own short steps. SHIP used to have the agent read the Superpowers skills `brainstorming` and `writing-plans`, about 28 KB that stayed in the conversation. A spec intake now gets SHIP's own planning steps, about 2 KB. A Build no longer reads `brainstorming` either: its design step is in the Build steps. Design mode still uses both skills, and Debug still uses `systematic-debugging`.
+- The planning steps say how big a task should be: independent pieces with real work become separate tasks, small ones stay together.
+- A plan now gives the inputs that the spec never mentions, such as empty or malformed ones, an expected result and a check.
+- Agents are told not to prove behaviour with a test that only searches the source text. Lines only a person can judge go to "Needs your eyes".
+- The Reviewer judges what the spec leaves out by what a reasonable user expects, and reports a defect even when the plan asks for it.
+
+**Fixed**
+
+- A line marked for your eyes keeps its mark when the agent sends a part of the plan again or you edit the plan file. Before, the mark could move to another line. An empty list now clears the marks.
+
 ## 0.3.11
 
 The first public version since 0.3.7. It contains 0.3.8 to 0.3.10, which were not published on their own, and a cleanup. Your items, specs and project files keep working.

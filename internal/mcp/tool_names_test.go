@@ -54,6 +54,7 @@ func TestAgentTextNamesOnlyListedTools(t *testing.T) {
 		{"ship-builder", string(assets.Builder), [][]string{builder}},
 		{"ship-builder-lite", string(assets.BuilderLite), [][]string{builder}},
 		{"build steps", string(assets.Steps), [][]string{lead}},
+		{"planning steps", string(assets.PlanSteps), [][]string{lead}},
 		{"builder brief", string(assets.Brief), [][]string{builder}},
 		{"UI brief", string(assets.UIBrief), [][]string{builder}},
 		{"task packet", engine.TaskPacketHeader, [][]string{builder}},

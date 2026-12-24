@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/iD024/ship/assets"
 	"github.com/iD024/ship/internal/policy"
 	"github.com/iD024/ship/internal/record"
 	"github.com/iD024/ship/internal/spec"
@@ -633,7 +634,7 @@ func (e *Engine) specExtras(st *State) []string {
 			return nil
 		}
 		if st.SpecDesign == nil {
-			return []string{intakeText(st), planFileLine + " " + spec.Format, specOverrideLine}
+			return []string{intakeText(st), planFileLine + " " + spec.Format, strings.TrimRight(string(assets.PlanSteps), "\n")}
 		}
 		return []string{intakeText(st), planFileLine + " " + spec.Format}
 	case "part":
@@ -779,7 +780,7 @@ func (e *Engine) recordSpec(ctx context.Context, h *handle, in RecordInput) (str
 		return "", errors.New("spec: only on a spec intake item (ship_start with spec=PATH)")
 	}
 	// Valid elements are recorded and only the bad ones refused, all in one reply.
-	if len(bytes.TrimSpace(in.Parts))+len(bytes.TrimSpace(in.Questions))+len(bytes.TrimSpace(in.DoneChecks))+len(bytes.TrimSpace(in.Gaps))+len(in.Context)+len(in.Constraints)+len(in.Manual) == 0 {
+	if len(bytes.TrimSpace(in.Parts))+len(bytes.TrimSpace(in.Questions))+len(bytes.TrimSpace(in.DoneChecks))+len(bytes.TrimSpace(in.Gaps))+len(in.Context)+len(in.Constraints) == 0 && in.Manual == nil {
 		return "", fmt.Errorf("spec: %s.\nFormat: %s", planFileCall, spec.Format)
 	}
 	res, err := e.mergeIntake(h, in, false)

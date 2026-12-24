@@ -22,7 +22,7 @@ import (
 	"github.com/iD024/ship/internal/spec"
 )
 
-// 0.3.5 section A. An intake brainstorms, records a design and a plan whose parts carry
+// 0.3.5 section A. An intake records a design and a plan whose parts carry
 // tasks, and asks the user for one yes. The ledger events are
 //
 //	spec         the merged plan (now with constraints, done_checks and parts[].tasks)
@@ -34,9 +34,6 @@ import (
 // one part a person may edit (it is re-validated on the next ship_start).
 
 const maxDesignBytes = 24 << 10
-
-// specOverrideLine is the SHIP override shown with the brainstorming skills.
-const specOverrideLine = `SHIP override: the spec is the request. Read it and the repo before asking. Ask only what changes what gets built, all at once (most important first), each with your recommended answer; "just build it" accepts them all. At most 2 rounds.`
 
 func shaHex(b []byte) string {
 	s := sha256.Sum256(b)
@@ -354,7 +351,7 @@ func (e *Engine) syncPlanFile(ctx context.Context, pid string, v *specView) (*sp
 		return refuse(err.Error())
 	}
 	old := in.SpecPlan
-	np := spec.Plan{Parts: edited.Parts, Context: old.Context, Questions: old.Questions, Constraints: edited.Constraints, DoneChecks: edited.DoneChecks, Gaps: old.Gaps, Manual: old.Manual, Preset: old.Preset}
+	np := spec.Plan{Parts: edited.Parts, Context: old.Context, Questions: old.Questions, Constraints: edited.Constraints, DoneChecks: edited.DoneChecks, Gaps: old.Gaps, Manual: spec.MoveManual(old, edited.Parts), Preset: old.Preset}
 	np.Normalize()
 	if probs := planProblems(ctx, in.Root, np, in.SpecSrc.outline(), in.Notes); len(probs) > 0 {
 		if len(probs) > 8 {

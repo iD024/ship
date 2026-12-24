@@ -1,5 +1,5 @@
 Steps for Build and Debug (follow them with **Next:**)
-1. **Design first (Build).** Load `brainstorming` (missing: do it yourself), scaled: for a small app, a short design in chat and one approval; ask only where vague. One ask, then end your turn. Record it: `ship_record(kind=decision, source=user_chat, text=<their words>)`. "Just build it": state assumptions, go on.
+1. **Design first (Build).** Read the code it touches. Clear request: say what you'll build, go on. Else a short design in chat; a real choice: two ways, your pick. One ask, then end your turn. Record it: `ship_record(kind=decision, source=user_chat, text=<their words>)`. "Just build it": state assumptions, go on.
    **Debug:** `systematic-debugging`; find the cause before the test.
 2. **Criteria in one call:** `ship_record(kind=criteria, criteria=[…], tasks=[…] optional)`. One criterion per observable behaviour, each with its own test; `check` = the narrowest test command; `expect_red: true` for behaviour (Debug: AC1 reproduces). Two or more parts in different files: add `tasks=[{id, title, criteria, writes, depends_on?}]` (each owns its criteria and files); build them in the order the result gives.
 3. **RED:** write the failing tests, then `ship_run(criterion="all", purpose="red")`. It must be a parsed test failure.

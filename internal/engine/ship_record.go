@@ -150,7 +150,7 @@ func loadRecordFile(root string, in *RecordInput, intake bool) error {
 	if len(in.Gaps) == 0 {
 		in.Gaps = f.Gaps
 	}
-	if len(in.Manual) == 0 {
+	if in.Manual == nil {
 		in.Manual = f.Manual
 	}
 	return nil

@@ -204,14 +204,67 @@ func Merge(old, add Plan) Plan {
 			out.Gaps = append(out.Gaps, g)
 		}
 	}
-	if len(add.Manual) > 0 {
+	// The numbers count accept lines across the parts, so a changed part moves them. An empty
+	// list, unlike none, takes every mark back.
+	if add.Manual != nil {
 		out.Manual = add.Manual
+	} else {
+		out.Manual = MoveManual(old, out.Parts)
 	}
 	if add.Preset != "" {
 		out.Preset = add.Preset
 	}
 	out.Normalize()
 	return out
+}
+
+// MoveManual gives the numbers of old's manual lines in parts, a later version of its parts.
+// A line is found by its part and text; one reworded in place, in a part that still has as
+// many lines, keeps its mark, and one that is gone loses it.
+func MoveManual(old Plan, parts []Part) []int {
+	var out []int
+	off := 0
+	for i, was := range old.Parts {
+		marked := old.manualIn(i, off)
+		off += len(was.Accept)
+		at := 0
+		for _, now := range parts {
+			if now.ID == was.ID {
+				for n := range was.Accept {
+					if to := movedLine(was.Accept, now.Accept, n); marked[n+1] && to >= 0 {
+						out = append(out, at+to+1)
+					}
+				}
+				break
+			}
+			at += len(now.Accept)
+		}
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
+}
+
+// movedLine is the index in now of line n of was, or -1. Of equal lines the k-th stays the
+// k-th.
+func movedLine(was, now []string, n int) int {
+	k := 0
+	for _, l := range was[:n] {
+		if l == was[n] {
+			k++
+		}
+	}
+	for i, l := range now {
+		if l == was[n] {
+			if k == 0 {
+				return i
+			}
+			k--
+		}
+	}
+	if len(was) == len(now) && !slices.Contains(was, now[n]) {
+		return n
+	}
+	return -1
 }
 
 func indexPart(ps []Part, id string) int {

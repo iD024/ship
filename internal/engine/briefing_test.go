@@ -23,7 +23,7 @@ func order(t *testing.T, s string, parts ...string) {
 }
 
 // M2.7 D2/D3: a fresh Build briefing is stable-first, names the likely files and the
-// exact skill file, carries the ledger line, and asks for one design proposal; once
+// Build steps, carries the ledger line, and asks for one design proposal; once
 // the user's agreement is recorded, it says not to ask again.
 func TestBriefingStartAndBuildNextAction(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
@@ -34,8 +34,10 @@ func TestBriefingStartAndBuildNextAction(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	order(t, b, "Repo:", "Done checks", "Ledger:", "Skills for this step: brainstorming ("+filepath.Join(repo, ".agents/skills/brainstorming/SKILL.md")+")",
-		"Request:", "Snapshot now:", "Likely files (builtin map", "- price.go", "Next: If a design choice is open", "end your turn; don't call ship_status")
+	order(t, b, "Repo:", "Done checks", "Ledger:", "Request:", "Snapshot now:", "Likely files (builtin map", "- price.go", "Next: If a design choice is open", "end your turn; don't call ship_status")
+	if strings.Contains(b, "Skills for this step") {
+		t.Fatalf("the design step is in the Build steps, so an installed brainstorming skill isn't named:\n%s", b)
+	}
 	if !strings.Contains(b, LedgerLine) {
 		t.Fatal("standard items get the Reviewer ledger line")
 	}
@@ -45,9 +47,6 @@ func TestBriefingStartAndBuildNextAction(t *testing.T) {
 	}
 	s, _ := e.Status(ctx, item, "")
 	order(t, s, "Latest user decision: yes, go with option A", `Next: The user's agreement is recorded ("yes, go with option A"). Don't ask again`)
-	if strings.Contains(s, "brainstorming") {
-		t.Fatal("once agreed, the design skill is no longer suggested")
-	}
 	// A routine item gets no Reviewer, and its ledger line doesn't claim one.
 	r, err := e.Start(ctx, StartInput{Project: repo, Request: "Add a tiny helper script", Mode: "build", Risk: "routine", Reason: "r"})
 	if err != nil {

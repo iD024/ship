@@ -12,5 +12,5 @@ Take the first option that fully works:
 - Moved or merged code keeps its validation and error handling.
 - A known shortcut gets a comment: `shortcut: <limit>, <when to upgrade>`.
 Never cut: validation at trust boundaries, error handling that prevents data loss, security, accessibility, anything a criterion needs.
-Tests: test behaviour through the public interface. Expected values come from the criterion or a worked example, never recomputed the way the code does. A mock returns only what the real dependency can return.
+Tests: test behaviour through the public interface. Expected values come from the criterion or a worked example, never recomputed the way the code does. A mock returns only what the real dependency can return. Never prove behaviour by searching source text (a CSS rule, a function name): run it.
 Report: put what you skipped and any risk in the report's fields. No other prose.

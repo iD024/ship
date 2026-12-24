@@ -167,6 +167,7 @@ func (e *Engine) mergeIntake(h *handle, in RecordInput, gapsOnly bool) (intakeOu
 		}
 	}
 	if !gapsOnly {
+		before := len(out.rejected)
 		decode("parts", in.Parts, exPart, func(_ int, el json.RawMessage, label string) {
 			var p spec.Part
 			if err := decodeStrict(el, &p); err != nil {
@@ -175,6 +176,7 @@ func (e *Engine) mergeIntake(h *handle, in RecordInput, gapsOnly bool) (intakeOu
 			}
 			try(spec.Plan{Parts: []spec.Part{p}}, label, exPart, nil)
 		})
+		partRefused := len(out.rejected) > before
 		decode("questions", in.Questions, exQuestion, func(_ int, el json.RawMessage, label string) {
 			var q spec.Question
 			if err := decodeStrict(el, &q); err != nil {
@@ -210,7 +212,10 @@ func (e *Engine) mergeIntake(h *handle, in RecordInput, gapsOnly bool) (intakeOu
 		if len(in.Constraints) > 0 {
 			try(spec.Plan{Constraints: in.Constraints}, "constraints", `["Stack: TypeScript, Vitest"]`, nil)
 		}
-		if len(in.Manual) > 0 {
+		switch {
+		case len(in.Manual) > 0 && partRefused: // its numbers count the refused part's lines too
+			out.rejected = append(out.rejected, "manual: not recorded, because its numbers count the lines of a part that was refused. Send it again with that part. "+lineCount(cur))
+		case in.Manual != nil: // an empty list takes every mark back
 			try(spec.Plan{Manual: in.Manual}, "manual", `[3,7]`, nil)
 		}
 	}
@@ -264,4 +269,21 @@ func intakeWritablePath(root, path string) bool {
 	}
 	dir, name := filepath.Split(rel)
 	return filepath.ToSlash(dir) == "docs/ship/" && strings.HasSuffix(name, ".json") && len(name) > len(".json")
+}
+
+// lineCount says how manual numbers the accept lines of plan p. A part keeps the place of its
+// first sighting, so one that was refused and sent again comes last.
+func lineCount(p spec.Plan) string {
+	var ps []string
+	n := 0
+	for _, x := range p.Parts {
+		if len(x.Accept) > 0 {
+			ps = append(ps, fmt.Sprintf("%s %d-%d", x.ID, n+1, n+len(x.Accept)))
+			n += len(x.Accept)
+		}
+	}
+	if len(ps) == 0 {
+		return "Lines count from 1 in the order the parts are recorded."
+	}
+	return fmt.Sprintf("Lines now count %s; a part you add starts at %d.", strings.Join(ps, ", "), n+1)
 }

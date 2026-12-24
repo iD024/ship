@@ -1,6 +1,6 @@
 # SHIP: how it is built
 
-As of 0.3.11 (24 December 2026). Update this file when the structure or a lasting decision changes; what each version changed belongs in the [changelog](CHANGELOG.md).
+As of 0.3.12 (24 December 2026). Update this file when the structure or a lasting decision changes; what each version changed belongs in the [changelog](CHANGELOG.md).
 
 ## What it is for
 

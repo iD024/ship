@@ -43,6 +43,13 @@ var Brief []byte
 //go:embed brief/build-steps.md
 var Steps []byte
 
+// PlanSteps tell the Lead how to plan a spec. The engine gives them in an intake's briefing
+// until the design is recorded. They condense what SHIP needs of the Superpowers skills
+// brainstorming and writing-plans (MIT, Jesse Vincent), which it had the Lead read before.
+//
+//go:embed brief/plan-steps.md
+var PlanSteps []byte
+
 // UIBrief is the condensed UI rulebook, added to a Builder's packet only when the task
 // writes UI files.
 //

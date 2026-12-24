@@ -12,8 +12,8 @@ const uiBriefTitle = "UI brief"
 
 func TestM35BriefSizes(t *testing.T) {
 	t.Parallel()
-	if n := len(assets.Brief); n != 1463 {
-		t.Errorf("builder brief is %d bytes, want 1463", n)
+	if n := len(assets.Brief); n != 1549 {
+		t.Errorf("builder brief is %d bytes, want 1549", n)
 	}
 	if n := len(assets.UIBrief); n == 0 || n > 1300 {
 		t.Errorf("UI brief is %d bytes, want 1..1300", n)

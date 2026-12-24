@@ -114,26 +114,17 @@ func touchesUI(paths []string, criteria []Criterion) bool {
 	return false
 }
 
-// skillsFor names the skills a mode needs at this point. Debug: systematic-debugging.
-// Build: brainstorming only while the design is open (no criteria and no recorded
-// approval); UI skills (Build only) when a likely file or criterion touches UI files. Design:
-// brainstorming and writing-plans.
+// skillsFor names the skill files a mode needs at this point: systematic-debugging for
+// Debug, brainstorming and writing-plans for Design, and the UI skills for a Build whose
+// likely files or criteria touch UI files. A Build's design step is in the Build steps and a
+// spec intake's planning is in the planning steps: a skill file stays in the conversation
+// and is read again on every later turn.
 func skillsFor(s *State, candidates []string) []string {
 	var names []string
 	switch s.Mode {
 	case "debug":
 		names = append(names, "systematic-debugging")
-	case "build":
-		// A spec part never brainstorms: the spec, the design and the user's
-		// answers are its design.
-		if len(s.Criteria) == 0 && latestUserDecision(s) == nil && s.SpecRole != "part" {
-			names = append(names, "brainstorming")
-		}
 	case "design":
-		names = append(names, "brainstorming", "writing-plans")
-	}
-	// 0.3.5: a spec intake brainstorms and plans, once: until its design is recorded.
-	if s.SpecRole == "intake" && s.SpecDesign == nil {
 		names = append(names, "brainstorming", "writing-plans")
 	}
 	// UI skills for Build only. A Debug restores behaviour; in the 0.2.7 runs the

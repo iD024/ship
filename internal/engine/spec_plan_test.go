@@ -13,7 +13,7 @@ import (
 	"github.com/iD024/ship/internal/spec"
 )
 
-// The intake brainstorms, records a design and a plan with tasks, asks
+// The intake records a design and a plan with tasks, asks
 // for one yes, and the engine writes the design and plan files.
 
 const testDesign = "# Design\n\n## Stack\nGo, stdlib only.\n\n## Data model\nA cart is a list of items.\n"
@@ -443,11 +443,8 @@ func TestHandEditedPlanFileIsRevalidatedOnStart(t *testing.T) {
 
 func TestSkillsForIntakeAndParts(t *testing.T) {
 	t.Parallel()
-	if got := skillsFor(&State{Mode: "answer", SpecRole: "intake"}, nil); strings.Join(got, ",") != "brainstorming,writing-plans" {
-		t.Fatalf("intake: %v", got)
-	}
-	if got := skillsFor(&State{Mode: "answer", SpecRole: "intake", SpecDesign: &SpecDesign{}}, nil); len(got) != 0 {
-		t.Fatalf("once the design is recorded the skills are no longer named: %v", got)
+	if got := skillsFor(&State{Mode: "answer", SpecRole: "intake"}, nil); len(got) != 0 {
+		t.Fatalf("an intake has SHIP's own planning steps, no skill to read: %v", got)
 	}
 	for _, s := range []*State{{Mode: "build", SpecRole: "part"}, {Mode: "build", SpecRole: "part", Criteria: []Criterion{{ID: "AC1"}}}} {
 		for _, n := range skillsFor(s, nil) {
@@ -456,22 +453,25 @@ func TestSkillsForIntakeAndParts(t *testing.T) {
 			}
 		}
 	}
-	// Plain build items are unchanged.
-	if got := skillsFor(&State{Mode: "build"}, nil); strings.Join(got, ",") != "brainstorming" {
+	// A plain Build has its design step in the Build steps. Design mode is the long talk.
+	if got := skillsFor(&State{Mode: "build"}, nil); len(got) != 0 {
 		t.Fatalf("plain build: %v", got)
+	}
+	if got := skillsFor(&State{Mode: "design"}, nil); strings.Join(got, ",") != "brainstorming,writing-plans" {
+		t.Fatalf("design: %v", got)
 	}
 }
 
-func TestIntakeBriefingHasSkillsAndOverrideLine(t *testing.T) {
+func TestIntakeBriefingHasThePlanningSteps(t *testing.T) {
 	t.Parallel()
 	repo := specRepo(t)
 	e := newEngine(t, t.TempDir())
-	_, b := specIntake(t, e, repo)
-	const override = `SHIP override: the spec is the request. Read it and the repo before asking. Ask only what changes what gets built, all at once (most important first), each with your recommended answer; "just build it" accepts them all. At most 2 rounds.`
-	for _, want := range []string{"Skills for this step: brainstorming", "writing-plans", override} {
-		if !strings.Contains(b, want) {
-			t.Fatalf("missing %q in:\n%s", want, b)
-		}
+	item, b := specIntake(t, e, repo)
+	if strings.Count(b, planTitle) != 1 || strings.Contains(b, "Skills for this step") {
+		t.Fatalf("an intake gets SHIP's planning steps and no skill files:\n%s", b)
+	}
+	if again, err := e.Start(ctx, StartInput{Project: repo, Item: item}); err != nil || strings.Count(again, planTitle) != 1 {
+		t.Fatalf("resumed before the design is recorded: %v\n%s", err, again)
 	}
 	if !strings.Contains(b, "ship_record(kind=plan, file=") || !strings.Contains(b, `"tasks":[`) {
 		t.Fatalf("the first instruction names the task shape:\n%s", b)
@@ -479,13 +479,13 @@ func TestIntakeBriefingHasSkillsAndOverrideLine(t *testing.T) {
 	if i := strings.LastIndex(b, "Next: "); len(b[i:]) > 1000 {
 		t.Fatalf("the intake instruction is %d bytes; it is paid for in every briefing", len(b[i:]))
 	}
-	// A part never gets either skill or the override.
+	// A part never gets them: its plan is made.
 	planned(t, e, repo, true)
 	p, err := e.Start(ctx, StartInput{Project: repo, Spec: "docs/shop.md"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(p, "brainstorming") || strings.Contains(p, "SHIP override") {
+	if strings.Contains(p, "brainstorming") || strings.Contains(p, planTitle) {
 		t.Fatalf("a part briefing:\n%s", p)
 	}
 }

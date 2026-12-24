@@ -159,7 +159,7 @@ Run `ship` without arguments for the full command list, including `ship start`, 
 
 ## Development
 
-This checkout contains **SHIP 0.3.11** ([changelog](CHANGELOG.md)). The project is pre-1.0 and interfaces may change. See [Releases](https://github.com/iD024/ship/releases) for published builds.
+This checkout contains **SHIP 0.3.12** ([changelog](CHANGELOG.md)). The project is pre-1.0 and interfaces may change. See [Releases](https://github.com/iD024/ship/releases) for published builds.
 
 With **Go 1.27.5 or newer**, run the following from the repository root.
 
