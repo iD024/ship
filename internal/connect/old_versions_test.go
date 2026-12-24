@@ -1,7 +1,10 @@
 package connect
 
 import (
+	"bufio"
 	"encoding/json"
+	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -99,6 +102,56 @@ func TestCleanOldVersionsKeepsCurrentAndTwoNewest(t *testing.T) {
 	}
 }
 
+// runAs replaces path with a copy of this test binary and keeps it running until the test
+// ends. A system tool won't do: Ubuntu 26.04's sleep goes by its file name, so a copy under
+// another name exits at once.
+func runAs(t *testing.T, path string) {
+	t.Helper()
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(self)
+	if err != nil {
+		t.Fatal(err)
+	}
+	at, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	putFile(t, path, string(data))
+	if err := os.Chtimes(path, at.ModTime(), at.ModTime()); err != nil {
+		t.Fatal(err)
+	}
+	c := exec.Command(path, "-test.run=^TestHoldForRunAs$")
+	c.Args[0] = "held" // so that only the process's file names the binary
+	c.Env = append(os.Environ(), "SHIP_TEST_HOLD=1")
+	in, err := c.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := c.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { in.Close(); c.Process.Kill(); c.Wait() })
+	if line, err := bufio.NewReader(out).ReadString('\n'); line != "running\n" {
+		t.Fatalf("the copy isn't running: %q, %v", line, err)
+	}
+}
+
+// TestHoldForRunAs is the process runAs starts: it says that it runs and waits to be ended.
+func TestHoldForRunAs(t *testing.T) {
+	if os.Getenv("SHIP_TEST_HOLD") == "" {
+		t.Skip("only runs as the process runAs starts")
+	}
+	fmt.Println("running")
+	io.Copy(io.Discard, os.Stdin)
+}
+
 func TestCleanOldVersionsKeepsWhatIsInUse(t *testing.T) {
 	old := "ship-0.0.9-00000009"
 	for name, c := range map[string]struct {
@@ -131,25 +184,7 @@ func TestCleanOldVersionsKeepsWhatIsInUse(t *testing.T) {
 			o.Items = map[string][]string{old: {"it_A", "it_B"}}
 		}, "2 open items"},
 		"running process": {func(t *testing.T, o *OldVersions, m *Manifest) {
-			sleep, err := exec.LookPath("sleep")
-			if err != nil {
-				t.Skip("no sleep")
-			}
-			data, err := os.ReadFile(sleep)
-			if err != nil {
-				t.Fatal(err)
-			}
-			p := filepath.Join(o.Home, "bin", old)
-			at, _ := os.Stat(p)
-			putFile(t, p, string(data))
-			os.Chtimes(p, at.ModTime(), at.ModTime())
-			// argv[0] is what a multi-call sleep binary goes by; the test needs the file.
-			c := exec.Command(p, "60")
-			c.Args[0] = "sleep"
-			if err := c.Start(); err != nil {
-				t.Fatal(err)
-			}
-			t.Cleanup(func() { c.Process.Kill(); c.Wait() })
+			runAs(t, filepath.Join(o.Home, "bin", old))
 		}, "running"},
 		"Antigravity server": {func(t *testing.T, o *OldVersions, m *Manifest) {
 			g := t.TempDir()
