@@ -6,12 +6,14 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 
 	"github.com/iD024/ship/assets"
 	"github.com/iD024/ship/internal/connect"
 	"github.com/iD024/ship/internal/engine"
+	"github.com/iD024/ship/internal/host"
 	"github.com/iD024/ship/internal/mcp"
 )
 
@@ -46,6 +48,7 @@ var commands = map[string]command{
 	"stats":     cmdStats,
 	"run":       cmdRun,
 	"finish":    cmdFinish,
+	"journey":   cmdJourney,
 }
 
 // flagSet is a command's flags; every command has --project.
@@ -84,10 +87,21 @@ func cmdMCP(ctx context.Context, e *engine.Engine, _ []string) error {
 }
 
 func cmdHook(ctx context.Context, e *engine.Engine, args []string) error {
-	if len(args) != 1 {
+	fs := newFlags("hook")
+	in := fs.String("host", "", "claude: the event comes from Claude Code")
+	home := fs.String("home", "", "SHIP store")
+	allowRun := fs.Bool("allow-run", false, "SHIP's tools that run commands need no prompt")
+	if err := fs.Parse(args); err != nil || fs.NArg() != 1 {
 		return errors.New("usage: ship hook EVENT")
 	}
-	os.Stdout.Write(hook(ctx, e, args[0]))
+	if *home != "" {
+		e.Home = *home
+	}
+	if e.Host = *in; e.Host == engine.HostClaude {
+		os.Stdout.Write(hookClaude(ctx, e, fs.Arg(0), *allowRun))
+		return nil
+	}
+	os.Stdout.Write(hook(ctx, e, fs.Arg(0)))
 	return nil
 }
 
@@ -160,15 +174,19 @@ func cmdConnect(_ context.Context, e *engine.Engine, args []string) error {
 	fs := newFlags("connect")
 	dry := fs.Bool("dry-run", false, "show what would change")
 	undo := fs.Bool("undo", false, "restore the files changed by the last connect")
-	allowMCP := fs.Bool("allow-mcp", false, "also add mcp(ship/*) to Antigravity CLI permissions (no per-call prompts)")
+	allowMCP := fs.Bool("allow-mcp", false, "SHIP's tools run without the host's prompts (antigravity: the CLI)")
+	short := fs.Bool("short", false, "claude: turn Claude Code's own /ship off, so /ship starts SHIP")
 	if err := fs.Parse(reorder(args)); err != nil {
 		return err
 	}
-	if fs.Arg(0) != "antigravity" {
-		return errors.New("usage: ship connect antigravity [--project DIR] [--dry-run|--undo]")
+	if a := fs.Arg(0); a != "antigravity" && a != "claude" {
+		return errors.New("usage: ship connect antigravity [--project DIR] [--dry-run|--undo] | ship connect claude [--short] [--dry-run|--undo]")
 	}
 	if e.Actor != "user" {
-		return errors.New("connect is run by the user")
+		return errors.New("connect is run by the user, in their own terminal")
+	}
+	if fs.Arg(0) == "claude" {
+		return connectClaude(e, *short, *allowMCP, *dry, *undo)
 	}
 	if *fs.project != "" {
 		return connectProject(e, *fs.project, *dry, *undo)
@@ -185,6 +203,37 @@ func cmdConnect(_ context.Context, e *engine.Engine, args []string) error {
 	}
 	refreshProjects(e)
 	fmt.Println("Done. Restart Antigravity (or start a new conversation) so it loads the ship MCP server and the /ship skill. Undo: ship connect antigravity --undo")
+	return nil
+}
+
+// connectClaude writes or removes SHIP's folder in Claude Code.
+func connectClaude(e *engine.Engine, short, allowRun, dry, undo bool) error {
+	exe, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	binary, err := os.ReadFile(exe)
+	if err != nil {
+		return err
+	}
+	user, err := os.UserHomeDir()
+	if err != nil {
+		return err
+	}
+	c := &connect.Claude{Home: e.Home, Dir: host.ClaudeDir(), Link: filepath.Join(user, ".local", "bin", "ship"), Version: engine.Version, Binary: binary, Short: short, AllowRun: allowRun, Dry: dry}
+	if undo {
+		acts, err := c.Undo()
+		printActs(acts)
+		return err
+	}
+	acts, err := c.Install(func(binary string, allowRun bool) map[string][]byte {
+		return assets.ClaudePlugin(engine.Version, binary, e.Home, allowRun)
+	})
+	printActs(acts)
+	if err != nil || dry {
+		return err
+	}
+	fmt.Println("Done. Start a new Claude Code session and send /ship:ship with your request. (Claude Code has its own /ship, which opens pull requests; ship connect claude --short turns that one off.) Undo: ship connect claude --undo")
 	return nil
 }
 

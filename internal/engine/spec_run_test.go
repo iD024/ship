@@ -90,25 +90,6 @@ func TestM36RunOfItemsWithoutRun(t *testing.T) {
 
 // A done check that fails on the merged tree after wave 1 is reported at integration,
 // before wave 2 starts.
-func TestM36AfterMergeRunsDoneChecks(t *testing.T) {
-	t.Parallel()
-	repo := crewRepoWithRole(t)
-	write(t, repo, ".ship/charter.json", `{"schema":"ship.charter/1","preset":"none","done_checks":[{"name":"beta","command":"./check.sh b.txt beta"}]}`)
-	sh(t, repo, "git add -A && git commit -qm charter")
-	crit := append(crewCriteria(), Criterion{ID: "AC3", Expect: "c.txt says gamma", Check: "./check.sh c.txt gamma", ExpectRed: true})
-	tasks := []Task{{ID: "t1", Title: "Alpha", Criteria: []string{"AC1"}, Writes: []string{"a.txt"}},
-		{ID: "t3", Title: "Gamma", Criteria: []string{"AC3"}, Writes: []string{"c.txt"}},
-		{ID: "t2", Title: "Beta", Criteria: []string{"AC2"}, Writes: []string{"b.txt", "d.txt"}, DependsOn: []string{"t1"}}}
-	f := newCrew(t, repo, crit, tasks)
-	pk := invoked(t, f.next(t, NextInput{}))
-	f.build(t, pk["t1"], true, map[string]string{"a.txt": "alpha\n"})
-	f.build(t, pk["t3"], true, map[string]string{"c.txt": "gamma\n"})
-	pk2 := invoked(t, f.next(t, NextInput{}))
-	in := f.state(t).Crew.Waves[0].Integrated
-	if len(pk2) != 1 || in == nil || !strings.HasPrefix(in.Checks[len(in.Checks)-1], "done check beta fail") {
-		t.Fatalf("done check after wave 1: %v %+v", pk2, in)
-	}
-}
 
 // Charter done checks green in this finish: earlier parts' checks are not rerun. Failing:
 // they are, so the Lead sees which earlier part broke.

@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/iD024/ship/internal/policy"
 )
 
 func order(t *testing.T, s string, parts ...string) {
@@ -38,8 +40,11 @@ func TestBriefingStartAndBuildNextAction(t *testing.T) {
 	if strings.Contains(b, "Skills for this step") {
 		t.Fatalf("the design step is in the Build steps, so an installed brainstorming skill isn't named:\n%s", b)
 	}
-	if !strings.Contains(b, LedgerLine) {
-		t.Fatal("standard items get the Reviewer ledger line")
+	if strings.Contains(b, LedgerLine) || !strings.Contains(b, "Review: off") || strings.Contains(b, "no independent review requested") {
+		t.Fatalf("with reviews off nothing may promise or ask for a Reviewer:\n%s", b)
+	}
+	if ledgerLine(&State{Mode: "build", Risk: "sensitive"}, policy.Charter{}) != LedgerLine {
+		t.Fatal("sensitive work gets the Reviewer ledger line")
 	}
 	item := reItem.FindString(b)
 	if _, err := e.Record(ctx, RecordInput{Item: item, Kind: "decision", Source: "user_chat", Text: "yes, go with option A"}); err != nil {
@@ -52,7 +57,7 @@ func TestBriefingStartAndBuildNextAction(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(r, "independent Reviewer") || !strings.Contains(r, "Ledger:") {
+	if strings.Contains(r, "independent Reviewer") {
 		t.Fatalf("routine ledger line:\n%s", r)
 	}
 }

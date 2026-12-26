@@ -1,312 +1,476 @@
 package engine
 
 import (
+	"encoding/json"
 	"os"
-	"os/exec"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
-	"sync"
 	"testing"
 	"time"
-
-	"github.com/iD024/ship/internal/snapshot"
 )
 
-// crewRepo is a small Node-free project whose checks are shell tests, so Builder runs
-// work without a toolchain: AC1 checks a.txt, AC2 checks b.txt.
-func crewRepo(t *testing.T) string {
+// One Builder per part, which reads its work from a file and edits the checkout itself.
+
+var reWorkFile = regexp.MustCompile("^Read `(\\.ship/runs/it_[0-9A-Z]+/P[0-9]+-(?:task|fix)[0-9]*\\.md)` and do it\\.$")
+
+// handed is the file a result hands to the Builder.
+func (f *conductFx) handed(t *testing.T, r NextResult) (path, text string) {
 	t.Helper()
-	d := t.TempDir()
-	write(t, d, "check.sh", "#!/bin/sh\n# usage: check.sh FILE WANT (prints node --test TAP)\nif grep -q \"$2\" \"$1\" 2>/dev/null; then printf 'ok 1 - %s\\n# tests 1\\n# pass 1\\n# fail 0\\n# duration_ms 1\\n' \"$1\"; exit 0; fi\nprintf 'not ok 1 - %s\\n# tests 1\\n# pass 0\\n# fail 1\\n# duration_ms 1\\n' \"$1\"; exit 1\n")
-	os.Chmod(filepath.Join(d, "check.sh"), 0o755)
-	write(t, d, "a.txt", "old\n")
-	write(t, d, "b.txt", "old\n")
-	write(t, d, "c.txt", "old\n")
-	write(t, d, "d.txt", "old\n")
-	sh(t, d, "git init -q && git config user.email t@t && git config user.name t && git add -A && git commit -qm init")
-	return d
-}
-
-func crewCriteria() []Criterion {
-	return []Criterion{
-		{ID: "AC1", Expect: "a.txt says alpha", Check: "./check.sh a.txt alpha", ExpectRed: true},
-		{ID: "AC2", Expect: "b.txt says beta", Check: "./check.sh b.txt beta", ExpectRed: true},
+	if r.Action != "invoke" || len(r.Invoke) != 1 || r.Invoke[0].Agent != "ship-builder" {
+		t.Fatalf("no Builder is started: %+v", r)
 	}
-}
-
-func crewTasks() []Task {
-	return []Task{
-		{ID: "t1", Title: "Alpha", Criteria: []string{"AC1"}, Writes: []string{"a.txt", "c.txt"}},
-		{ID: "t2", Title: "Beta", Criteria: []string{"AC2"}, Writes: []string{"b.txt", "d.txt"}},
+	m := reWorkFile.FindStringSubmatch(r.Invoke[0].Message)
+	if m == nil {
+		t.Fatalf("message %q", r.Invoke[0].Message)
 	}
+	b, err := os.ReadFile(filepath.Join(f.repo, m[1]))
+	if err != nil {
+		t.Fatal(err)
+	}
+	brief(t, r)
+	return m[1], string(b)
 }
 
-// issuePackets does by hand what ship_next's start of a wave does: a base from the snapshot, a
-// worktree and a packet per task.
-func issuePackets(t *testing.T, e *Engine, item string) map[string]string {
+// brief: whatever happened, the Lead reads a few lines.
+func brief(t *testing.T, r NextResult) {
 	t.Helper()
-	h, err := e.open(item, true, false)
-	if err != nil {
-		t.Fatal(err)
+	if b, _ := json.Marshal(r); len(b) >= 500 {
+		t.Fatalf("the Lead gets %d characters: %s", len(b), b)
 	}
-	r := h.repo()
-	if err := r.EnsureExclude(ctx); err != nil {
-		t.Fatal(err)
+}
+
+// does is a scripted Builder: it writes files in the checkout, then its report.
+func (f *conductFx) does(t *testing.T, r NextResult, files map[string]string, report string) NextResult {
+	t.Helper()
+	path, _ := f.handed(t, r)
+	for p, c := range files {
+		write(t, f.repo, p, c)
 	}
-	snap, err := snapshot.Compute(ctx, h.st.Root, nil, nil, t.TempDir())
-	if err != nil {
-		t.Fatal(err)
+	part, _, _ := strings.Cut(filepath.Base(path), "-")
+	if report != "" {
+		write(t, f.repo, filepath.Join(filepath.Dir(path), part+"-report.md"), report)
 	}
-	base, err := r.Base(ctx, snap.Tree, "HEAD", "SHIP base")
-	if err != nil {
-		t.Fatal(err)
+	return f.next(t, NextInput{Done: part})
+}
+
+func report(files ...string) string {
+	return "DONE\n\n## Files\n- " + strings.Join(files, "\n- ") + "\n\n## Skipped\nnone\n\n## Risks\nnone\n"
+}
+
+func TestM40TaskFileHoldsThisPartOnly(t *testing.T) {
+	t.Parallel()
+	parts := twoParts()
+	parts[0]["tasks"].([]obj)[0]["produces"] = []string{"a.txt:alpha"}
+	parts[1]["tasks"].([]obj)[0]["consumes"] = []string{"a.txt:alpha"}
+	f := newConductWith(t, autoCharter, true, parts, nil)
+	r := f.next(t, NextInput{})
+	path, one := f.handed(t, r)
+	if !strings.HasSuffix(path, "/P1-task.md") || strings.Contains(one, "Pay by card") || strings.Contains(one, "b.txt") {
+		t.Fatalf("%s holds more than P1:\n%s", path, one)
 	}
-	if err := h.append("wave_started", "", WaveState{N: 1, Base: base, Tasks: []string{"t1", "t2"}}); err != nil {
-		t.Fatal(err)
-	}
-	out := map[string]string{}
-	for _, tk := range h.st.Tasks {
-		if err := r.Add(ctx, TW(e, h.st.Root, item, tk.ID), taskBranch(item, tk.ID), base, nil); err != nil {
-			t.Fatal(err)
+	for _, w := range []string{"Items can be added", "./check.sh a.txt alpha", "a.txt:alpha", "P1-report.md", "DONE", "BLOCKED", "How to build"} {
+		if !strings.Contains(one, w) {
+			t.Fatalf("%q is missing:\n%s", w, one)
 		}
-		p, err := h.createTaskPacket(tk, 1, 1, base, "", "")
+	}
+	for _, w := range []string{"ship_run", "ship_packet", "ship_write", "Worktree", "tk_"} {
+		if strings.Contains(one, w) {
+			t.Fatalf("a Builder has no SHIP tools, but reads %q:\n%s", w, one)
+		}
+	}
+	if out := gitOut(t, f.repo, "status", "--porcelain"); strings.Contains(out, ".ship/runs") {
+		t.Fatalf("git sees the task file: %s", out)
+	}
+	r = f.does(t, r, map[string]string{"a.txt": "alpha\n"}, report("a.txt"))
+	path, two := f.handed(t, r)
+	if !strings.HasSuffix(path, "/P2-task.md") || !strings.Contains(two, "a.txt:alpha") || !strings.Contains(two, "Pay by card") || strings.Contains(two, "Items can be added") {
+		t.Fatalf("%s:\n%s", path, two)
+	}
+}
+
+func TestM40ThreePartsOneBuilderEach(t *testing.T) {
+	t.Parallel()
+	parts := append(twoParts(), obj{"id": "P3", "title": "Three tasks", "goal": "More", "sections": []string{"S4"}, "depends_on": []string{"P2"},
+		"accept": []string{"More works"}, "tasks": []obj{
+			ptask("T1", "One", []string{"c.txt"}, ac("AC1", "./check.sh c.txt one", 1)),
+			ptask("T2", "Two", []string{"d.txt"}, ac("AC2", "./check.sh d.txt two", 1)),
+			ptask("T3", "Three", []string{"e.txt"}, ac("AC3", "./check.sh e.txt three", 1))}})
+	f := newConductWith(t, parallelCharter, true, parts, nil)
+	r := f.next(t, NextInput{})
+	r = f.does(t, r, map[string]string{"a.txt": "alpha\n"}, report("a.txt"))
+	r = f.does(t, r, map[string]string{"b.txt": "beta\n"}, report("b.txt"))
+	if _, text := f.handed(t, r); !strings.Contains(text, "T1") || !strings.Contains(text, "T3") || strings.Count(text, "How to build (SHIP builder brief)") != 1 {
+		t.Fatalf("one Builder gets the whole part, and the rules once:\n%s", text)
+	}
+	r = f.does(t, r, map[string]string{"c.txt": "one\n", "d.txt": "two\n", "e.txt": "three\n"}, report("c.txt", "d.txt", "e.txt"))
+	if r.Action != "done" || !strings.Contains(r.Report, "SPEC VERIFIED") {
+		t.Fatalf("%+v", r)
+	}
+	out, err := f.e.SpecStats(ctx, f.repo, "docs/shop.md")
+	if err != nil || strings.Count(out, "by one Builder") != 3 || !strings.Contains(out, "builders ship-builder 1") || strings.Contains(out, "lead-built 1") {
+		t.Fatalf("%v\n%s", err, out)
+	}
+}
+
+func TestM40FailureGoesToTheSameBuilderAsAFile(t *testing.T) {
+	t.Parallel()
+	f := newConductWith(t, autoCharter, true, twoParts()[:1], nil)
+	r := f.does(t, f.next(t, NextInput{}), map[string]string{"a.txt": "nothing\n"}, report("a.txt"))
+	path, text := f.handed(t, r)
+	if !strings.HasSuffix(path, "/P1-fix1.md") || !strings.Contains(text, "not ok 1 - a.txt") || !strings.Contains(text, "P1-task.md") {
+		t.Fatalf("%s:\n%s", path, text)
+	}
+	if !strings.Contains(r.Next, "same Builder") || strings.Contains(r.Do+r.Say+r.Next, "not ok") {
+		t.Fatalf("the Lead passes a path on, not the output: %+v", r)
+	}
+	r = f.does(t, r, map[string]string{"a.txt": "alpha\n"}, report("a.txt"))
+	if r.Action != "done" || !strings.Contains(r.Report, "SPEC VERIFIED") {
+		t.Fatalf("%+v", r)
+	}
+	if st := stateOf(t, f.e, partItem(t, f, "P1")); len(st.Takeovers) != 0 {
+		t.Fatalf("the Builder's fix is no hand edit: %+v", st.Takeovers)
+	}
+}
+
+func TestM40TwoFixRoundsThenTheOwner(t *testing.T) {
+	t.Parallel()
+	f := newConductWith(t, autoCharter, true, twoParts()[:1], nil)
+	r := f.next(t, NextInput{})
+	for i, want := range []string{"P1-task.md", "P1-fix1.md", "P1-fix2.md"} {
+		if path, _ := f.handed(t, r); !strings.HasSuffix(path, want) {
+			t.Fatalf("round %d: %s", i, path)
+		}
+		r = f.does(t, r, map[string]string{"a.txt": "wrong, and the check says the same each time " + want + "\n"}, report("a.txt"))
+	}
+	if r.Action != "ask" || !strings.Contains(r.Ask, "P1 is NOT DONE") {
+		t.Fatalf("%+v", r)
+	}
+	r = f.next(t, NextInput{Fix: "yes, fix it", Hint: "it wants the word alpha"})
+	path, text := f.handed(t, r)
+	if !strings.HasSuffix(path, "P1-fix3.md") || !strings.Contains(text, "yes, fix it") || !strings.Contains(text, "the word alpha") {
+		t.Fatalf("%s:\n%s", path, text)
+	}
+	if r = f.does(t, r, map[string]string{"a.txt": "alpha\n"}, report("a.txt")); r.Action != "done" {
+		t.Fatalf("%+v", r)
+	}
+}
+
+func TestM40NamedFileOutsideThePartIsPutBack(t *testing.T) {
+	t.Parallel()
+	f := newConductWith(t, autoCharter, true, twoParts()[:1], map[string]string{"other.txt": "mine\n"})
+	r := f.does(t, f.next(t, NextInput{}), map[string]string{"a.txt": "alpha\n", "other.txt": "theirs\n", "lib/new.txt": "new\n"},
+		report("a.txt", "`other.txt` (one line)", "lib/new.txt"))
+	if r.Action != "done" || !strings.Contains(r.Say, "other.txt") || !strings.Contains(r.Say, "put them back") {
+		t.Fatalf("%+v", r)
+	}
+	if b, _ := os.ReadFile(filepath.Join(f.repo, "other.txt")); string(b) != "mine\n" {
+		t.Fatalf("other.txt: %q", b)
+	}
+	if _, err := os.Stat(filepath.Join(f.repo, "lib")); err == nil {
+		t.Fatal("lib/new.txt is still there")
+	}
+	ref := regexp.MustCompile(`refs/ship/\S+[^\s.]`).FindString(r.Say)
+	if ref == "" || strings.TrimSpace(gitOut(t, f.repo, "show", ref+":other.txt")) != "theirs" || strings.TrimSpace(gitOut(t, f.repo, "show", ref+":lib/new.txt")) != "new" {
+		t.Fatalf("no copy under %q", ref)
+	}
+}
+
+func TestM40UnnamedEditIsLeftAloneAndAskedOnce(t *testing.T) {
+	t.Parallel()
+	f := newConductWith(t, autoCharter, true, twoParts()[:1], map[string]string{"other.txt": "mine\n"})
+	r := f.does(t, f.next(t, NextInput{}), map[string]string{"a.txt": "alpha\n", "other.txt": "mine, longer\n"}, report("a.txt"))
+	if r.Action != "ask" || !strings.Contains(r.Ask, "other.txt") {
+		t.Fatalf("%+v", r)
+	}
+	brief(t, r)
+	if b, _ := os.ReadFile(filepath.Join(f.repo, "other.txt")); string(b) != "mine, longer\n" {
+		t.Fatalf("other.txt: %q", b)
+	}
+	if r = f.next(t, NextInput{}); r.Action != "done" {
+		t.Fatalf("asked again: %+v", r)
+	}
+}
+
+// SHIP's settings and git's hooks are watched apart: git may ignore them.
+func TestM40ChangedHookIsAskedAbout(t *testing.T) {
+	t.Parallel()
+	f := newConductWith(t, autoCharter, true, twoParts()[:1], nil)
+	r := f.does(t, f.next(t, NextInput{}), map[string]string{"a.txt": "alpha\n", ".git/hooks/pre-commit": "#!/bin/sh\n"}, report("a.txt", ".git/hooks/pre-commit"))
+	if r.Action != "ask" || !strings.Contains(r.Ask, ".git/hooks/pre-commit") {
+		t.Fatalf("%+v", r)
+	}
+}
+
+func TestM40IdleBuilderIsStartedOnceMoreThenTheLeadBuilds(t *testing.T) {
+	t.Parallel()
+	for name, rep := range map[string]string{"no report": "", "an empty DONE": report("a.txt")} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newConductWith(t, autoCharter, true, twoParts(), nil)
+			r := f.does(t, f.next(t, NextInput{}), nil, rep)
+			if path, _ := f.handed(t, r); !strings.HasSuffix(path, "/P1-task.md") {
+				t.Fatalf("the same file once more: %s", path)
+			}
+			r = f.does(t, r, nil, rep)
+			if r.Action != "do" || !strings.Contains(r.Do, "# Task T1") {
+				t.Fatalf("the Lead builds it, and nobody is asked: %+v", r)
+			}
+			write(t, f.repo, "a.txt", "alpha\n")
+			if r = f.next(t, NextInput{Done: "T1"}); r.Action != "do" || !strings.HasPrefix(r.Step, "P2") {
+				t.Fatalf("this conversation can't start Builders, so P2 is the Lead's too: %+v", r)
+			}
+			write(t, f.repo, "b.txt", "beta\n")
+			if r = f.next(t, NextInput{Done: "T1"}); r.Action != "done" {
+				t.Fatalf("%+v", r)
+			}
+		})
+	}
+}
+
+func TestM40BlockedBuilderGetsAnAnswer(t *testing.T) {
+	t.Parallel()
+	f := newConductWith(t, autoCharter, true, twoParts()[:1], nil)
+	r := f.does(t, f.next(t, NextInput{}), nil, "BLOCKED: which currency, rupees or dollars?\n")
+	if r.Action != "do" || !strings.Contains(r.Do, "which currency") || !strings.Contains(r.Next, `done="P1"`) {
+		t.Fatalf("%+v", r)
+	}
+	brief(t, r)
+	item := partItem(t, f, "P1")
+	write(t, f.repo, "a.txt", "alpha\n")
+	write(t, f.repo, ".ship/runs/"+item+"/P1-report.md", report("a.txt"))
+	if r = f.next(t, NextInput{Done: "P1"}); r.Action != "done" {
+		t.Fatalf("%+v", r)
+	}
+}
+
+func TestM40WorkingBuilderIsNotStartedTwice(t *testing.T) {
+	t.Parallel()
+	f := newConductWith(t, autoCharter, true, twoParts()[:1], nil)
+	r := f.next(t, NextInput{})
+	path, _ := f.handed(t, r)
+	f.e.knobs.nextWait = 2 * time.Second
+	w := f.next(t, NextInput{})
+	if w.Action != "wait" || !strings.Contains(w.Next, `done="P1"`) {
+		t.Fatalf("%+v", w)
+	}
+	f.e.knobs.nextWait = 20 * time.Second
+	write(t, f.repo, "a.txt", "alpha\n")
+	write(t, f.repo, filepath.Dir(path)+"/P1-report.md", report("a.txt"))
+	if d := f.next(t, NextInput{}); d.Action != "done" {
+		t.Fatalf("a report is enough: %+v", d)
+	}
+}
+
+func TestM40WhoBuildsAPart(t *testing.T) {
+	t.Parallel()
+	manifest := obj{"id": "P1", "title": "Cart", "goal": "Add items", "sections": []string{"S3"}, "accept": []string{"Items can be added"},
+		"tasks": []obj{ptask("T1", "Alpha", []string{"a.txt", "package.json"}, ac("AC1", "./check.sh a.txt alpha", 1))}}
+	withSetup := obj{}
+	for k, v := range manifest {
+		withSetup[k] = v
+	}
+	withSetup["setup"] = []obj{{"command": "true"}}
+	for name, c := range map[string]struct {
+		charter string
+		role    string
+		part    obj
+		who     string
+		why     string
+	}{
+		"auto":           {autoCharter, "", twoParts()[0], byBuilder, ""},
+		"on":             {parallelCharter, "", twoParts()[0], byBuilder, ""},
+		"off":            {strings.Replace(parallelCharter, `"on"`, `"off"`, 1), "", twoParts()[0], byLead, whyOff},
+		"strict":         {strings.Replace(autoCharter, "{", `{"integrity":"strict",`, 1), "", twoParts()[0], byLead, whyStrict},
+		"old agent file": {autoCharter, "mcpServers:\n  - name: ship_build\n", twoParts()[0], byLead, whyOldAgent},
+		"new packages":   {autoCharter, "", manifest, byLead, "T1 changes the list of packages"},
+		"with a setup":   {autoCharter, "", withSetup, byBuilder, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newConductWith(t, c.charter, true, []obj{c.part}, nil)
+			if c.role != "" {
+				write(t, f.repo, ".agents/agents/ship-builder.md", c.role)
+			}
+			f.next(t, NextInput{})
+			pb := stateOf(t, f.e, partItem(t, f, "P1")).PartBuilder
+			if pb == nil || pb.Who != c.who || !strings.HasPrefix(pb.Why, c.why) || c.why == "" && pb.Why != "" {
+				t.Fatalf("%+v", pb)
+			}
+		})
+	}
+}
+
+// A task that needs what an earlier one's command makes comes in a second file, to the
+// same Builder.
+func TestM40PartIsSplitWhereACommandRunsMidway(t *testing.T) {
+	t.Parallel()
+	t1 := ptask("T1", "Maker", []string{"make.sh", "made.txt"}, ac("AC1", "./check.sh made.txt made", 1))
+	t1["run"] = []obj{{"command": "sh make.sh"}}
+	t2 := ptask("T2", "User", []string{"b.txt"}, ac("AC2", "./check.sh b.txt beta", 1))
+	t2["depends_on"] = []string{"T1"}
+	p := obj{"id": "P1", "title": "Cart", "goal": "Add items", "sections": []string{"S3"}, "accept": []string{"Items can be added"}, "tasks": []obj{t1, t2}}
+	f := newConductWith(t, autoCharter, true, []obj{p}, nil)
+	r := f.next(t, NextInput{})
+	if _, text := f.handed(t, r); strings.Contains(text, "b.txt beta") || !strings.Contains(text, "sh make.sh") {
+		t.Fatalf("T2 waits for T1's command:\n%s", text)
+	}
+	r = f.does(t, r, map[string]string{"make.sh": "echo made > made.txt\n"}, report("make.sh"))
+	path, text := f.handed(t, r)
+	if !strings.HasSuffix(path, "/P1-task2.md") || !strings.Contains(text, "b.txt beta") || !strings.Contains(r.Next, "same Builder") {
+		t.Fatalf("%s %+v:\n%s", path, r, text)
+	}
+	if r = f.does(t, r, map[string]string{"b.txt": "beta\n"}, report("b.txt")); r.Action != "done" {
+		t.Fatalf("%+v", r)
+	}
+}
+
+func TestM40BuilderTestThatPassesWithoutTheCodeIsWeak(t *testing.T) {
+	t.Parallel()
+	f := newConductWith(t, autoCharter, true, cartPart(), goModule)
+	r := f.does(t, f.next(t, NextInput{}), map[string]string{"cart/cart.go": cartCode, "cart/cart_test.go": cartWeakTest}, report("cart/cart.go", "cart/cart_test.go"))
+	if r.Action != "done" || !strings.Contains(r.Say, "AC1 also passes without this part's code") {
+		t.Fatalf("%+v", r)
+	}
+	noWaivers(t, f)
+}
+
+func TestM40BuildersRisksReachTheReport(t *testing.T) {
+	t.Parallel()
+	f := newConductWith(t, autoCharter, true, twoParts(), nil)
+	rep := "DONE\n## Files\n- a.txt\n## Skipped\nthe empty cart text\n## Risks\nprices are rounded\n"
+	r := f.does(t, f.next(t, NextInput{}), map[string]string{"a.txt": "alpha\n"}, rep)
+	if _, text := f.handed(t, r); !strings.Contains(text, "prices are rounded") {
+		t.Fatalf("P2's Builder should know P1's risks:\n%s", text)
+	}
+	st := stateOf(t, f.e, partItem(t, f, "P1"))
+	if !strings.Contains(st.Disclosures, "prices are rounded") || !strings.Contains(st.Disclosures, "the empty cart text") {
+		t.Fatalf("disclosures %q", st.Disclosures)
+	}
+}
+
+func TestM40LeadCannotFinishWhileTheBuilderIsOut(t *testing.T) {
+	t.Parallel()
+	f := newConductWith(t, autoCharter, true, twoParts()[:1], nil)
+	f.next(t, NextInput{})
+	write(t, f.repo, "a.txt", "alpha\n")
+	_, txt, err := f.e.Finish(ctx, FinishInput{Item: partItem(t, f, "P1"), Summary: "built"})
+	if got := txt + errText(err); !strings.Contains(got, "ship_next") || finished(stateOf(t, f.e, partItem(t, f, "P1"))) {
+		t.Fatalf("%q", got)
+	}
+}
+
+func errText(err error) string {
+	if err == nil {
+		return ""
+	}
+	return err.Error()
+}
+
+func TestM40OwnerTakesAPartFromItsBuilder(t *testing.T) {
+	t.Parallel()
+	f := newConductWith(t, autoCharter, true, twoParts()[:1], nil)
+	f.next(t, NextInput{})
+	write(t, f.repo, "a.txt", "half\n")
+	r := f.next(t, NextInput{Solo: "you do it"})
+	if r.Action != "do" || !strings.Contains(r.Say, "stop") || !strings.Contains(r.Do, "a.txt") {
+		t.Fatalf("%+v", r)
+	}
+	write(t, f.repo, "a.txt", "alpha\n")
+	if r = f.next(t, NextInput{Done: "T1"}); r.Action != "done" {
+		t.Fatalf("%+v", r)
+	}
+}
+
+// A build that 0.3.x left with Builders at work: their files come into the checkout and one
+// Builder goes on from there.
+func TestM40HalfBuiltCrewGoesOnWithOneBuilder(t *testing.T) {
+	t.Parallel()
+	p := obj{"id": "P1", "title": "Cart", "goal": "Add items", "sections": []string{"S3"}, "accept": []string{"Items can be added"},
+		"tasks": []obj{ptask("T1", "Alpha", []string{"a.txt"}, ac("AC1", "./check.sh a.txt alpha", 1)), ptask("T2", "Beta", []string{"b.txt", "c.txt"}, ac("AC2", "./check.sh b.txt beta", 1))}}
+	f := newConduct(t, parallelCharter, true, []obj{p})
+	item, _ := startPartItem(t, f.e, f.repo)
+	oldCrewIn(t, f.e, item, "T1", "T2")
+	r := f.next(t, NextInput{})
+	_, text := f.handed(t, r)
+	if !strings.Contains(text, "already in the checkout") || strings.Contains(text, "Task T1") {
+		t.Fatalf("the Builder should get T2 only, and know what is there:\n%s", text)
+	}
+	if read(t, f.repo, "a.txt") != "alpha\n" || read(t, f.repo, "c.txt") != "half\n" {
+		t.Fatal("the crew's files aren't in the checkout")
+	}
+	if r = f.does(t, r, map[string]string{"b.txt": "beta\n"}, report("b.txt")); r.Action != "done" {
+		t.Fatalf("%+v", r)
+	}
+	if left, _ := filepath.Glob(filepath.Join(f.e.Home, "wt", "*", "*", "*")); len(left) != 0 {
+		t.Fatalf("worktrees left: %v", left)
+	}
+}
+
+// oldCrewIn leaves item as SHIP 0.3.12 did when it stopped in a wave: done is merged, and
+// open's Builder has written c.txt in its worktree and reported nothing.
+func oldCrewIn(t *testing.T, e *Engine, item, done, open string) {
+	t.Helper()
+	withHandle(t, e, item, func(h *handle) {
+		r := h.repo()
+		snap, err := h.snapshot(ctx)
 		if err != nil {
 			t.Fatal(err)
 		}
-		out[tk.ID] = p.ID
-	}
-	return out
-}
-
-func crewItem(t *testing.T) (*Engine, *Engine, string, string, map[string]string) {
-	t.Helper()
-	repo := crewRepo(t)
-	home := t.TempDir()
-	e := newEngine(t, home)
-	item := start(t, e, repo, "build", "standard")
-	if _, err := e.Record(ctx, RecordInput{Item: item, Kind: "criteria", Criteria: crewCriteria(), Tasks: crewTasks()}); err != nil {
-		t.Fatal(err)
-	}
-	pk := issuePackets(t, e, item)
-	return e, New(home, ActorBuilder), item, repo, pk
-}
-
-func TestBuilderClaimsPacketOnce(t *testing.T) {
-	t.Parallel()
-	e, b, item, repo, pk := crewItem(t)
-	txt, err := b.BuilderPacket(ctx, pk["t1"])
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, want := range []string{"# SHIP task packet " + pk["t1"], "Worktree: " + TW(e, repo, item, "t1"), "AC1: a.txt says alpha", "a.txt, c.txt", "DATA"} {
-		if !strings.Contains(txt, want) {
-			t.Fatalf("missing %q in:\n%s", want, txt)
-		}
-	}
-	// The same server (session) may fetch it again; another may not.
-	if _, err := b.BuilderPacket(ctx, pk["t1"]); err != nil {
-		t.Fatalf("same session refetch: %v", err)
-	}
-	other := New(b.Home, ActorBuilder)
-	if _, err := other.BuilderPacket(ctx, pk["t1"]); err == nil || !strings.Contains(err.Error(), "already claimed") {
-		t.Fatalf("second claim: %v", err)
-	}
-	// A review packet id and a malformed id are refused.
-	if _, err := b.BuilderPacket(ctx, "pk_01J00000000000000000"); err == nil {
-		t.Fatal("a review packet isn't a task packet")
-	}
-}
-
-func TestBuilderWriteGuard(t *testing.T) {
-	t.Parallel()
-	e, b, item, repo, pk := crewItem(t)
-	wt := TW(e, repo, item, "t1")
-	if _, err := b.BuilderWrite(ctx, pk["t1"], "a.txt", "alpha\n"); err == nil || !strings.Contains(err.Error(), "ship_packet first") {
-		t.Fatalf("writes need a claim: %v", err)
-	}
-	if _, err := b.BuilderPacket(ctx, pk["t1"]); err != nil {
-		t.Fatal(err)
-	}
-	if out, err := b.BuilderWrite(ctx, pk["t1"], "a.txt", "alpha\n"); err != nil || !strings.Contains(out, "Wrote a.txt") {
-		t.Fatalf("%s %v", out, err)
-	}
-	if got, _ := os.ReadFile(filepath.Join(wt, "a.txt")); string(got) != "alpha\n" {
-		t.Fatalf("worktree file %q", got)
-	}
-	if got, _ := os.ReadFile(filepath.Join(repo, "a.txt")); string(got) != "old\n" {
-		t.Fatal("the checkout is untouched")
-	}
-	// An absolute path inside the worktree is fine.
-	if _, err := b.BuilderWrite(ctx, pk["t1"], filepath.Join(wt, "c.txt"), "c\n"); err != nil {
-		t.Fatal(err)
-	}
-	refusals := map[string]string{
-		"b.txt":                          "isn't in this task's files",
-		"../outside.txt":                 "outside your worktree",
-		filepath.Join(repo, "a.txt"):     "outside your worktree",
-		"/tmp/ship-escape.txt":           "outside your worktree",
-		"sub/../../a.txt":                "outside your worktree",
-		filepath.Join(wt, "..", "c.txt"): "outside your worktree",
-		".ship/charter.json":             "isn't in this task's files",
-	}
-	for p, want := range refusals {
-		if _, err := b.BuilderWrite(ctx, pk["t1"], p, "x"); err == nil || !strings.Contains(err.Error(), want) {
-			t.Fatalf("%s: want %q, got %v", p, want, err)
-		}
-	}
-	// A symlink in the write set that leads outside is refused.
-	os.Remove(filepath.Join(wt, "c.txt"))
-	os.Symlink(filepath.Join(repo, "c.txt"), filepath.Join(wt, "c.txt"))
-	if _, err := b.BuilderWrite(ctx, pk["t1"], "c.txt", "x"); err == nil || !strings.Contains(err.Error(), "symlink") {
-		t.Fatalf("symlink: %v", err)
-	}
-	if got, _ := os.ReadFile(filepath.Join(repo, "c.txt")); string(got) != "old\n" {
-		t.Fatal("nothing written through the symlink")
-	}
-	// Edits replace exactly one occurrence.
-	if _, err := b.BuilderEdit(ctx, pk["t1"], "a.txt", "alpha", "alpha!"); err != nil {
-		t.Fatal(err)
-	}
-	b.BuilderWrite(ctx, pk["t1"], "a.txt", "x x\n")
-	if _, err := b.BuilderEdit(ctx, pk["t1"], "a.txt", "x", "y"); err == nil || !strings.Contains(err.Error(), "2 times") {
-		t.Fatalf("two matches: %v", err)
-	}
-	if _, err := b.BuilderEdit(ctx, pk["t1"], "a.txt", "zzz", "y"); err == nil || !strings.Contains(err.Error(), "not found") {
-		t.Fatalf("no match: %v", err)
-	}
-}
-
-func TestBuilderRunsOnlyItsCriteria(t *testing.T) {
-	t.Parallel()
-	e, b, item, _, pk := crewItem(t)
-	b.BuilderPacket(ctx, pk["t1"])
-	if _, err := b.BuilderRun(ctx, BuilderRunInput{Packet: pk["t1"], Criterion: "AC1", Command: "echo hi > /tmp/x"}); err == nil || !strings.Contains(err.Error(), "only their criteria") {
-		t.Fatalf("free command: %v", err)
-	}
-	if _, err := b.BuilderRun(ctx, BuilderRunInput{Packet: pk["t1"], Criterion: "AC2"}); err == nil || !strings.Contains(err.Error(), "isn't this task's") {
-		t.Fatalf("foreign criterion: %v", err)
-	}
-	out, err := b.BuilderRun(ctx, BuilderRunInput{Packet: pk["t1"], Criterion: "AC1", Purpose: "red"})
-	if err != nil || !strings.Contains(out, "valid RED recorded") {
-		t.Fatalf("red: %s %v", out, err)
-	}
-	b.BuilderWrite(ctx, pk["t1"], "a.txt", "alpha\n")
-	out, err = b.BuilderRun(ctx, BuilderRunInput{Packet: pk["t1"], Criterion: "all"})
-	if err != nil || !strings.Contains(out, "GREEN on your worktree") {
-		t.Fatalf("green: %s %v", out, err)
-	}
-	// The Builder's RED is the criterion's RED for the Lead; its GREEN proves nothing there.
-	h, _ := e.open(item, false, false)
-	snap, _ := h.snapshot(ctx)
-	st := statusOf(h.st, h.st.Criteria[0], snap.ID, nil)
-	if st.red == nil || st.current != nil {
-		t.Fatalf("red %v current %v", st.red, st.current)
-	}
-	a := h.st.Crew.Current("t1")
-	if len(a.Runs) != 2 || a.Writes != 1 || a.LastSide.IsZero() {
-		t.Fatalf("attempt %+v", a)
-	}
-}
-
-func TestBuilderSupersededAndLate(t *testing.T) {
-	t.Parallel()
-	e, b, item, _, pk := crewItem(t)
-	b.BuilderPacket(ctx, pk["t1"])
-	h, _ := e.open(item, true, false)
-	tk := h.st.Tasks[0]
-	if _, err := h.createTaskPacket(tk, 1, 2, h.st.Crew.Base, "retry", "the first attempt stalled"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := b.BuilderWrite(ctx, pk["t1"], "a.txt", "x"); err == nil || !strings.Contains(err.Error(), "superseded") {
-		t.Fatalf("superseded: %v", err)
-	}
-	// Past the deadline.
-	b.BuilderPacket(ctx, pk["t2"])
-	b.Now = func() time.Time { return time.Now().Add(time.Hour) }
-	if _, err := b.BuilderPacket(ctx, pk["t2"]); err == nil || !strings.Contains(err.Error(), "deadline") {
-		t.Fatalf("late: %v", err)
-	}
-}
-
-// Two Builders on one server process run their checks at the same time.
-func TestBuildersRunConcurrently(t *testing.T) {
-	t.Parallel()
-	_, b, _, _, pk := crewItem(t)
-	b.BuilderPacket(ctx, pk["t1"])
-	b.BuilderPacket(ctx, pk["t2"])
-	var wg sync.WaitGroup
-	errs := make([]error, 2)
-	for i, tk := range []string{"t1", "t2"} {
-		wg.Add(1)
-		go func(i int, tk string) {
-			defer wg.Done()
-			_, errs[i] = b.BuilderRun(ctx, BuilderRunInput{Packet: pk[tk], Criterion: "all", Purpose: "red"})
-		}(i, tk)
-	}
-	wg.Wait()
-	for _, err := range errs {
+		base, err := r.Base(ctx, snap.Tree, "", "base")
 		if err != nil {
 			t.Fatal(err)
 		}
-	}
+		wt := func(task, from string) string {
+			p := filepath.Join(e.wtDir(h.pid, item), task)
+			if err := r.Add(ctx, p, "ship/"+item+"/"+task, from, nil); err != nil {
+				t.Fatal(err)
+			}
+			return p
+		}
+		w1 := wt(done, base)
+		write(t, w1, "a.txt", "alpha\n")
+		sh(t, w1, "git add -A && git -c user.name=t -c user.email=t@t commit -qm work")
+		head := gitOut(t, w1, "rev-parse", "HEAD")
+		w2 := wt(open, head)
+		write(t, w2, "c.txt", "half\n")
+		for _, ev := range []struct {
+			kind string
+			p    obj
+		}{
+			{"part_builder", obj{"who": "builders"}},
+			{"wave_started", obj{"wave": 1, "base": base, "tasks": []string{done}}},
+			{"task_packet", obj{"packet": "tk_1", "task": done, "attempt": 1, "wave": 1, "from": base, "worktree": w1}},
+			{"task_reported", obj{"packet": "tk_1", "commit": head}},
+			{"wave_integrated", obj{"wave": 1, "commit": head, "merged": []string{done}}},
+			{"wave_started", obj{"wave": 2, "base": head, "tasks": []string{open}}},
+			{"task_packet", obj{"packet": "tk_2", "task": open, "attempt": 1, "wave": 2, "from": head, "worktree": w2}},
+		} {
+			if err := h.append(ev.kind, "", ev.p); err != nil {
+				t.Fatal(err)
+			}
+		}
+	})
 }
 
-func TestBuilderReportChecks(t *testing.T) {
+func TestM40ReadReport(t *testing.T) {
 	t.Parallel()
-	e, b, item, repo, pk := crewItem(t)
-	p := pk["t1"]
-	b.BuilderPacket(ctx, p)
-	wt := TW(e, repo, item, "t1")
-	// No RED yet, and no GREEN.
-	if _, err := b.BuilderReport(ctx, BuilderReportInput{Packet: p, Summary: "done"}); err == nil || !strings.Contains(err.Error(), "AC1 has no RED") {
-		t.Fatalf("missing RED: %v", err)
+	for name, c := range map[string]struct {
+		text string
+		want builderReport
+	}{
+		"as asked":       {report("a.txt", "src/b.js"), builderReport{Done: true, Files: []string{"a.txt", "src/b.js"}}},
+		"with notes":     {"**DONE**\n### Files changed\n* `a.txt` - new\n2. ./src/b.js: the sum\n### Risks\n- slow\n- old\n", builderReport{Done: true, Files: []string{"a.txt", "src/b.js"}, Risks: "slow; old"}},
+		"blocked":        {"BLOCKED: no key\nmore\n", builderReport{Blocked: "no key more"}},
+		"blocked, bare":  {"Status: BLOCKED\n", builderReport{Blocked: "it gave no reason"}},
+		"no first word":  {"I built it.\n## Files\n- a.txt\n", builderReport{Done: true, Files: []string{"a.txt"}}},
+		"nothing in it":  {" \n", builderReport{}},
+		"absolute paths": {"DONE\n## Files\n- /r/a.txt\n- /etc/passwd\n", builderReport{Done: true, Files: []string{"a.txt", "/etc/passwd"}}},
+	} {
+		got := readReport("/r", c.text)
+		if got.Done != c.want.Done || got.Blocked != c.want.Blocked || !slices.Equal(got.Files, c.want.Files) || got.Risks != c.want.Risks || got.Skipped != c.want.Skipped {
+			t.Errorf("%s: %+v, want %+v", name, got, c.want)
+		}
 	}
-	b.BuilderRun(ctx, BuilderRunInput{Packet: p, Criterion: "AC1", Purpose: "red"})
-	b.BuilderWrite(ctx, p, "a.txt", "alpha\n")
-	if _, err := b.BuilderReport(ctx, BuilderReportInput{Packet: p, Summary: "done"}); err == nil || !strings.Contains(err.Error(), "AC1 has no GREEN") {
-		t.Fatalf("missing GREEN: %v", err)
-	}
-	b.BuilderRun(ctx, BuilderRunInput{Packet: p, Criterion: "AC1"})
-	// A file outside the write set, changed by other means (a test, a host tool).
-	write(t, wt, "b.txt", "sneaky\n")
-	if _, err := b.BuilderReport(ctx, BuilderReportInput{Packet: p, Summary: "done"}); err == nil || !strings.Contains(err.Error(), "Files outside this task: b.txt") {
-		t.Fatalf("outside: %v", err)
-	}
-	write(t, wt, "b.txt", "old\n")
-	// An edit after GREEN makes the report wait for a fresh GREEN.
-	b.BuilderWrite(ctx, p, "c.txt", "new\n")
-	if _, err := b.BuilderReport(ctx, BuilderReportInput{Packet: p, Summary: "done"}); err == nil || !strings.Contains(err.Error(), "no GREEN on your worktree as it is now") {
-		t.Fatalf("stale green: %v", err)
-	}
-	b.BuilderRun(ctx, BuilderRunInput{Packet: p, Criterion: "AC1"})
-	// Deleting an allowed file is fine.
-	os.Remove(filepath.Join(wt, "c.txt"))
-	b.BuilderRun(ctx, BuilderRunInput{Packet: p, Criterion: "AC1"})
-	out, err := b.BuilderReport(ctx, BuilderReportInput{Packet: p, Summary: "a.txt says alpha", Risks: "none"})
-	if err != nil || !strings.Contains(out, "Report accepted for t1") {
-		t.Fatalf("%s %v", out, err)
-	}
-	h, _ := e.open(item, false, false)
-	a := h.st.Crew.Current("t1")
-	if a.Report == nil || a.Report.Commit == "" || len(a.Rejections) != 4 || strings.Join(a.Report.Files, ",") != "a.txt,c.txt" {
-		t.Fatalf("attempt %+v report %+v", a, a.Report)
-	}
-	if got := strings.TrimSpace(sh2(t, repo, "git log -1 --format=%an "+a.Report.Commit)); got != "SHIP builder" {
-		t.Fatalf("author %q", got)
-	}
-	// A second report is refused.
-	if _, err := b.BuilderReport(ctx, BuilderReportInput{Packet: p, Summary: "again"}); err == nil || !strings.Contains(err.Error(), "already reported") {
-		t.Fatalf("second report: %v", err)
-	}
-}
-
-func sh2(t *testing.T, dir, cmd string) string {
-	t.Helper()
-	c := exec.Command("sh", "-c", cmd)
-	c.Dir = dir
-	out, err := c.CombinedOutput()
-	if err != nil {
-		t.Fatalf("%s: %v %s", cmd, err, out)
-	}
-	return string(out)
 }

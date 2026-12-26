@@ -20,8 +20,18 @@ func todoRepo(t *testing.T) string {
 	return d
 }
 
+// examplePlan is the example from the M3 plan: t2 depends on t1 and both write index.html.
+func examplePlan() ([]Task, []Criterion) {
+	tasks := []Task{
+		{ID: "t1", Title: "Due dates and overdue styling", Criteria: []string{"AC1", "AC2"}, Writes: []string{"src/todoStore.js", "src/app.js", "index.html", "styles.css", "test/todoStore.test.js", "test/page.test.js"}},
+		{ID: "t2", Title: "Tag filter", Criteria: []string{"AC3"}, Writes: []string{"src/filters.js", "index.html", "test/filters.test.js"}, DependsOn: []string{"t1"}},
+		{ID: "t3", Title: "JSON export", Criteria: []string{"AC4"}, Writes: []string{"src/export.js", "test/export.test.js"}},
+	}
+	return tasks, crits("AC1", "AC2", "AC3", "AC4")
+}
+
 func exampleRecord(item string) RecordInput {
-	tasks, cs, _ := examplePlan()
+	tasks, cs := examplePlan()
 	for i := range cs {
 		cs[i].Check = "node --test test/" + cs[i].ID + ".test.js"
 		cs[i].ExpectRed = true

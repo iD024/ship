@@ -39,8 +39,7 @@ func walkSchema(t *testing.T, where string, s obj) {
 }
 
 func TestM35EveryArrayParamHasTypedItems(t *testing.T) {
-	all := append(tools(), builderToolList()...)
-	for _, tl := range all {
+	for _, tl := range tools() {
 		walkSchema(t, tl["name"].(string), tl["inputSchema"].(obj))
 	}
 }

@@ -1,1 +1,0 @@
-{"ts": "2026-12-19T10:00:00Z", "kind": "conduct", "event": "packet", "item": "it_A", "packet": "tk_f", "task": "T2", "attempt": 2, "reason": "fix", "ref": "trace.jsonl:5", "text": "fix: The part's finish gate failed on the checkout after the crew's work was applied. Fix only what the output below shows."}

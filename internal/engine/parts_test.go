@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 )
 
 // 0.3.5 sections B, C and D: parts start with their tasks, Builders get spec context,
@@ -51,6 +52,13 @@ func plannedWith(t *testing.T, e *Engine, repo string, parts []obj, constraints 
 	if r, _, err := e.Finish(ctx, FinishInput{Item: intake, Summary: "planned"}); err != nil || r.Status != StAnswered {
 		t.Fatalf("finish intake: %v %+v", err, r)
 	}
+	inNewConversation(e)
+}
+
+// inNewConversation is the owner's /ship continue after the yes, in a new conversation.
+func inNewConversation(e *Engine) {
+	now := e.Now().Add(time.Nanosecond)
+	e.continued.Store(&now)
 }
 
 func crewPart() obj {
@@ -79,19 +87,19 @@ func stateOf(t *testing.T, e *Engine, item string) *State {
 	return h.st
 }
 
-func TestM35PartStartsWithTasksAndCrew(t *testing.T) {
+func TestM35PartStartsWithItsTasks(t *testing.T) {
 	t.Parallel()
 	repo := partsRepo(t, parallelCharter, true)
 	e := newEngine(t, t.TempDir())
 	plannedWith(t, e, repo, []obj{crewPart()}, []string{"Go stdlib only"}, nil)
 	item, b := startPartItem(t, e, repo)
-	for _, want := range []string{"Plan: 2 task(s) in 1 wave(s).", "Crew: available.", "ship_next(project)"} {
+	for _, want := range []string{"Plan: 2 task(s), built by one Builder", "Call ship_next(project="} {
 		if !strings.Contains(b, want) {
 			t.Fatalf("missing %q in:\n%s", want, b)
 		}
 	}
 	if strings.Contains(b, "Build it yourself with this brief") {
-		t.Fatalf("a crew's Builders get the brief, not the Lead:\n%s", b)
+		t.Fatalf("the Builder gets the brief, not the Lead:\n%s", b)
 	}
 	if strings.Contains(b, "Record acceptance criteria with ship_record") {
 		t.Fatalf("criteria are already recorded:\n%s", b)
@@ -100,33 +108,29 @@ func TestM35PartStartsWithTasksAndCrew(t *testing.T) {
 	if len(st.Criteria) != 2 || !st.Criteria[0].ExpectRed || st.Criteria[1].ID != "AC2" {
 		t.Fatalf("criteria: %+v", st.Criteria)
 	}
-	if len(st.Tasks) != 2 || !st.CrewPlanned || st.Tasks[0].Produces[0] != "Alpha()" || st.Tasks[0].Design[0] != "Data model" {
-		t.Fatalf("tasks: %+v planned=%v", st.Tasks, st.CrewPlanned)
+	if len(st.Tasks) != 2 || st.Tasks[0].Produces[0] != "Alpha()" || st.Tasks[0].Design[0] != "Data model" {
+		t.Fatalf("tasks: %+v", st.Tasks)
 	}
 	// Resuming does not load or print the plan again.
 	again, err := e.Start(ctx, StartInput{Project: repo, Spec: "docs/shop.md"})
-	if err != nil || strings.Contains(again, "Plan: 2 task(s)") || !strings.Contains(again, "ship_next(project)") {
+	if err != nil || strings.Contains(again, "Plan: 2 task(s)") || !strings.Contains(again, "ship_next(project=") {
 		t.Fatalf("resume: %v\n%s", err, again)
 	}
 }
 
-func TestM35PartSoloWhenParallelOffGetsBriefOnce(t *testing.T) {
+func TestM35PartIsTheLeadsWhenParallelIsOff(t *testing.T) {
 	t.Parallel()
 	repo := partsRepo(t, `{"schema":"ship.charter/1","preset":"none","done_checks":[],"team":{"parallel":"off"}}`, true)
 	e := newEngine(t, t.TempDir())
 	plannedWith(t, e, repo, []obj{crewPart()}, nil, nil)
 	_, b := startPartItem(t, e, repo)
-	for _, want := range []string{"Plan: 2 task(s)", "Crew: unavailable (team.parallel is off)", "Build it yourself with this brief:", "Write a failing test for AC1"} {
+	for _, want := range []string{"Plan: 2 task(s), built by the Lead (team.parallel is off)", "Call ship_next(project="} {
 		if !strings.Contains(b, want) {
 			t.Fatalf("missing %q in:\n%s", want, b)
 		}
 	}
-	if strings.Contains(b, "Crew: available.") {
-		t.Fatalf("solo:\n%s", b)
-	}
-	again, _ := e.Start(ctx, StartInput{Project: repo, Spec: "docs/shop.md"})
-	if strings.Contains(again, "Build it yourself with this brief") {
-		t.Fatalf("the brief is shown once:\n%s", again)
+	if strings.Contains(b, "with this brief") {
+		t.Fatalf("ship_next gives the brief with the first task:\n%s", b)
 	}
 }
 
@@ -147,49 +151,11 @@ func TestM35PartLoadsTasksAfterTheQuestionIsAnswered(t *testing.T) {
 		t.Fatal(err)
 	}
 	again, err := e.Start(ctx, StartInput{Project: repo, Spec: "docs/shop.md"})
-	if err != nil || !strings.Contains(again, "Plan: 2 task(s)") || !strings.Contains(again, "ship_next(project)") {
+	if err != nil || !strings.Contains(again, "Plan: 2 task(s)") || !strings.Contains(again, "ship_next(project=") {
 		t.Fatalf("after the answer: %v\n%s", err, again)
 	}
 	if st := stateOf(t, e, item); len(st.Criteria) != 2 || len(st.Tasks) != 2 {
 		t.Fatalf("loaded: %+v", st)
-	}
-}
-
-func TestM35PacketCarriesConstraintsDesignRangeAndSpecLines(t *testing.T) {
-	t.Parallel()
-	repo := partsRepo(t, parallelCharter, true)
-	home := t.TempDir()
-	e := newEngine(t, home)
-	plannedWith(t, e, repo, []obj{crewPart()}, []string{"Go stdlib only", "tests run with go test"}, nil)
-	item, _ := startPartItem(t, e, repo)
-	quickNext(e)
-	f := &crewFixture{e: e, b: New(home, ActorBuilder), item: item, repo: repo}
-	pk := invoked(t, f.next(t, NextInput{}))
-	got, err := f.b.BuilderPacket(ctx, pk["T1"])
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, want := range []string{
-		"## Global constraints\n- Go stdlib only\n- tests run with go test",
-		"## Read only these design lines\n- docs/ship/shop-design.md:8-9 (Data model)",
-		"## Spec lines your criteria cover\n- Items can be added",
-	} {
-		if !strings.Contains(got, want) {
-			t.Fatalf("missing %q in:\n%s", want, got)
-		}
-	}
-	if strings.Contains(got, "No such section") || strings.Contains(got, "Items can be listed") {
-		t.Fatalf("only found sections and covered lines:\n%s", got)
-	}
-	// The line numbers point at the written file.
-	data, _ := os.ReadFile(filepath.Join(repo, "docs/ship/shop-design.md"))
-	if ls := strings.Split(string(data), "\n"); ls[7] != "## Data model" {
-		t.Fatalf("line 8 of the design file is %q", ls[7])
-	}
-	// A non-spec item has no spec context.
-	h, _ := e.open(start(t, e, repo, "build", "routine"), false, false)
-	if c, r, s := h.packetSpecContext(Task{ID: "x"}); c != nil || r != nil || s != nil {
-		t.Fatalf("non-spec: %v %v %v", c, r, s)
 	}
 }
 
@@ -279,7 +245,7 @@ func TestM35LastPartShowsSpecAuditAndCommit(t *testing.T) {
 			t.Fatalf("missing %q in:\n%s", want, out)
 		}
 	}
-	for _, re := range []string{`P1 #1 ← AC1 \(run ev_\w+\)`, `P2 #1 ← AC1 \(run ev_\w+\)`, `P2 #2 ← AC2 \(run ev_\w+\)`} {
+	for _, re := range []string{`P1 #1 ← AC1: `, `P2 #1 ← AC1: `, `P2 #2 ← AC2: `} {
 		if !regexp.MustCompile(re).MatchString(out) {
 			t.Fatalf("missing %s in:\n%s", re, out)
 		}
@@ -296,7 +262,7 @@ func TestM35SpecAuditMapsEveryLineACriterionCovers(t *testing.T) {
 	p1, _ := startPartItem(t, e, repo)
 	buildPart(t, e, repo, p1, [][2]string{{"a.txt", "alpha\n"}}, [][2]string{{"AC1", "./check.sh a.txt alpha"}})
 	_, out := finishText(t, e, p1)
-	for _, re := range []string{`SPEC VERIFIED`, `P1 #1 ← AC1 \(run ev_\w+\)`, `P1 #2 ← AC1 \(run ev_\w+\)`} {
+	for _, re := range []string{`SPEC VERIFIED`, `P1 #1 ← AC1: Items can be added\n`, `P1 #2 ← AC1: Items can be listed\n`} {
 		if !regexp.MustCompile(re).MatchString(out) {
 			t.Fatalf("missing %s in:\n%s", re, out)
 		}

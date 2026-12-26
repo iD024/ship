@@ -441,10 +441,3 @@ func TestEnvironmentChangeMakesProofStale(t *testing.T) {
 		t.Fatalf("status must blame the environment:\n%s", st)
 	}
 }
-
-// TW and MW are the task and merge worktree paths an engine uses for a repository.
-func TW(e *Engine, repo, item, task string) string {
-	pid, _ := projectIDAt(repo)
-	return e.taskWorktree(pid, repo, item, task)
-}
-func MW(e *Engine, repo, item string) string { return TW(e, repo, item, "_merge") }

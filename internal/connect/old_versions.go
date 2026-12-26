@@ -142,12 +142,18 @@ func (u *uses) file(path, reason string) error {
 // inUse lists the pinned binaries and why each one that stays does. Whatever it can't
 // read is an error, because it could name a binary.
 func (o OldVersions) inUse() ([]PinnedFile, map[string][]string, error) {
+	claude, err := LoadClaude(o.Home)
+	if err != nil {
+		return nil, nil, err
+	}
 	man, ok, err := loadManifest(o.Home)
 	switch {
 	case err != nil:
 		return nil, nil, err
+	case !ok && claude == nil:
+		return nil, nil, errors.New("SHIP isn't connected to Antigravity or Claude Code, so it can't tell which binary is the current one")
 	case !ok:
-		return nil, nil, errors.New("SHIP isn't connected to Antigravity, so it can't tell which binary is the current one")
+		man = &Manifest{Pinned: claude.Pinned}
 	case man.Undoing:
 		return nil, nil, errors.New("an interrupted `ship connect antigravity --undo` has to be finished first")
 	}
@@ -157,10 +163,13 @@ func (o OldVersions) inUse() ([]PinnedFile, map[string][]string, error) {
 	}
 	current := filepath.Base(man.Pinned)
 	if !slices.ContainsFunc(files, func(f PinnedFile) bool { return f.Name == current }) {
-		return nil, nil, fmt.Errorf("the current binary %s is missing; run `ship connect antigravity` again first", man.Pinned)
+		return nil, nil, fmt.Errorf("the current binary %s is missing; run `ship connect` again first", man.Pinned)
 	}
 	u := &uses{files: files, why: map[string][]string{}}
 	u.keep(current, "the current version")
+	if claude != nil {
+		u.text(claude.Pinned, "Claude Code runs it")
+	}
 	newest := 0
 	for _, f := range files {
 		if f.Name != current && newest < keepNewest {

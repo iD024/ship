@@ -177,6 +177,35 @@ func TestHookStopNudgesOnce(t *testing.T) {
 	}
 }
 
+// SHIP tells the Lead to show the plan and end the turn; its own hook must not keep it going.
+func TestHookLetsASpecLeadAskTheOwner(t *testing.T) {
+	t.Parallel()
+	repo := specRepo(t)
+	e := newEngine(t, t.TempDir())
+	item, _ := specIntake(t, e, repo)
+	stop := func(toolName, item string) (string, string) {
+		e.Hook(ctx, "PreToolUse", hookIn(t, tool("a", "a", "call_mcp_tool", map[string]any{"ServerName": "ship", "ToolName": toolName, "Arguments": map[string]any{"item": item}}, repo)))
+		return decision(t, e.Hook(ctx, "Stop", hookIn(t, map[string]any{"conversationId": "a", "rootConversationId": "a", "cwd": repo, "terminationReason": "NO_TOOL_CALL"})))
+	}
+	if d, why := stop("ship_record", item); d != "stop" {
+		t.Fatalf("the plan waits for the owner's yes: %s %s", d, why)
+	}
+	if r, _, err := e.Finish(ctx, FinishInput{Item: planned(t, e, repo, true)}); err == nil && r.Status != StAnswered {
+		t.Fatal(r)
+	}
+	part, _ := startPartItem(t, e, repo)
+	if d, why := stop("ship_next", ""); d != "continue" || !strings.Contains(why, "ship_next") || strings.Contains(why, "ship_finish") {
+		t.Fatalf("a part is open: %s %s", d, why)
+	}
+	h, _ := e.open(part, true, false)
+	if err := h.append("conduct_step", "", ConductStep{Step: 1, Action: "ask"}); err != nil {
+		t.Fatal(err)
+	}
+	if d, why := stop("ship_next", ""); d != "stop" {
+		t.Fatalf("ship_next said to ask the owner: %s %s", d, why)
+	}
+}
+
 func TestHookRecordsReviewerProvenance(t *testing.T) {
 	t.Parallel()
 	e, item, repo := provenStandard(t, "standard")

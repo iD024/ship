@@ -60,34 +60,6 @@ func TestSoloLeadGetsTheBriefOnceForBuildAndDebug(t *testing.T) {
 	}
 }
 
-func TestBriefGoesToBuildersNotToTheCrewLead(t *testing.T) {
-	t.Parallel()
-	repo := crewRepoWithRole(t)
-	write(t, repo, ".ship/charter.json", `{"brief":"on"}`)
-	f := newCrew(t, repo, crewCriteria(), crewTasks())
-	if b := f.resume(t); strings.Contains(b, briefTitle) {
-		t.Fatalf("a crew plan: the Lead doesn't get the brief:\n%s", b)
-	}
-	pk := invoked(t, f.next(t, NextInput{}))
-	got, err := f.b.BuilderPacket(ctx, pk["t1"])
-	if err != nil || !strings.Contains(got, "## "+briefTitle) || !strings.Contains(got, "the first option that fully works") && !strings.Contains(got, "Take the first option that fully works") {
-		t.Fatalf("the Builder's packet carries the brief: %v\n%s", err, got)
-	}
-}
-
-func TestBuilderPacketWithoutBriefIsUnchanged(t *testing.T) {
-	t.Parallel()
-	repo := crewRepoWithRole(t)
-	write(t, repo, ".ship/charter.json", `{"brief":"off"}`)
-	sh(t, repo, "git add -A && git commit -qm briefoff")
-	f := newCrew(t, repo, crewCriteria(), crewTasks())
-	pk := invoked(t, f.next(t, NextInput{}))
-	got, err := f.b.BuilderPacket(ctx, pk["t1"])
-	if err != nil || strings.Contains(got, briefTitle) {
-		t.Fatalf("brief off: %v\n%s", err, got)
-	}
-}
-
 func TestBriefSettingIsValidated(t *testing.T) {
 	t.Parallel()
 	repo := crewRepoWithRole(t)

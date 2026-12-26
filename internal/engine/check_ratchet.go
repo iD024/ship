@@ -135,18 +135,24 @@ func (v *specView) isLastPart(plan spec.Plan, id string) bool {
 	return true
 }
 
+// closesRun reports whether this item is the run's last part.
+func (h *handle) closesRun() bool {
+	if h.st.SpecRole != "part" {
+		return false
+	}
+	v := h.e.specViewOf(h.st.Project, h.st.Spec)
+	_, plan, ok := v.planFor(h.st)
+	return ok && v.isLastPart(plan, h.st.SpecPart)
+}
+
 // markAdvisory flags the plan checks that don't gate this finish yet, and whether this is
 // the first time the run sees each (so its output is shown once).
-func (h *handle) markAdvisory(all []requiredCheck) {
+func (h *handle) markAdvisory(all []requiredCheck, last bool) {
 	st := h.st
 	if st.SpecRole != "part" || !slices.ContainsFunc(all, func(c requiredCheck) bool { return c.plan }) {
 		return
 	}
 	v := h.e.specViewOf(st.Project, st.Spec)
-	last := false
-	if _, plan, ok := v.planFor(st); ok {
-		last = v.isLastPart(plan, st.SpecPart)
-	}
 	for i := range all {
 		c := &all[i]
 		if !c.plan {
@@ -200,17 +206,17 @@ func (h *handle) notBuiltYet(command, cwd string) string {
 // it, its first 20 output lines follow.
 func (h *handle) advisoryLine(c requiredCheck, rec evidence.Record) string {
 	if f := h.notBuiltYet(c.criterion.Check, c.criterion.Cwd); f != "" {
-		return fmt.Sprintf("advisory: `%s` is not built yet (%s doesn't exist). It doesn't gate this part yet; once it passes it gates every later part and the end.", c.criterion.Check, f)
+		return fmt.Sprintf("advisory: `%s` is not built yet (%s doesn't exist); it gates nothing until it first passes.", c.criterion.Check, f)
 	}
-	line := fmt.Sprintf("advisory: `%s` fails (expected until it first passes). It doesn't gate this part yet; once it passes it gates every later part and the end.", c.criterion.Check)
 	if c.seen {
+		return fmt.Sprintf("advisory: `%s` still fails; it gates nothing until it first passes.", c.criterion.Check)
+	}
+	line := fmt.Sprintf("advisory: `%s` fails (expected until it first passes). Then it gates every later part and the end.", c.criterion.Check)
+	data := h.e.output(h.pid, rec)
+	if data == "" {
 		return line
 	}
-	data, err := os.ReadFile(filepath.Join(h.e.projectDir(h.pid), "blobs", rec.OutputBlob))
-	if err != nil {
-		return line
-	}
-	ls := strings.Split(strings.TrimSpace(string(data)), "\n")
+	ls := strings.Split(strings.TrimSpace(data), "\n")
 	return line + " First lines of its output:\n" + indent(strings.Join(ls[:min(20, len(ls))], "\n"))
 }
 

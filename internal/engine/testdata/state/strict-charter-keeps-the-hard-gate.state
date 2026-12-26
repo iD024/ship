@@ -72,7 +72,6 @@
 .Tasks[0].Writes[0] = "cart/**"
 .Tasks[0].Writes[1]
 .Tasks[0].Writes[1] = "ready.txt"
-.CrewPlanned = "true"
 .LastFinish.Status = "active"
 .LastFinish.Missing[0]
 .LastFinish.Missing[0] = "AC1 has no valid RED: write a failing test, then ship_run purpose=red criterion=AC1 with `go test ./cart`. Only the owner can waive it: ship_record(item=it_01MAJ98HDFAFQC4NSGDZ, kind=decision, source=user_chat, ref=\"waive red:AC1\", text=<their exact words>)."
@@ -105,8 +104,6 @@
 .PartBuilder.Waves[0]
 .PartBuilder.Waves[0].Tasks[0]
 .PartBuilder.Waves[0].Tasks[0] = "T1"
-.PartBuilder.Waves[0].By = "builders"
-.PartBuilder.Waves[0].Why = "team.parallel is on"
 .PartBuilder.Session = "ses_01MAJ98HB4ZVXCG5H7FX"
 .PartBuilder.TS = 2026-12-23T20:25:10.347726541Z
-after each of 8 events: ff20098d8d099b5b915441dabe6df2ac8808a05f2b60f310faf65efd5dcb096d
+after each of 8 events: 71198f32478565fc75ebac9298f0c7bea87f81d8a978d5ad0dd4fc44b1873df2

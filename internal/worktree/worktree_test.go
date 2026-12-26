@@ -7,7 +7,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -57,6 +56,20 @@ func newRepo(t *testing.T) (Repo, string) {
 }
 
 // base builds the base commit from the current snapshot, as the engine will.
+// committed is a commit of what the worktree at wt holds, without the shared folders.
+func committed(t *testing.T, r Repo, wt, base string, share ...string) string {
+	t.Helper()
+	tree, err := r.WithoutShared(ctx, strings.TrimSpace(sh(t, wt, "git add -A && git write-tree")), base, share)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := r.Base(ctx, tree, base, "work")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
+
 func base(t *testing.T, r Repo) string {
 	t.Helper()
 	snap, err := snapshot.Compute(ctx, r.Root, nil, nil, t.TempDir())
@@ -109,7 +122,7 @@ func TestExcludeIsIdempotent(t *testing.T) {
 	}
 }
 
-func TestAddCommitRemove(t *testing.T) {
+func TestAddAndRemove(t *testing.T) {
 	r, d := newRepo(t)
 	os.MkdirAll(filepath.Join(d, "node_modules", "lib"), 0o755)
 	write(t, d, "node_modules/lib/index.js", "module.exports = 1\n")
@@ -129,23 +142,10 @@ func TestAddCommitRemove(t *testing.T) {
 	}
 	write(t, wt, "src/app.js", "// app, by t1\n")
 	write(t, wt, "src/new.js", "// new\n")
-	c, changed, err := r.Commit(ctx, wt, "SHIP builder: t1", []string{"node_modules"})
-	if err != nil || !changed {
-		t.Fatalf("commit: %v %v", changed, err)
-	}
+	c := committed(t, r, wt, b, "node_modules")
 	files := sh(t, d, "git show --name-only --format= "+c)
 	if !strings.Contains(files, "src/new.js") || strings.Contains(files, "node_modules") {
 		t.Fatalf("committed files: %s", files)
-	}
-	if author := strings.TrimSpace(sh(t, d, "git log -1 --format=%an "+c)); author != "SHIP builder" {
-		t.Fatalf("author %q", author)
-	}
-	if got, _ := r.RefCommit(ctx, "ship/it/t1"); got != c {
-		t.Fatalf("branch at %s, want %s", got, c)
-	}
-	// Nothing new: no commit.
-	if c2, changed, err := r.Commit(ctx, wt, "again", []string{"node_modules"}); err != nil || changed || c2 != c {
-		t.Fatalf("empty commit: %s %v %v", c2, changed, err)
 	}
 	if err := r.Remove(ctx, wt); err != nil {
 		t.Fatal(err)
@@ -156,102 +156,12 @@ func TestAddCommitRemove(t *testing.T) {
 	if ok, _ := r.WorktreeExists(ctx, wt); ok {
 		t.Fatal("worktree pruned")
 	}
-	if got, _ := r.RefCommit(ctx, "ship/it/t1"); got != c {
+	if got, _ := r.RefCommit(ctx, "ship/it/t1"); got != b {
 		t.Fatal("the branch survives removal")
 	}
 	// The main checkout is untouched.
 	if read(t, filepath.Join(d, "src/app.js")) != "// app\n" {
 		t.Fatal("checkout changed")
-	}
-}
-
-func TestMergeAndConflictAbort(t *testing.T) {
-	r, d := newRepo(t)
-	b := base(t, r)
-	for _, tk := range []struct{ id, file, body string }{{"t1", "a.js", "a\n"}, {"t2", "b.js", "b\n"}, {"t3", "index.html", "<h1>t3</h1>\n"}, {"t4", "index.html", "<h1>t4</h1>\n"}} {
-		wt := filepath.Join(d, ".ship", "wt", tk.id)
-		if err := r.Add(ctx, wt, "ship/it/"+tk.id, b, nil); err != nil {
-			t.Fatal(err)
-		}
-		write(t, wt, tk.file, tk.body)
-		if _, _, err := r.Commit(ctx, wt, tk.id, nil); err != nil {
-			t.Fatal(err)
-		}
-	}
-	mwt := filepath.Join(d, ".ship", "wt", "_merge")
-	if err := r.Add(ctx, mwt, "ship/it/integration", b, nil); err != nil {
-		t.Fatal(err)
-	}
-	c, conflict, err := r.Merge(ctx, mwt, []string{"ship/it/t1", "ship/it/t2"})
-	if err != nil || len(conflict) != 0 {
-		t.Fatalf("clean merge: %v %v", conflict, err)
-	}
-	if read(t, filepath.Join(mwt, "a.js")) != "a\n" || read(t, filepath.Join(mwt, "b.js")) != "b\n" {
-		t.Fatal("merged files")
-	}
-	if got, _ := r.RefCommit(ctx, "ship/it/integration"); got != c {
-		t.Fatal("integration branch advanced")
-	}
-	c2, conflict, err := r.Merge(ctx, mwt, []string{"ship/it/t3", "ship/it/t4"})
-	if err != nil || len(conflict) != 1 || conflict[0] != "index.html" || !strings.Contains(strings.Join(conflict, ""), "index.html") {
-		t.Fatalf("conflict: %v %v", conflict, err)
-	}
-	if c2 != c {
-		t.Fatalf("after an aborted merge the integration branch stays at %s, got %s", c, c2)
-	}
-	gitDir := strings.TrimSpace(sh(t, mwt, "git rev-parse --git-dir"))
-	if !filepath.IsAbs(gitDir) {
-		gitDir = filepath.Join(mwt, gitDir)
-	}
-	if _, err := os.Stat(filepath.Join(gitDir, "MERGE_HEAD")); !os.IsNotExist(err) {
-		t.Fatal("MERGE_HEAD left behind")
-	}
-	if st := sh(t, mwt, "git status --porcelain"); st != "" {
-		t.Fatalf("merge worktree not clean: %s", st)
-	}
-	if got, _ := r.RefCommit(ctx, "ship/it/t3"); got == "" {
-		t.Fatal("both branches are kept")
-	}
-}
-
-func TestApplyBack(t *testing.T) {
-	r, d := newRepo(t)
-	b := base(t, r)
-	wt := filepath.Join(d, ".ship", "wt", "t1")
-	if err := r.Add(ctx, wt, "ship/it/t1", b, nil); err != nil {
-		t.Fatal(err)
-	}
-	write(t, wt, "index.html", "<h1>todo</h1>\n<p>due</p>\n")
-	write(t, wt, "src/due.js", "// due\n")
-	os.Remove(filepath.Join(wt, "src/app.js"))
-	c, _, err := r.Commit(ctx, wt, "t1", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	patch, err := r.Diff(ctx, b, c)
-	if err != nil {
-		t.Fatal(err)
-	}
-	// An unrelated edit in the checkout survives.
-	write(t, d, "README.md", "mine\n")
-	if err := r.ApplyCheck(ctx, patch); err != nil {
-		t.Fatal(err)
-	}
-	if err := r.Apply(ctx, patch); err != nil {
-		t.Fatal(err)
-	}
-	if read(t, filepath.Join(d, "src/due.js")) != "// due\n" || read(t, filepath.Join(d, "README.md")) != "mine\n" {
-		t.Fatal("applied")
-	}
-	if _, err := os.Stat(filepath.Join(d, "src/app.js")); !os.IsNotExist(err) {
-		t.Fatal("a deletion is applied")
-	}
-	if staged := sh(t, d, "git diff --cached --name-only"); staged != "" {
-		t.Fatalf("apply never stages: %s", staged)
-	}
-	// Applying again conflicts: the check refuses and nothing changes.
-	if err := r.ApplyCheck(ctx, patch); err == nil {
-		t.Fatal("a second apply is refused by the check")
 	}
 }
 
@@ -292,57 +202,6 @@ func atoi(s string) int {
 	return n
 }
 
-func TestStaleIndexLockIsReported(t *testing.T) {
-	r, d := newRepo(t)
-	b := base(t, r)
-	wt := filepath.Join(d, ".ship", "wt", "t1")
-	if err := r.Add(ctx, wt, "ship/it/t1", b, nil); err != nil {
-		t.Fatal(err)
-	}
-	gitDir := strings.TrimSpace(sh(t, wt, "git rev-parse --absolute-git-dir"))
-	lock := filepath.Join(gitDir, "index.lock")
-	write(t, gitDir, "index.lock", "")
-	write(t, wt, "x.js", "x\n")
-	_, _, err := r.Commit(ctx, wt, "t1", nil)
-	var le *LockedError
-	if !errors.As(err, &le) || le.Path != lock {
-		t.Fatalf("want a LockedError naming %s, got %v", lock, err)
-	}
-	if _, err := os.Stat(lock); err != nil {
-		t.Fatal("the lock is never deleted")
-	}
-}
-
-func TestConcurrentCommits(t *testing.T) {
-	r, d := newRepo(t)
-	b := base(t, r)
-	var wg sync.WaitGroup
-	errs := make([]error, 2)
-	for i, id := range []string{"t1", "t2"} {
-		wt := filepath.Join(d, ".ship", "wt", id)
-		if err := r.Add(ctx, wt, "ship/it/"+id, b, nil); err != nil {
-			t.Fatal(err)
-		}
-		write(t, wt, id+".js", id+"\n")
-		wg.Add(1)
-		go func(i int, wt, id string) {
-			defer wg.Done()
-			_, _, errs[i] = r.Commit(ctx, wt, id, nil)
-		}(i, wt, id)
-	}
-	wg.Wait()
-	for _, err := range errs {
-		if err != nil {
-			t.Fatal(err)
-		}
-	}
-	for _, id := range []string{"t1", "t2"} {
-		if c, _ := r.RefCommit(ctx, "ship/it/"+id); c == b || c == "" {
-			t.Fatalf("%s not committed", id)
-		}
-	}
-}
-
 func TestInspect(t *testing.T) {
 	r, d := newRepo(t)
 	b := base(t, r)
@@ -367,7 +226,8 @@ func TestInspect(t *testing.T) {
 		t.Fatal(err)
 	}
 	write(t, wt, "x.js", "x\n")
-	c, _, _ := r.Commit(ctx, wt, "t1", nil)
+	sh(t, wt, "git add -A && git commit -qm t1")
+	c, _ := r.RefCommit(ctx, "ship/it/t1")
 	os.RemoveAll(wt) // deleted by hand
 	if err := r.Add(ctx, wt, "ship/it/t1", b, nil); err != nil {
 		t.Fatalf("re-adding after a manual delete: %v", err)
@@ -377,34 +237,5 @@ func TestInspect(t *testing.T) {
 	}
 	if got, _ := r.RefCommit(ctx, "ship/it/t1"); got != c {
 		t.Fatal("branch kept")
-	}
-}
-
-// A Builder's commit leaves untracked tool output out.
-func TestM35CommitLeavesToolOutputOut(t *testing.T) {
-	r, d := newRepo(t)
-	if err := r.EnsureExclude(ctx); err != nil {
-		t.Fatal(err)
-	}
-	b := base(t, r)
-	wt := filepath.Join(d, ".ship", "wt", "t9")
-	if err := r.Add(ctx, wt, "ship/it/t9", b, nil); err != nil {
-		t.Fatal(err)
-	}
-	for f, s := range map[string]string{"pubspec.yaml": "name: app\n", "pubspec.lock": "lock\n", "lib/main.dart": "void main() {}\n",
-		".dart_tool/package_config.json": "{}", "build/unit_test_assets/x": "gen", "node_modules/a/i.js": "x"} {
-		os.MkdirAll(filepath.Dir(filepath.Join(wt, f)), 0o755)
-		os.WriteFile(filepath.Join(wt, f), []byte(s), 0o644)
-	}
-	c, _, err := r.Commit(ctx, wt, "t9", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	out, err := r.git(ctx, r.Root, 0, nil, "diff", "--name-only", b, c)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := strings.Join(strings.Fields(out), ","); got != "lib/main.dart,pubspec.lock,pubspec.yaml" {
-		t.Fatalf("committed %s", got)
 	}
 }

@@ -21,7 +21,7 @@ func TestPlanStepsAreSmallAndSayWhatTheSkillsWereFor(t *testing.T) {
 		`"just build it" accepts`, "At most 2 rounds", // the owner's one yes
 		"never mentions",                // inputs the spec is silent on get a criterion
 		"smallest piece",                // task size
-		"at the same time",              // independent work can go to Builders
+		"no jsdom",                      // a journey is the page's test
 		"one task",                      // small work isn't split
 		"manual", "searches the source", // a line for eyes isn't proven by a text search
 	} {
@@ -29,7 +29,7 @@ func TestPlanStepsAreSmallAndSayWhatTheSkillsWereFor(t *testing.T) {
 			t.Errorf("the planning steps don't say %q", want)
 		}
 	}
-	for _, other := range []string{"docs/superpowers", "brainstorming", "writing-plans"} {
+	for _, other := range []string{"docs/superpowers", "brainstorming", "writing-plans", "at the same time"} {
 		if strings.Contains(s, other) {
 			t.Errorf("the planning steps send the agent to %q", other)
 		}

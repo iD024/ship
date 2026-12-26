@@ -8,11 +8,13 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/iD024/ship/internal/evidence"
 	"github.com/iD024/ship/internal/ids"
+	"github.com/iD024/ship/internal/policy"
 	"github.com/iD024/ship/internal/spec"
 )
 
@@ -89,6 +91,9 @@ func setupPlanProblems(root string, p spec.Plan) []string {
 	}
 	for _, x := range p.Parts {
 		check("part "+x.ID+" setup", x.Setup)
+		if why := lockedInstall(x); why != "" {
+			out = append(out, why)
+		}
 		for _, t := range x.Tasks {
 			check("part "+x.ID+" task "+t.ID+" pre", t.Pre)
 			for _, c := range t.Run {
@@ -98,7 +103,24 @@ func setupPlanProblems(root string, p spec.Plan) []string {
 			}
 		}
 	}
+	if p.App != nil && p.App.Start != "" {
+		if why := startProblem(root, p.App.Start); why != "" {
+			out = append(out, fmt.Sprintf("app start command %q: %s", clip(p.App.Start, 60), why))
+		}
+	}
 	return out
+}
+
+// startProblem says why the command that opens the app is refused, or "". It is the one
+// command that may run for as long as the journeys need it.
+func startProblem(root, cmd string) string {
+	if why := setupProblem(root, spec.SetupCmd{Command: strings.ReplaceAll(cmd, "$PORT", "8080")}); why != "" {
+		return why
+	}
+	if class, why := policy.ClassifyCommand(cmd); class != policy.Allowed && class != policy.LongRunning {
+		return why
+	}
+	return ""
 }
 
 // SetupFailure is a setup or pre command that did not pass (Task is empty for setup).
@@ -114,26 +136,33 @@ func (f *SetupFailure) Error() string {
 	return fmt.Sprintf("part %s %s command `%s` failed (%s). Last output:\n%s", f.Part, where, f.Command, f.Verdict, f.Tail)
 }
 
+// beforeChecks says the failure to whoever builds the part.
+func (f *SetupFailure) beforeChecks() string {
+	return fmt.Sprintf("SHIP ran `%s` before the checks and it failed (%s); the checks did not run. Last output:\n%s", f.Command, f.Verdict, indent(tailOf(f.Tail, 1500)))
+}
+
 // runSetupCmd runs one command in root inside an effect and records its evidence (check,
 // key "setup:...") and a setup_run event. A command that doesn't pass is a *SetupFailure.
 func runSetupCmd(ctx context.Context, h *handle, root string, r SetupRun, c spec.SetupCmd) error {
 	var fail *SetupFailure
 	_, err := h.effect("setup", map[string]string{"part": r.Part, "task": r.Task, "index": strconv.Itoa(r.Index), "command": c.Command}, func() (map[string]string, error) {
-		rec, tail, err := runCommandIn(ctx, h.e, h.runCharter(ctx), h.pid, root, h.st.Item, c.Command, c.Cwd, "", "check", c.TimeoutS)
+		rec, tail, err := runCriterionIn(ctx, h.e, h.runCharter(ctx), h.pid, root, h.st.Item, Criterion{Check: c.Command, Cwd: c.Cwd}, "check", c.TimeoutS)
 		if err != nil {
 			return nil, err
 		}
 		rec.CommandKey = "setup:" + rec.CommandKey
 		ok := rec.Verdict == evidence.Pass
 		if !ok {
-			full, _ := os.ReadFile(filepath.Join(h.e.projectDir(h.pid), "blobs", rec.OutputBlob))
-			ls := strings.Split(strings.TrimSpace(cmp.Or(string(full), tail)), "\n")
+			ls := strings.Split(strings.TrimSpace(cmp.Or(h.e.output(h.pid, rec), tail)), "\n")
 			fail = &SetupFailure{r.Part, r.Task, r.Kind, c.Command, rec.Verdict, strings.Join(ls[max(0, len(ls)-40):], "\n")}
 		}
 		if err := h.append("run_finished", rec.Snapshot, map[string]any{"run_id": ids.New("run"), "evidence": rec}); err != nil {
 			return nil, err
 		}
 		r.Command, r.OK = c.Command, ok
+		if list := packageList(c); ok && list != "" {
+			r.Manifest = fileHash(root, list)
+		}
 		return nil, h.append("setup_run", "", r)
 	})
 	if err == nil && fail != nil {
@@ -142,10 +171,22 @@ func runSetupCmd(ctx context.Context, h *handle, root string, r SetupRun, c spec
 	return err
 }
 
-// runPartSetup runs the part's setup in the checkout, skipping what already ran green.
-func runPartSetup(ctx context.Context, h *handle, part spec.Part) error {
+// runPartSetup runs the part's setup in the checkout, skipping what already ran green. An
+// install waits, with the commands after it, while the package list it reads isn't there:
+// the part writes it. built says that files came in since: then nothing waits, and an
+// install whose package list changed runs again.
+func runPartSetup(ctx context.Context, h *handle, part spec.Part, built bool) error {
 	for i, c := range part.Setup {
-		if h.st.setupDone(part.ID, "", i) {
+		list := packageList(c)
+		done := h.st.setupDone(part.ID, "", i)
+		if list != "" {
+			now := fileHash(h.st.Root, list)
+			if now == "" && !built {
+				return nil
+			}
+			done = done && (!built || now == h.st.installedFrom(part.ID, i))
+		}
+		if done {
 			continue
 		}
 		if err := runSetupCmd(ctx, h, h.st.Root, SetupRun{Part: part.ID, Index: i}, c); err != nil {
@@ -155,14 +196,51 @@ func runPartSetup(ctx context.Context, h *handle, part spec.Part) error {
 	return nil
 }
 
-// runTaskPre runs the task's pre commands in its fresh worktree and commits their changes on
-// the task branch. It returns the commit the Builder starts from.
-func runTaskPre(ctx context.Context, h *handle, t Task, worktree string) (string, error) {
-	for i, c := range t.Pre {
-		if err := runSetupCmd(ctx, h, worktree, SetupRun{Part: h.st.SpecPart, Task: t.ID, Index: i}, c); err != nil {
-			return "", err
+// packageList is the file that lists the packages install command c installs, or "" when c
+// isn't an install or reads none.
+func packageList(c spec.SetupCmd) string {
+	if at := reInstaller.FindStringIndex(c.Command); at == nil || at[0] != 0 {
+		return ""
+	}
+	f, name := strings.Fields(c.Command), ""
+	switch f[0] {
+	case "npm", "pnpm", "bun", "yarn":
+		name = "package.json"
+	case "go":
+		name = "go.mod"
+	case "cargo":
+		name = "Cargo.toml"
+	case "uv":
+		name = "pyproject.toml"
+	}
+	if i := slices.Index(f, "-r"); i > 0 && i < len(f)-1 { // pip install -r requirements.txt
+		name = f[i+1]
+	}
+	if name == "" {
+		return ""
+	}
+	return path.Join(c.Cwd, name)
+}
+
+// fileHash is the hash of the file rel in root, or "" when it isn't there.
+func fileHash(root, rel string) string {
+	b, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(rel)))
+	if err != nil {
+		return ""
+	}
+	return shaHex(b)
+}
+
+var reLockedInstall = regexp.MustCompile(`^npm ci\b|--frozen-lockfile\b|--immutable\b`)
+
+// lockedInstall refuses a part that writes a package list and installs only what the
+// lockfile has: nothing in the part could bring the lockfile up to date.
+func lockedInstall(x spec.Part) string {
+	for _, c := range x.Setup {
+		list := packageList(c)
+		if list != "" && reLockedInstall.MatchString(c.Command) && slices.ContainsFunc(x.Tasks, func(t spec.Task) bool { return slices.Contains(t.Writes, list) }) {
+			return fmt.Sprintf("part %s setup command %q installs only what the lockfile has, and this part writes %s: use a plain install, which updates the lockfile", x.ID, clip(c.Command, 60), list)
 		}
 	}
-	commit, _, err := h.repo().Commit(ctx, worktree, "SHIP pre for "+t.ID, h.shared())
-	return commit, err
+	return ""
 }

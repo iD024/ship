@@ -1,9 +1,10 @@
 package engine
 
 import (
-	"github.com/iD024/ship/internal/policy"
 	"strings"
 	"testing"
+
+	"github.com/iD024/ship/internal/policy"
 )
 
 // 0.3.7 F2: a run whose SHIP server died is reported as cut off (not "unresolved") and

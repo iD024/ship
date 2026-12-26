@@ -36,12 +36,13 @@ func (u *Usage) Add(o Usage) {
 	u.Rows += o.Rows
 }
 
-// Conversation is one Antigravity conversation of a workspace.
+// Conversation is one conversation of a workspace, with its agent's model calls summed.
 type Conversation struct {
 	ID, Parent, Workspace, Path string
 	Agent, Title                string // a subagent conversation's agent name and title ("ship-builder", "SHIP Builder P5 T2")
 	Created                     time.Time
 	Usage                       Usage
+	Claude                      bool // Claude Code's, not Antigravity's
 }
 
 const (
@@ -54,7 +55,15 @@ const (
 // (less an hour) and to, with their summed usage, and one note.
 func Conversations(root string, from, to time.Time) ([]Conversation, string) {
 	convs, st := scan(conversationDirs(), root, from, to)
-	return convs, st.note()
+	claude := claudeConversations(ClaudeDir(), root, from, to)
+	if len(claude) == 0 {
+		return convs, st.note()
+	}
+	note := fmt.Sprintf("Claude Code conversations: %d found", len(claude))
+	if len(convs) > 0 {
+		note = st.note() + "; " + note
+	}
+	return append(convs, claude...), note
 }
 
 // scanStats are the counts behind the note.

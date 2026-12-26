@@ -5,6 +5,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -283,8 +284,45 @@ func TestWorkspaceUpgradePreservesAddedGroups(t *testing.T) {
 	}
 }
 
+// A role file of an older version goes when this one has no such role, unless it was edited.
+func TestWorkspaceRetiresAnOldRole(t *testing.T) {
+	root, home := t.TempDir(), t.TempDir()
+	now := rv(assets.Reviewer)
+	before := append(slices.Clone(now), Role{Name: "ship-builder-lite", Tmpl: assets.Builder})
+	lite := filepath.Join(root, ".agents", "agents", "ship-builder-lite.md")
+	install := func(roles []Role, dry bool) []string {
+		t.Helper()
+		acts, err := Workspace(home, root, testBinary, roles, dry, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return acts
+	}
+	install(before, false)
+	if acts := install(now, true); !strings.Contains(strings.Join(acts, "\n"), "remove "+lite) {
+		t.Fatalf("dry run: %v", acts)
+	}
+	if _, err := os.Stat(lite); err != nil {
+		t.Fatal("a dry run removed it")
+	}
+	install(now, false)
+	if _, err := os.Stat(lite); !os.IsNotExist(err) {
+		t.Fatalf("still there: %v", err)
+	}
+	if acts := install(now, false); len(acts) != 1 || acts[0] != "already up to date" {
+		t.Fatalf("again: %v", acts)
+	}
+
+	install(before, false)
+	os.WriteFile(lite, []byte("mine now"), 0o644)
+	install(now, false)
+	if b, _ := os.ReadFile(lite); string(b) != "mine now" {
+		t.Fatal("an edited file was removed")
+	}
+}
+
 // An opted-in repository from 0.2.x gains the Builder role on the next refresh; the
-// Builder runs its own builder server; a user's own ship-builder.md stops the opt-in
+// Builder has the host's edit tools and no server, and its file says which SHIP wrote it; a user's own ship-builder.md stops the opt-in
 // before anything is written; undo removes both roles.
 func TestWorkspaceBuilderRole(t *testing.T) {
 	root, home := t.TempDir(), t.TempDir()
@@ -299,8 +337,7 @@ func TestWorkspaceBuilderRole(t *testing.T) {
 	}
 	builder := filepath.Join(root, ".agents", "agents", "ship-builder.md")
 	b, _ := os.ReadFile(builder)
-	want := "command: \"" + testBinary + "\"\n    args:\n      - mcp\n      - --role\n      - builder\n      - --home\n      - \"" + home + "\""
-	if !strings.Contains(string(b), want) || !strings.Contains(string(b), "tools: [read_file]\n") || !strings.Contains(string(b), "NO TOOLS") {
+	if !strings.Contains(string(b), "tools: [read_file, write_file, edit_file]\n") || strings.Contains(string(b), "mcpServers") || !strings.Contains(string(b), "installed by \""+testBinary+"\"") {
 		t.Fatalf("builder role:\n%s", b)
 	}
 	if _, err := Workspace(home, root, "", nil, false, true); err != nil {

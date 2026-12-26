@@ -188,7 +188,7 @@ func pinnedVersion(path string) string {
 // ReviewerPinNote is the briefing line for a repository whose Reviewer runs an older
 // SHIP than this Lead, or "".
 func (e *Engine) ReviewerPinNote(root string) string {
-	v := pinnedVersion(filepath.Join(root, ".agents", "agents", "ship-reviewer.md"))
+	v := pinnedVersion(e.rolePath(root, "ship-reviewer"))
 	if v == "" || v == Version {
 		return ""
 	}
@@ -205,7 +205,9 @@ func (e *Engine) doctor27(b *strings.Builder, wdRoot string) {
 		fmt.Fprintf(b, "[%s] %s\n", mark, s)
 	}
 	issues, visible := SkillReport(wdRoot)
-	ok(len(issues) == 0, fmt.Sprintf("skills: %d visible on disk to Antigravity (loading not observed by doctor)", visible))
+	if visible > 0 || len(issues) > 0 {
+		ok(len(issues) == 0, fmt.Sprintf("skills: %d visible on disk to Antigravity (loading not observed by doctor)", visible))
+	}
 	for _, is := range issues {
 		fmt.Fprintf(b, "       %s: %s\n", is.path, is.problem)
 		if is.fix != "" {
@@ -260,8 +262,8 @@ func orUnknown(s string) string {
 	return s
 }
 
-// Doctor checks added in M3: the Builder role beside the Reviewer, and crew leftovers
-// (engine worktrees and ship/ branches) of items that are no longer open. Doctor only
+// The Builder role beside the Reviewer, and what several Builders at once left behind in an
+// older version (worktrees and ship/ branches). Doctor only
 // reports; `ship clean ITEM` removes an item's leftovers.
 
 // crewLeftovers lists, for one repository, the worktree folders and branches that belong
@@ -325,14 +327,9 @@ func (e *Engine) doctor3(b *strings.Builder, root string) {
 	bv := pinnedVersion(builderRolePath(root))
 	switch {
 	case rv != "" && bv == "":
-		fmt.Fprintf(b, "[WARN] %s: no ship-builder role, so crews are unavailable here. Fix (run it yourself): ship connect antigravity --project %s\n", root, root)
+		fmt.Fprintf(b, "[WARN] %s: no ship-builder role, so the Lead builds everything itself here. Fix (run it yourself): ship connect antigravity --project %s\n", root, root)
 	case bv != "" && rv != "" && bv != rv:
 		fmt.Fprintf(b, "[WARN] %s: ship-builder runs SHIP %s but ship-reviewer runs %s. Fix (run it yourself): ship connect antigravity --project %s\n", root, bv, rv, root)
-	}
-	if lv := pinnedVersion(liteRolePath(root)); bv != "" && lv == "" {
-		fmt.Fprintf(b, "[WARN] %s: no ship-builder-lite role, so small tasks run on ship-builder. Fix (run it yourself): ship connect antigravity --project %s\n", root, root)
-	} else if lv != "" && bv != "" && lv != bv {
-		fmt.Fprintf(b, "[WARN] %s: ship-builder-lite runs SHIP %s but ship-builder runs %s. Fix (run it yourself): ship connect antigravity --project %s\n", root, lv, bv, root)
 	}
 	wts, branches := e.crewLeftovers(context.Background(), root)
 	if len(wts)+len(branches) == 0 {

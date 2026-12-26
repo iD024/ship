@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Leaf shop</title>
+<meta name="viewport" content="width=device-width">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="shop.css">
+</head>
+<body>
+<h1>Leaf shop</h1>
+<p class="note">Open 9 am to 7 pm</p>
+<div class="filters">
+  <label>Search <input id="q"></label>
+  <label>Sort by <select id="s"><option>Name</option><option>Price: low to high</option></select></label>
+</div>
+<div class="grid" id="grid"></div>
+<section><h2>Your basket</h2><p>Items: <b id="count"></b></p><ul id="lines"></ul></section>
+<script type="module" src="shop.js"></script>
+</body>
+</html>

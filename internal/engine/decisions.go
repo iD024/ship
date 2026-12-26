@@ -1,10 +1,10 @@
 package engine
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -25,12 +25,11 @@ type ownerDecision struct {
 }
 
 func (d ownerDecision) ref() string {
-	a := d.action
-	if a == "retry-task" {
-		a = "retry"
-	}
-	return strings.TrimSpace(a + " " + d.target)
+	return strings.TrimSpace(d.action + " " + d.target)
 }
+
+// reChange is what an owner may allow to change in the plan after their yes.
+var reChange = regexp.MustCompile(`^(J[0-9]{1,2}|app|checks)$`)
 
 func parseDecision(ref string) (ownerDecision, bool) {
 	f := strings.Fields(ref)
@@ -39,16 +38,14 @@ func parseDecision(ref string) (ownerDecision, bool) {
 	}
 	d := ownerDecision{action: strings.ToLower(f[0]), target: strings.Join(f[1:], " ")}
 	switch d.action {
-	case "retry", "retry-task":
-		d.action, d.chat = "retry-task", true
-	case "go-solo", "cancel", "restart", "unblock":
+	case "go-solo", "cancel", "restart", "unblock", "change", "looks-good":
 		d.chat = true
 	case "waive":
 		if len(d.target) > 4 && strings.EqualFold(d.target[:4], "red:") {
 			d.target, d.chat = "red:"+d.target[4:], true
 		}
 	case "review-accept", "lower-risk", "approve-charter", "approve-design", "dismiss-finding", "extend-budget",
-		"close-with-exception", "apply-integration", "commit":
+		"close-with-exception", "commit":
 	default:
 		return ownerDecision{}, false
 	}
@@ -78,7 +75,6 @@ func decisionProblem(s *State, c policy.Charter, snap, action, target string) st
 	if Terminal(s.Status) {
 		return "item is " + s.Status
 	}
-	crew := s.Crew
 	switch action {
 	case "approve-charter":
 		if _, exists, err := policy.Load(s.Root); err != nil || !exists {
@@ -115,36 +111,19 @@ func decisionProblem(s *State, c policy.Charter, snap, action, target string) st
 		if !slices.ContainsFunc(open, func(b Note) bool { return b.Ref != "max_runs" }) {
 			return "the run budget is used up: extend-budget lifts that"
 		}
-	case "retry-task":
-		switch {
-		case crew == nil || len(crew.Waves) == 0:
-			return "this item has no crew"
-		case s.SpecRole != "part":
-			return "Builders work only on a spec's parts: the Lead builds this item"
-		case crew.Solo != "":
-			return fmt.Sprintf("the crew already stopped (%s)", crew.Solo)
-		case !slices.ContainsFunc(s.Tasks, func(t Task) bool { return t.ID == target }):
-			var ids []string
-			for _, t := range s.Tasks {
-				ids = append(ids, t.ID)
-			}
-			return fmt.Sprintf("retry-task needs a task of the plan (%s)", strings.Join(ids, ", "))
-		case s.leadTask(target):
-			return target + " is built by the Lead: there is no Builder to start again"
-		case integratedTasks(crew)[target]:
-			return target + "'s work is already merged: there is nothing to retry"
+	case "change":
+		if s.SpecRole != "part" || !reChange.MatchString(target) {
+			return "say what may change, on a part of a spec: change checks, change J1 or change app"
 		}
+	case "looks-good":
+		return "how it looks is judged when ship_next has said that the spec is done"
 	case "go-solo":
-		if s.SpecRole != "part" && (crew == nil || len(crew.Waves) == 0) {
-			return "this item has no crew"
-		}
-	case "apply-integration":
-		if crew == nil || crew.Apply == nil || crew.Apply.Applied {
-			return "no crew work is held: nothing to apply"
+		if s.SpecRole != "part" {
+			return "you build this item yourself already"
 		}
 	case "extend-budget", "cancel", "close-with-exception":
 	default:
-		return fmt.Sprintf("unknown action %q (review-accept, approve-charter, approve-design, dismiss-finding, waive, lower-risk, extend-budget, unblock, cancel, close-with-exception, retry-task, go-solo, apply-integration)", action)
+		return fmt.Sprintf("unknown action %q (review-accept, approve-charter, approve-design, dismiss-finding, waive, lower-risk, extend-budget, unblock, cancel, close-with-exception, go-solo)", action)
 	}
 	return ""
 }
@@ -210,6 +189,12 @@ func (e *Engine) decideInChat(ctx context.Context, h *handle, d ownerDecision, s
 	if d.action == "review-accept" && source == "user_chat" {
 		return e.acceptInChat(ctx, h, d, words)
 	}
+	if d.action == "commit" && source == "user_chat" && h.st.SpecRole == "part" && finished(h.st) {
+		return e.landInChat(ctx, h, words)
+	}
+	if d.action == "looks-good" && source == "user_chat" && h.st.SpecRole == "part" && finished(h.st) {
+		return "Recorded.", h.append("decision", "", map[string]string{"text": words, "source": source, "ref": d.ref()})
+	}
 	s := h.st
 	snap, err := h.snapshot(ctx)
 	if err != nil {
@@ -257,6 +242,12 @@ func (e *Engine) decideInChat(ctx context.Context, h *handle, d ownerDecision, s
 		return h.append("status", snap.ID, map[string]string{"status": StCancelled, "summary": "cancelled by the owner in chat: " + words, "source": "user_chat"})
 	}
 	switch d.action {
+	case "change":
+		if d.target == "checks" {
+			_, plan := specFilePaths(s.Spec)
+			return "Recorded. Correct every check with that fault in the json block of " + plan + ", done_checks too, and nothing else. " + next + ".", nil
+		}
+		return "Recorded. Change " + d.target + " in the plan file as the owner said, and nothing else. " + next + ".", nil
 	case "waive":
 		return "Waived " + d.target + ".", h.append("waiver", snap.ID, map[string]string{"text": words, "source": "user_chat", "ref": d.target})
 	case "unblock":
@@ -270,19 +261,10 @@ func (e *Engine) decideInChat(ctx context.Context, h *handle, d ownerDecision, s
 			}
 		}
 		return fmt.Sprintf("%s starts again as a new item; files already in the checkout stay. %s.", s.SpecPart, next), nil
-	case "retry-task":
-		if err := h.append("crew_grant", "", map[string]string{"task": d.target, "source": "user_chat", "reason": words}); err != nil {
-			return "", err
-		}
-		return grantedText(d.target), nil
 	case "go-solo":
-		return h.goSolo(ctx, "the owner said: "+clip(words, 200))
+		return h.goSolo()
 	}
 	return "", fmt.Errorf("unknown decision %q", d.ref())
-}
-
-func grantedText(task string) string {
-	return fmt.Sprintf("Granted one more attempt at %s. ship_next starts it.", task)
 }
 
 // restarted reports whether the owner asked for this part to be started again: the item
@@ -318,6 +300,21 @@ func chatLines(s *State) []string {
 	return out
 }
 
+// looksGood is what the owner said after looking at the finished work of a run, or "".
+func (v *specView) looksGood(run string) string {
+	for _, st := range v.all {
+		if st.SpecRole != "part" || st.run() != run {
+			continue
+		}
+		for _, n := range st.Notes {
+			if n.Kind == "decision" && n.Ref == "looks-good" && n.Source == "user_chat" {
+				return n.Text
+			}
+		}
+	}
+	return ""
+}
+
 // chatDecisions are the chat decisions of every item of a run, oldest item first.
 func (v *specView) chatDecisions(run string) []string {
 	var out []string
@@ -341,32 +338,6 @@ func (v *specView) reviewAsks(parts []string) string {
 		out = append(out, id+" ("+cmd+")")
 	}
 	return strings.Join(out, "; ")
-}
-
-// retryAsk are the owner's choices when a Builder can't get a task done.
-func (h *handle) retryAsk(ids []string) string {
-	var refs []string
-	for _, id := range ids {
-		refs = append(refs, "retry "+id)
-	}
-	return fmt.Sprintf("Ask them: one more attempt, or should you build the rest yourself? Then %s, and call ship_next. Don't choose for them.", chatCall(h.st.Item, append(refs, "go-solo")...))
-}
-
-// Grant is the owner's newest "try again" for a task.
-type Grant struct {
-	Seq   int
-	Words string
-}
-
-// honourGrant starts the attempt the owner granted task id, if its latest attempt is older.
-func (h *handle) honourGrant(ctx context.Context, w *WaveState, id string) (bool, error) {
-	c := h.st.Crew
-	g, a := c.Granted[id], c.Latest(id)
-	if g.Seq == 0 || a == nil || a.Seq > g.Seq || a.Report != nil && !h.heldTask(id) {
-		return false, nil
-	}
-	err := h.retryTask(ctx, w, id, cmp.Or("the owner asked for one more attempt: "+g.Words, "the owner asked for one more attempt"))
-	return err == nil, err
 }
 
 // acceptText is reviewOffer for a sentence.

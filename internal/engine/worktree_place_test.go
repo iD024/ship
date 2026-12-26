@@ -9,33 +9,7 @@ import (
 	"github.com/iD024/ship/internal/worktree"
 )
 
-// 0.3.9 A7: Builder worktrees live in the SHIP store, so a test runner or linter in the
-// checkout never sees them.
-func TestM39WorktreesAreOutsideTheRepo(t *testing.T) {
-	t.Parallel()
-	f := newCrew(t, crewRepoWithRole(t), crewCriteria(), crewTasks())
-	pk := invoked(t, f.next(t, NextInput{}))
-	f.build(t, pk["t1"], true, map[string]string{"a.txt": "alpha\n"})
-	wt := TW(f.e, f.repo, f.item, "t1")
-	if !strings.HasPrefix(wt, filepath.Join(f.e.Home, "wt")+string(filepath.Separator)) {
-		t.Fatalf("worktree %s isn't in the store", wt)
-	}
-	if _, err := os.Stat(filepath.Join(wt, "a.txt")); err != nil {
-		t.Fatal("the Builder's file isn't in its worktree")
-	}
-	if _, err := os.Stat(filepath.Join(f.repo, ".ship", "wt")); !os.IsNotExist(err) {
-		t.Fatal("a folder was made under .ship/wt")
-	}
-	// What a test runner sees in the checkout: no worktree files, no a.txt change.
-	if out := sh2(t, f.repo, "find . -path ./.git -prune -o -name '*.txt' -print; git ls-files --others"); strings.Contains(out, "wt/") || strings.Contains(out, f.item) {
-		t.Fatalf("the checkout sees worktree files:\n%s", out)
-	}
-	if out := sh2(t, f.repo, "git status --porcelain"); strings.Contains(out, f.item) || strings.Contains(out, ".ship/wt") {
-		t.Fatalf("git status lists the worktrees:\n%s", out)
-	}
-}
-
-// A worktree an older run made under .ship/wt is still used, listed by doctor and
+// A worktree an older run made under .ship/wt is listed by doctor and
 // removed by ship clean.
 func TestM39LegacyWorktreesStillFoundAndCleaned(t *testing.T) {
 	t.Parallel()
@@ -49,12 +23,6 @@ func TestM39LegacyWorktreesStillFoundAndCleaned(t *testing.T) {
 		t.Fatal(err)
 	}
 	pid, _ := projectIDAt(repo)
-	if got := e.taskWorktree(pid, repo, item, "t1"); got != legacy {
-		t.Fatalf("an in-flight legacy worktree must keep its path, got %s", got)
-	}
-	if got := e.taskWorktree(pid, repo, item, "t2"); !strings.HasPrefix(got, e.Home) {
-		t.Fatalf("a new worktree belongs in the store, got %s", got)
-	}
 	// A leftover in the store as well.
 	store := filepath.Join(e.Home, "wt", pid, item, "t2")
 	if err := h.Add(ctx, store, "ship/"+item+"/t2", head, nil); err != nil {

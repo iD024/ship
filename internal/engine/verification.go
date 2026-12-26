@@ -48,7 +48,11 @@ type requiredCheck struct {
 	seen      bool // an earlier part's run already showed this check's output
 }
 
-func checks(s *State, c policy.Charter) []requiredCheck {
+func checks(s *State, c policy.Charter) []requiredCheck { return checksFor(s, c, false) }
+
+// checksFor is checks for a finish that closes the run (last): there every plan check runs,
+// also one whose tool still lacks its file. An approved check never drops out unseen.
+func checksFor(s *State, c policy.Charter, last bool) []requiredCheck {
 	var all []requiredCheck
 	for _, cr := range s.Criteria {
 		all = append(all, requiredCheck{criterion: cr, label: cr.ID})
@@ -59,7 +63,10 @@ func checks(s *State, c policy.Charter) []requiredCheck {
 	// The approved plan's done checks gate every part of the run, once the stack
 	// they need exists. The charter's checks come first and win on the same command.
 	for _, rc := range s.RunChecks {
-		if slices.ContainsFunc(c.DoneChecks, func(d policy.Check) bool { return d.Command == rc.Command }) || !runCheckApplies(s.Root, rc) {
+		if slices.ContainsFunc(c.DoneChecks, func(d policy.Check) bool { return d.Command == rc.Command }) {
+			continue
+		}
+		if key, _ := ratchetKey(s.Root, rc); !last && !ranIn(s, key) && !runCheckApplies(s.Root, rc) {
 			continue
 		}
 		all = append(all, requiredCheck{criterion: Criterion{Check: rc.Command, Cwd: rc.Cwd}, label: "done check " + rc.Name, plan: true})
@@ -80,7 +87,7 @@ func runCheckApplies(root string, dc spec.DoneCheck) bool {
 	switch tool {
 	case "flutter", "dart":
 		markers = []string{"pubspec.yaml"}
-	case "npm", "npx", "yarn", "pnpm", "bun", "node":
+	case "npm", "npx", "yarn", "pnpm", "bun":
 		markers = []string{"package.json"}
 	case "go":
 		markers = []string{"go.mod"}
@@ -158,7 +165,7 @@ func statusOf(s *State, c Criterion, snap string, keys []string) critStatus {
 		}
 		if evidence.IsCurrent(*r, snap, env) {
 			st.current = nil
-			if evidence.IsPass(*r) {
+			if evidence.Stands(*r) {
 				st.current = r
 			}
 		}
@@ -225,12 +232,12 @@ func reviewProblem(s *State, c policy.Charter, snap string) string {
 			continue // advisory when it finished: nothing was cited
 		}
 		r := runByID(s, f.EvidenceIDs[i])
-		if r == nil || r.CommandKey != key || s.RunSeq[r.ID] <= s.CriterionSeq[cr.ID] || !evidence.IsPass(*r) || r.Purpose == "setup" || r.Snapshot != snap {
+		if r == nil || r.CommandKey != key || s.RunSeq[r.ID] <= s.CriterionSeq[cr.ID] || !evidence.Stands(*r) || r.Purpose == "setup" || r.Snapshot != snap {
 			return ch.label + ": the cited evidence no longer proves the current definition"
 		}
 		for _, later := range s.Runs {
 			// Running a check once more and passing again takes nothing away.
-			if later.CommandKey == key && later.Snapshot == snap && !evidence.IsPass(later) && s.RunSeq[later.ID] > s.RunSeq[r.ID] {
+			if later.CommandKey == key && later.Snapshot == snap && !evidence.Stands(later) && s.RunSeq[later.ID] > s.RunSeq[r.ID] {
 				return ch.label + ": a later run superseded the cited evidence"
 			}
 		}
@@ -314,8 +321,8 @@ func (h *handle) runChecks(ctx context.Context, snap string, all []requiredCheck
 			res.Proof = append(res.Proof, h.advisoryLine(check, out.Evidence))
 			continue
 		}
-		if !evidence.IsPass(out.Evidence) {
-			res.Missing = append(res.Missing, fmt.Sprintf("%s: `%s` is %s on the current snapshot (%s). %s", check.label, c.Check, out.Evidence.Verdict, out.Evidence.ID, failHint(out.Tail)))
+		if !evidence.Stands(out.Evidence) {
+			res.Missing = append(res.Missing, fmt.Sprintf("%s: `%s` is %s on the current snapshot (%s). %s", check.label, c.Check, out.Evidence.Verdict, out.Evidence.ID, failText(c.Check, out.Tail)))
 			reported[check.label] = true
 		}
 	}
@@ -374,7 +381,11 @@ func (h *handle) verify(ctx context.Context, snap snapshot.Snapshot, run bool) F
 			res.Missing = append(res.Missing, "Cannot check for workspace drift: "+err.Error())
 			return res
 		}
-		if snap.ID != h.st.StartSnapshot {
+		// The design and plan files are the intake's own work, not a surprise.
+		files = slices.DeleteFunc(files, func(f string) bool {
+			return slices.ContainsFunc(h.st.IntakeFiles, func(own IntakeFile) bool { return own.Path == f })
+		})
+		if len(files) > 0 {
 			res.Proof = append(res.Proof, fmt.Sprintf("Workspace changed since start (author unknown). Starting snapshot %s, current %s. Changes: %s", h.st.StartSnapshot, snap.ID, strings.Join(files, ", ")))
 		}
 		if h.st.Mode == "review" {
@@ -396,14 +407,15 @@ func (h *handle) verify(ctx context.Context, snap snapshot.Snapshot, run bool) F
 	if len(h.st.Criteria) == 0 {
 		res.Missing = append(res.Missing, "No acceptance criteria. Record them with ship_record(kind=criteria).")
 	}
-	if m := crewMissing(h.st); m != "" {
-		// The checks would only fail on the checkout without the crew's work, and count
+	if m := h.st.crewOut(); m != "" {
+		// The checks would only fail on a checkout without an older version's work that is still to come, and count
 		// toward the repeated-failure stop: don't run them.
 		res.Missing = append(res.Missing, m)
 		return res
 	}
-	all := checks(h.st, h.charter)
-	h.markAdvisory(all)
+	last := h.closesRun()
+	all := checksFor(h.st, h.charter, last)
+	h.markAdvisory(all, last)
 	reported, ran := map[string]bool{}, map[string]*RunOutput{}
 	if run {
 		reported = h.runChecks(ctx, snap.ID, all, &res, ran)
@@ -455,6 +467,10 @@ func (h *handle) verify(ctx context.Context, snap snapshot.Snapshot, run bool) F
 				continue
 			}
 			res.EvidenceIDs = append(res.EvidenceIDs, st.current.ID)
+			if unseen(st.current) {
+				res.Proof = append(res.Proof, check.label+": "+notSeen+" ("+st.current.ID+"). It needs the owner's eyes.")
+				continue
+			}
 			line := fmt.Sprintf("%s: pass on current snapshot (%s, %s).", check.label, st.current.ID, testCount(st.current.Tests))
 			if n := proofNote(h.st, c, st); n != "" && c.ID != "" && h.st.SpecRole == "part" {
 				line += " " + capitalize(n) + "."
@@ -547,20 +563,4 @@ func reviewBindingProblem(s *State, f *FinishResult, snap string) string {
 // so deadlines are evaluated at the finish attempt's position, not the wall clock.
 func (f *FinishResult) reviewTime(s *State) time.Time {
 	return s.Updated
-}
-
-// crewMissing says why a crew item can't finish yet: its work must be in the checkout
-// (applied), or the Lead must have stopped the crew and built the rest solo.
-func crewMissing(s *State) string {
-	c := s.Crew
-	if c == nil || len(c.Waves) == 0 || c.Solo != "" || c.Apply != nil && c.Apply.Applied {
-		return ""
-	}
-	if c.Apply != nil {
-		return fmt.Sprintf("The crew's work is held on branch %s (%s), not in your checkout. The user merges it, or puts the files back and runs %s.", c.Apply.Branch, c.Apply.Reason, offer(s, policy.Charter{}, "", "apply-integration", ""))
-	}
-	if s.SpecRole != "part" {
-		return "The Builders' work isn't in your checkout yet: " + takeOverCall(s) + "."
-	}
-	return "The crew's work isn't in your checkout yet: call ship_next until it applies. If Builders can't do it, ask the owner."
 }

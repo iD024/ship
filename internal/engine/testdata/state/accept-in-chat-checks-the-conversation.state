@@ -70,7 +70,6 @@
 .Tasks[0].Criteria[0] = "AC1"
 .Tasks[0].Writes[0]
 .Tasks[0].Writes[0] = "b.txt"
-.CrewWhy = "Builders can't be used here"
 .Effects[ef_01MAJ987Q2YB2T7B29RW]
 .Effects[ef_01MAJ987Q2YB2T7B29RW].ID = "ef_01MAJ987Q2YB2T7B29RW"
 .Effects[ef_01MAJ987Q2YB2T7B29RW].Op = "branch_commit"
@@ -233,8 +232,6 @@
 .PartBuilder.Waves[0]
 .PartBuilder.Waves[0].Tasks[0]
 .PartBuilder.Waves[0].Tasks[0] = "T1"
-.PartBuilder.Waves[0].By = "lead"
-.PartBuilder.Waves[0].Why = "Builders can't be used here"
 .PartBuilder.Session = "ses_01MAJ98716PKHCD5SZ16"
 .PartBuilder.TS = 2026-12-23T20:25:00.076160803Z
-after each of 23 events: 6afb1e57ba6eaa9f46f2c8704d0cf4861f221fa027b2f7315a7c0303481a5b36
+after each of 23 events: 4e8d55365d7da64449046169e958d8985ec6b79518d576f717e0c43cdb721861

@@ -45,6 +45,26 @@ func (h *handle) designDraft(in RecordInput) string {
 	return path
 }
 
+// designDraftPath is where the Lead writes the design; recording the plan records it too.
+const (
+	designDraftPath = "docs/ship/design.md"
+	designCall      = "write it to " + designDraftPath + " with write_file (Markdown, up to 24 KiB: stack, architecture, data model, decisions with the user's answers, non-goals; its ## headings are the names tasks cite in design), then ship_record(kind=design, file=\"" + designDraftPath + "\")"
+)
+
+// planDesign records the design draft that lies beside the plan file, if it says something new.
+func (h *handle) planDesign() (string, error) {
+	data, err := readRecordFile(h.st.Root, designDraftPath)
+	text := strings.TrimSpace(string(data))
+	if err != nil || text == "" || h.st.SpecDesign != nil && h.st.SpecDesign.Text == text {
+		return "", nil
+	}
+	said, err := h.e.recordSpecDesign(h, text)
+	if err != nil {
+		return "", err
+	}
+	return said + "\n", h.keepIntakeFile(designDraftPath)
+}
+
 // isDraftPath: docs/ship/<name>.md, one level deep, but not the names SHIP writes the design
 // and the plan to.
 func (h *handle) isDraftPath(path string) bool {
@@ -143,5 +163,5 @@ func removedIntakeFiles(st *State) string {
 		return ""
 	}
 	slices.Sort(l)
-	return fmt.Sprintf("Removed %s: the plan's draft, kept in SHIP's records.\n", strings.Join(l, ", "))
+	return fmt.Sprintf("Removed %s: the plan's draft. The approved design and plan are under Files below.\n", strings.Join(l, ", "))
 }

@@ -20,7 +20,6 @@ import (
 const (
 	legacyItem = "it_01MAJ7D888SY63PWJV8Y"
 	legacyPid  = "pr_26ED3F4E94E3A5C5"
-	legacyT4   = "tk_01MAJ7D8K096357WKXC9"
 )
 
 func legacyCrew(t *testing.T) *crewFixture {
@@ -58,7 +57,7 @@ func legacyCrew(t *testing.T) *crewFixture {
 	t4 := filepath.Join(home, "wt", legacyPid, legacyItem, "t4")
 	write(t, t4, "d.txt", "delta, half\n")
 	write(t, t4, "e.txt", "new\n")
-	return &crewFixture{e: newEngine(t, home), b: New(home, ActorBuilder), repo: root, item: legacyItem}
+	return &crewFixture{e: newEngine(t, home), repo: root, item: legacyItem}
 }
 
 // rechain hashes the events again after their paths changed.
@@ -107,7 +106,7 @@ var legacyFiles = map[string]string{"a.txt": "alpha\n", "b.txt": "beta\n", "c.tx
 func TestLegacyCrewIsTakenOverOnResume(t *testing.T) {
 	t.Parallel()
 	f := legacyCrew(t)
-	if st := f.state(t); st.Crew == nil || len(st.Crew.Waves) != 2 || st.Crew.Waves[0].Integrated == nil || st.Crew.Solo != "" {
+	if st := f.state(t); st.Crew == nil || len(st.Crew.Waves) != 2 || len(st.Crew.Waves[0].Merged) != 2 || st.Crew.Solo != "" {
 		t.Fatalf("the recording: %+v", st.Crew)
 	}
 	// Before the resume: finish and the next step say what to do.
@@ -122,7 +121,7 @@ func TestLegacyCrewIsTakenOverOnResume(t *testing.T) {
 	f.e = New(f.e.Home, "lead")
 	sh(t, f.repo, "rm -f "+filepath.Join(f.e.Home, "projects", legacyPid, "items", legacyItem, "lease.json"))
 	out := f.resume(t)
-	has(t, out, "Applied the crew's work to your checkout", "t3's files so far are in your checkout: c.txt", "t4's files so far are in your checkout: d.txt, e.txt",
+	has(t, out, "t1 and t2's files so far are in your checkout: a.txt, b.txt", "t3's files so far are in your checkout: c.txt", "t4's files so far are in your checkout: d.txt, e.txt",
 		"Next: RED checkpoint for AC1")
 	if strings.Count(out, "Next: ") != 1 || strings.Contains(out, "ship_next") {
 		t.Fatalf("one next step, and no spec tool:\n%s", out)
@@ -131,65 +130,60 @@ func TestLegacyCrewIsTakenOverOnResume(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(f.e.Home, "wt", legacyPid)); !os.IsNotExist(err) {
 		t.Fatal("worktrees left")
 	}
-	if sh2(t, f.repo, "git show refs/ship/saved/"+f.item+"/t4-1:e.txt") != "new\n" {
-		t.Fatal("t4's unreported files aren't kept")
-	}
-	if a := f.state(t).Crew.attempt(legacyT4); a.Superseded == "" {
-		t.Fatal("t4's Builder may still write after the takeover")
-	}
 
 	// Another resume moves nothing, also over later edits.
 	write(t, f.repo, "d.txt", "delta\n")
-	n := len(f.state(t).Crew.Attempts)
-	if again := f.resume(t); strings.Contains(again, "Applied the crew's work") || strings.Contains(again, "files so far") {
+	if again := f.resume(t); strings.Contains(again, "files so far") {
 		t.Fatalf("a second resume moved files again:\n%s", again)
 	}
-	if f.hasFiles(t, map[string]string{"d.txt": "delta\n"}); len(f.state(t).Crew.Attempts) != n {
-		t.Fatal("a second resume started something")
-	}
+	f.hasFiles(t, map[string]string{"d.txt": "delta\n"})
 	res, _, err = f.e.Finish(ctx, FinishInput{Item: f.item, Summary: "four words"})
 	if err != nil || res.Status != StVerified {
 		t.Fatalf("finish: %v %+v", err, res)
 	}
 }
 
-// A takeover that stopped right after it was recorded is finished by the next resume.
+// A takeover that stopped half-way is finished by the next resume.
 func TestLegacyCrewTakeoverInterrupted(t *testing.T) {
 	t.Parallel()
 	f := legacyCrew(t)
-	withHandle(t, f.e, f.item, func(h *handle) {
-		if err := h.append("crew_solo", "", map[string]any{"reason": "stopped here", "keeps": true}); err != nil {
-			t.Fatal(err)
-		}
-	})
-	f.resume(t)
+	write(t, f.repo, "a.txt", "alpha\n") // it had put one file in the checkout
+	write(t, f.repo, "e.txt", "new\n")
+	has(t, f.resume(t), "t1 and t2's files so far are in your checkout", "t4's files so far are in your checkout")
 	f.hasFiles(t, legacyFiles)
 }
 
-// The owner's edit in a file the crew also changed holds the merged work, as it did
-// before; apply-integration still puts it in once the edit is gone.
-func TestLegacyCrewHeldWorkStaysTheOwners(t *testing.T) {
+// The owner's edit in a file the crew also changed stays; the crew's version is kept.
+func TestLegacyCrewOwnersEditIsNotOverwritten(t *testing.T) {
 	t.Parallel()
 	f := legacyCrew(t)
 	write(t, f.repo, "a.txt", "mine\n")
-	has(t, f.resume(t), "held on branch ship/"+f.item+"/integration", "`ship decide "+f.item+" apply-integration`")
-	f.hasFiles(t, map[string]string{"a.txt": "mine\n", "b.txt": "old\n"})
-	write(t, f.repo, "a.txt", "old\n")
-	if out, err := owner(f.e).Decide(ctx, f.item, "apply-integration", "", ""); err != nil || !strings.Contains(out, "Applied the crew's work") {
-		t.Fatalf("%v\n%s", err, out)
+	ref := "refs/ship/saved/" + f.item + "/t1-t2"
+	has(t, f.resume(t), "t1 and t2's files are kept in "+ref, "your checkout has its own version of a.txt")
+	f.hasFiles(t, map[string]string{"a.txt": "mine\n", "b.txt": "old\n", "c.txt": "gamma\n"})
+	if got := gitOut(t, f.repo, "show", ref+":a.txt"); got != "alpha" {
+		t.Fatalf("%q", got)
 	}
-	f.hasFiles(t, map[string]string{"a.txt": "alpha\n", "b.txt": "beta\n"})
 }
 
-// The owner's own go-solo still works on such an item, before any resume.
-func TestLegacyCrewOwnerGoSolo(t *testing.T) {
+// Cancelling and cleaning such an item loses no file.
+func TestLegacyCrewCancelledAndCleaned(t *testing.T) {
 	t.Parallel()
 	f := legacyCrew(t)
-	if _, err := owner(f.e).Decide(ctx, f.item, "retry-task", "t4", "x"); err == nil {
-		t.Fatal("no Builder can be started again outside a spec")
+	o := owner(f.e)
+	if _, err := o.Clean(ctx, f.repo, f.item); err == nil || !strings.Contains(err.Error(), "isn't in the checkout yet") {
+		t.Fatalf("clean of an open item: %v", err)
 	}
-	if out, err := owner(f.e).Decide(ctx, f.item, "go-solo", "", "enough"); err != nil || !strings.Contains(out, "The crew stopped (the owner stopped the crew: enough)") {
-		t.Fatalf("%v\n%s", err, out)
+	if _, err := o.Decide(ctx, f.item, "cancel", "", "stop"); err != nil {
+		t.Fatal(err)
 	}
-	f.hasFiles(t, legacyFiles)
+	out, err := o.Clean(ctx, f.repo, f.item)
+	if err != nil {
+		t.Fatal(err)
+	}
+	has(t, out, "refs/ship/saved/"+f.item+"/t4", "removed worktree")
+	if got := gitOut(t, f.repo, "show", "refs/ship/saved/"+f.item+"/t4:d.txt"); got != "delta, half" {
+		t.Fatalf("saved copy: %q", got)
+	}
+	f.hasFiles(t, map[string]string{"a.txt": "old\n"})
 }

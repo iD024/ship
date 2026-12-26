@@ -2,10 +2,11 @@ package engine
 
 import (
 	"encoding/json"
-	"github.com/iD024/ship/internal/fsx"
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/iD024/ship/internal/fsx"
 
 	"github.com/iD024/ship/internal/evidence"
 	"github.com/iD024/ship/internal/policy"
@@ -182,13 +183,10 @@ type State struct {
 	Plan                         []Step
 	// The task plan, carried on the plan event beside steps derived from it.
 	Tasks []Task
-	// Whether the recorded task plan runs as a crew, and why not.
-	CrewPlanned bool
-	CrewWhy     string
-	// Git effects behind a crew, by id, in the order they were intended.
+	// Commits and setup commands, by id, in the order they were intended.
 	Effects     map[string]*Effect
 	EffectOrder []string
-	// M3: the crew, nil until a wave starts.
+	// The crew of an older version, nil without one.
 	Crew *Crew
 	// PlanTracked: a step event was recorded. M2.5 stopped asking for step progress, so
 	// an untracked plan is shown without statuses instead of as all "todo".
@@ -247,14 +245,15 @@ type State struct {
 	SetupRuns    []SetupRun
 	PartSummary  string
 	BranchCommit *BranchCommit
-	PartBuilder  *PartBuilder           // who builds this part (event part_builder)
-	Takeovers    []Takeover             // checkout edits to in-flight tasks' files (event lead_takeover)
-	FixGrants    []FixGrant             // the owner's "fix it" after the fix steps ran out (event fix_grant)
-	RunAssets    []string               // the approved plan's asset folders, linked into this run's worktrees (event run_assets)
-	RunChecks    []spec.DoneCheck       // the approved plan's done checks, gating this part (event run_checks)
-	Reinvoked    map[string][]time.Time // packet -> when ship_next started its Builder again (event builder_reinvoke)
-	Quota        []QuotaReading         // the owner's readings of the App's quota indicator (event quota_reading)
-	Did          int                    // tasks the Lead built itself (conduct_step "did")
+	PartBuilder  *PartBuilder     // who builds this part (event part_builder)
+	ReworkSeq    int              // the last event that brought new work of a Builder, or a new builder
+	Handouts     []*Handout       // files given to the part's one Builder (events handout, handback)
+	Takeovers    []Takeover       // checkout edits to in-flight tasks' files (event lead_takeover)
+	FixGrants    []FixGrant       // the owner's "fix it" after the fix steps ran out (event fix_grant)
+	RunAssets    []string         // the approved plan's asset folders, linked into this run's worktrees (event run_assets)
+	RunChecks    []spec.DoneCheck // the approved plan's done checks, gating this part (event run_checks)
+	Quota        []QuotaReading   // the owner's readings of the App's quota indicator (event quota_reading)
+	Did          int              // tasks the Lead built itself (conduct_step "did")
 }
 
 // QuotaReading is the event quota_reading: a percentage the owner read off the App.
@@ -263,14 +262,9 @@ type QuotaReading struct {
 	TS      time.Time `json:"-"`
 }
 
-// Takeover is the event lead_takeover: the checkout changed files an in-flight task
-// writes, so the Lead (or the owner) edited them while a Builder held the task.
+// Takeover is the event lead_takeover: the Lead builds from here on. Only the reason
+// "owner_solo" is still recorded; older versions had others.
 type Takeover struct {
-	Task  string   `json:"task"`
-	Wave  int      `json:"wave"`
-	Files []string `json:"files"`
-	// Reason is "after_ask" for checkout edits between a failed part finish and a
-	// passing one with no Builder fix applied in between; empty for wave takeovers.
 	Reason string `json:"reason,omitempty"`
 	// Words is the owner's own text for reason "owner_solo".
 	Words string `json:"words,omitempty"`
@@ -294,6 +288,8 @@ type SetupRun struct {
 	Index   int    `json:"index"`
 	Command string `json:"command"`
 	OK      bool   `json:"ok"`
+	// Manifest is the hash of the package list an install worked from.
+	Manifest string `json:"manifest,omitempty"`
 }
 
 // BranchCommit is the event branch_commit.
@@ -310,6 +306,16 @@ type BranchCommit struct {
 	Left    []string `json:"left,omitempty"`
 	Extra   []string `json:"extra,omitempty"`
 	Rebuilt string   `json:"rebuilt,omitempty"`
+}
+
+// installedFrom is the package list the part's setup command index last installed, or "".
+func (s *State) installedFrom(part string, index int) string {
+	for i := len(s.SetupRuns) - 1; i >= 0; i-- {
+		if r := s.SetupRuns[i]; r.Part == part && r.Task == "" && r.Index == index {
+			return r.Manifest // "" when it failed
+		}
+	}
+	return ""
 }
 
 func (s *State) setupDone(part, task string, index int) bool {
@@ -465,36 +471,31 @@ var folds = map[string]func(*State, record.Event){
 	"intake_files_removed": foldIntakeFilesRemoved,
 
 	// Parts of a spec and the conductor (part_state.go).
-	"conduct_step":     foldConductStep,
-	"part_builder":     foldPartBuilder,
-	"builder_reinvoke": foldBuilderReinvoke,
-	"lead_takeover":    foldLeadTakeover,
-	"fix_grant":        foldFixGrant,
-	"run_assets":       foldRunAssets,
-	"run_checks":       foldRunChecks,
-	"setup_run":        foldSetupRun,
-	"part_summary":     foldPartSummary,
-	"branch_commit":    foldBranchCommit,
+	"conduct_step":  foldConductStep,
+	"part_builder":  foldPartBuilder,
+	"handout":       foldHandout,
+	"handback":      foldHandback,
+	"lead_takeover": foldLeadTakeover,
+	"fix_grant":     foldFixGrant,
+	"run_assets":    foldRunAssets,
+	"run_checks":    foldRunChecks,
+	"setup_run":     foldSetupRun,
+	"part_summary":  foldPartSummary,
+	"branch_commit": foldBranchCommit,
 
-	// The crew and its git effects (crew_state.go).
+	"effect_intent": foldEffect,
+	"effect_done":   foldEffect,
+
+	// The crew of an older version (old_crew.go).
 	"wave_started":        foldWaveStarted,
-	"task_packet":         foldTaskPacket,
-	"task_superseded":     foldTaskSuperseded,
-	"task_claimed":        foldTaskClaimed,
-	"task_write":          foldTaskWrite,
-	"task_run":            foldTaskRun,
-	"task_reported":       foldTaskReported,
-	"task_report_failed":  foldTaskReportFailed,
-	"task_rejected":       foldTaskRejected,
-	"work_saved":          foldWorkSaved,
 	"wave_integrated":     foldWaveIntegrated,
-	"integration_applied": foldIntegrationApplied,
-	"integration_held":    foldIntegrationApplied,
+	"integration_applied": func(s *State, _ record.Event) { s.crew().Applied = true },
+	"task_packet":         foldTaskPacket,
+	"task_run":            foldTaskRun,
+	"task_reported":       foldTaskWork,
+	"work_saved":          foldTaskWork,
 	"crew_solo":           foldCrewSolo,
-	"crew_grant":          foldCrewGrant,
-	"crew_poll":           func(s *State, _ record.Event) { s.crew() },
-	"effect_intent":       foldEffect,
-	"effect_done":         foldEffect,
+	"crew_taken":          foldCrewTaken,
 }
 
 // fold applies one event.

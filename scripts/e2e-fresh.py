@@ -5,16 +5,17 @@
 
 Uses a throwaway SHIP_HOME and HOME, no git identity and no toolchain beyond git and a shell.
 Each folder holds only a spec, a raw data file and a note: no git, no agents. A scripted Lead
-does what SHIP's replies say; scripted Builders (MCP --role builder) do what the agents would.
-The npm-shaped plan has three parts: P1 (one task: the scaffold, whose .gitignore ignores
-.ship/), P2 (two tasks at once, each with a generated binary file made by a `run` command) and
-P3 (one task). Checks:
+does what SHIP's replies say; a scripted Builder reads the file its message names, writes in the
+checkout and reports in a file, as the agent would. The npm-shaped plan has three parts: P1 (one
+task: the scaffold, whose .gitignore ignores .ship/), P2 (two tasks, each with a generated
+binary file made by a `run` command) and P3 (one task). Checks:
   1. one yes from the owner and no terminal command reaches SPEC VERIFIED with one commit per
      part, and `ship commit --spec --dry-run` says the branch can land;
   2. agents installed in the middle of a part leave that part to the Lead; the next one uses them;
+     a Builder's failing checks and its file outside the part go back to it once;
   3. SHIP killed right after a part's commit, with that commit object emptied as a power cut
      does, repairs the branch and goes on;
-  4. the owner's "go solo" in chat while Builders are out keeps their files and is honoured.
+  4. the owner's "go solo" in chat while a Builder is out keeps its files and is honoured.
   5. a finish that waits for a review names a `ship decide` that works.
 Every `ship decide` a reply suggests is tried on a copy of the store. Exit 0 when all pass.
 """
@@ -104,7 +105,7 @@ class MCP:
         self.p.wait(15)
 
 
-ITEM, TK = re.compile(r"it_[0-9A-Z]{20}"), re.compile(r"tk_[0-9A-Z]{20}")
+ITEM, FILE = re.compile(r"it_[0-9A-Z]{20}"), re.compile(r"^Read `(\.ship/runs/it_[0-9A-Z]{20}/(P\d)-(?:task|fix)\d*\.md)` and do it\.$")
 SPECPATH = "docs/spec.md"
 SPEC = """# Words site
 
@@ -183,7 +184,7 @@ class Run:
         write(self.r, SPECPATH, SPEC)
         write(self.r, "assets/raw/words.dat", "alpha\nbeta\ngamma\n")
         write(self.r, "notes.txt", "mine\n")
-        self.lead, self.b, self.asks, self.steps, self.item = MCP(self.r), None, [], [], ""
+        self.lead, self.asks, self.steps = MCP(self.r), [], []
         self.fresh = 0  # new conversations opened because SHIP asked for one
 
     def plan(self):
@@ -221,41 +222,35 @@ class Run:
             self.asks.append(n)
         return n
 
-    def builder(self):
-        self.b = self.b or MCP(self.r, "--role", "builder")
-        return self.b
-
     def fill(self, part, task):
         for f in WRITES[(part, task)]:
             write(self.r, f, FILES[f])
 
     def red(self, n):
         write(self.r, "tools/check.sh", CHECK)  # the test comes before the code
-        m = ITEM.search(n["do"])
-        ok(m is not None and "purpose=red" in n["do"], f"{self.name()}: the Lead's steps ask for the failing test first", n)
-        t, _ = self.lead.call("ship_run", item=m.group(0), criterion="all", purpose="red")
-        ok("RED" in t.upper(), f"{self.name()}: the failing test is on record", t)
+        ok("First the test for" in n["do"] and "purpose=red" not in n["do"], f"{self.name()}: the Lead's steps ask for the test first and for no separate failing run", n)
 
     def lead_builds(self, n):
-        """Follow the do step: the failing test on record where the steps ask for it, then the code."""
+        """Follow the do step."""
         part, _, task = n["step"].split()
-        if part != "P3" and ITEM.search(n["do"]):  # asked unless it is on record; P3's Lead forgets, as agents do
-            self.red(n)
         self.fill(part, task)
         return self.next(done=task)
 
-    def builder_does(self, n, inv, report=True):
-        b, pk = self.builder(), TK.search(inv["message"]).group(0)
-        p, e = b.call("ship_packet", packet=pk)
-        task = re.search(r"for task (T\d+)", inv["message"]).group(1)
-        b.call("ship_run", packet=pk, criterion="all", purpose="red")
-        for f in WRITES[(n["step"].split()[0], task)]:
-            t, e = b.call("ship_write", packet=pk, path=f, content=FILES[f])
-            ok(not e, f"{self.name()}: the Builder writes {f}", t)
+    def builder_does(self, inv, extra=None, skip=(), report=True):
+        """The Builder's side: its message names a file, and its answer is a file too."""
+        m = FILE.match(inv["message"])
+        ok(m is not None and inv["agent"] == "ship-builder", f"{self.name()}: the message only names the file to read", inv)
+        work, part = read(self.r, m.group(1)), m.group(2)
+        ok("## Files you may write" in work or "fix" in m.group(1), f"{self.name()}: {m.group(1)[-12:]} is there and complete", work)
+        did = [f for (p, _), fs in WRITES.items() if p == part for f in fs if f not in skip]
+        for f in did:
+            write(self.r, f, FILES[f])
+        for f, c in (extra or {}).items():
+            write(self.r, f, c)
         if report:
-            b.call("ship_run", packet=pk, criterion="all")
-            t, e = b.call("ship_report", packet=pk, summary="done")
-            ok(not e, f"{self.name()}: the Builder of {task} reports", t)
+            write(self.r, os.path.join(os.path.dirname(m.group(1)), part + "-report.md"),
+                  "DONE\n\n## Files\n" + "".join(f"- {f}\n" for f in did + list(extra or {})) + "\n## Skipped\nnone\n\n## Risks\nnone\n")
+        return part
 
     def drive(self, n=None, stop=lambda n: False):
         """Do what ship_next says until it is done, asks, or stop(result) is true."""
@@ -266,9 +261,8 @@ class Run:
             if n["action"] == "do":
                 n = self.lead_builds(n)
             elif n["action"] == "invoke":
-                for inv in n["invoke"]:
-                    self.builder_does(n, inv)
-                n = self.next()
+                ok(len(n["invoke"]) == 1, f"{self.name()}: one Builder at a time", n)
+                n = self.next(done=self.builder_does(n["invoke"][0]))
             else:
                 n = self.next()
         return n
@@ -288,8 +282,6 @@ class Run:
 
     def close(self):
         self.lead.close()
-        if self.b:
-            self.b.close()
 
 
 def connect(*a):
@@ -305,11 +297,11 @@ def one_yes():
     ok("notes.txt" in t and "assets/" in t, "the result names what stays untracked", t)
     n = x.drive()
     x.verified(n)
-    by = dict(x.steps)
-    ok(by.get("P1 build T1") == "do" and by.get("P2 wave 1") == "invoke" and by.get("P3 build T1") == "do", "the Lead builds P1 and P3, two Builders P2", x.steps)
+    ok(x.fresh == 1, "one new conversation, right after the yes", x.fresh)
+    ok([a for _, a in x.steps] == ["do", "invoke", "invoke", "done"], "the Lead builds the scaffold, one Builder each P2 and P3, in four steps", x.steps)
     ok("assets/" not in git(x.r, "ls-tree", "-r", "--name-only", "ship/spec"), "the owner's data stays out of git")
     c, o = cli(x.r, "stats", "--spec", SPECPATH)
-    ok(c == 0 and "wave 1: T1, T2 by Builders (2 tasks at once)" in o and "by the Lead (one task at a time" in o, "ship stats --spec says who built each wave", o)
+    ok(c == 0 and "ship-builder" in o and "by the Lead (" in o, "ship stats --spec says who built each part", o)
     c, o = cli(x.r, "commit", "--spec", SPECPATH)
     ok(c == 0 and git(x.r, "rev-list", "--count", "HEAD") == "4" and read(x.r, "notes.txt") == "mine\n", "the owner's one ship commit lands the first commit and three parts", o)
     x.close()
@@ -329,7 +321,11 @@ def agents_mid_part():
     n = x.next()
     ok(n["action"] == "do" and n["step"] == "P1 build T1", "P1 stays the Lead's", n)
     n = x.drive(n, stop=lambda n: n.get("step", "").startswith("P2"))
-    ok(n["action"] == "invoke" and len(n["invoke"]) == 2, "P2 uses the Builders", n)
+    ok(n["action"] == "invoke" and len(n["invoke"]) == 1, "P2 uses a Builder", n)
+    n = x.next(done=x.builder_does(n["invoke"][0], extra={"notes.txt": "theirs\n"}, skip=["src/c.js"]))
+    ok(n["action"] == "invoke" and "-fix1.md" in n["invoke"][0]["message"] and "same" in n["next"], "the failure goes back to the same Builder", n)
+    ok(read(x.r, "notes.txt") == "mine\n" and "notes.txt" in n["say"], "the owner's file is put back, and the Lead hears it", n)
+    ok("src/c.js" in read(x.r, FILE.match(n["invoke"][0]["message"]).group(1)), "the fix file says what failed")
     x.verified(x.drive(n))
     x.close()
 
@@ -360,23 +356,22 @@ def power_cut():
     x.close()
 
 
-def solo_with_builders_out():
+def solo_with_a_builder_out():
     x = Run("go-solo")
     x.plan()
     n = x.drive(stop=lambda n: n["action"] == "invoke")
-    ok(len(n["invoke"]) == 2, "two Builders are out", n)
-    x.builder_does(n, n["invoke"][0])
-    x.builder_does(n, n["invoke"][1], report=False)
+    ok(n["step"].startswith("P2"), "P2's Builder is out", n)
+    x.builder_does(n["invoke"][0], report=False)
     t, _ = x.lead.call("ship_status", project=x.r)
     p2 = next(i for i in ITEM.findall(t) if i != x.intake)
     t, e = x.lead.call("ship_record", item=p2, kind="decision", source="user_chat", ref="go-solo", text="just build it yourself")
     ok(not e and "The Lead builds" in t, "the owner's words in chat are enough to go solo", t)
-    ok(read(x.r, "src/b.js") == FILES["src/b.js"] and read(x.r, "src/c.js") == FILES["src/c.js"], "both Builders' files are in the checkout")
+    ok(read(x.r, "src/b.js") == FILES["src/b.js"] and read(x.r, "src/c.js") == FILES["src/c.js"], "the Builder's files are in the checkout")
     n = x.next()
     ok(n["action"] == "do" and n["step"].startswith("P2 build"), "no Builder starts again", n)
     x.verified(x.drive(n))
     c, o = cli(x.r, "stats", "--spec", SPECPATH)
-    ok("started by Builders, finished by the Lead (the owner switched this part to solo)" in o, "the figures say the part went solo", o)
+    ok("built by one Builder at first, then the Lead (the owner switched this part to solo)" in o, "the figures say the part went solo", o)
     x.close()
 
 
@@ -396,7 +391,7 @@ def review_waiting():
     x.close()
 
 
-for name, fn in (("one yes", one_yes), ("agents mid-part", agents_mid_part), ("power cut", power_cut), ("go solo", solo_with_builders_out), ("review", review_waiting)):
+for name, fn in (("one yes", one_yes), ("agents mid-part", agents_mid_part), ("power cut", power_cut), ("go solo", solo_with_a_builder_out), ("review", review_waiting)):
     print(f"== {name}")
     try:
         connect()

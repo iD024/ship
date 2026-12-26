@@ -43,7 +43,7 @@ func unlisted(text string, lists ...[]string) []string {
 // An agent can call only the tools its server lists. A text that names another one sends
 // it to a dead end, as "start the crew: ship_wave" did after 0.3.6 stopped listing it.
 func TestAgentTextNamesOnlyListedTools(t *testing.T) {
-	lead, builder, reviewer := listed("lead"), listed(engine.ActorBuilder), listed(engine.ActorReviewer)
+	lead, reviewer := listed("lead"), listed(engine.ActorReviewer)
 	toolText := func(ts []obj) string { return toJSON(ts) }
 	for _, c := range []struct {
 		name, text string
@@ -51,16 +51,13 @@ func TestAgentTextNamesOnlyListedTools(t *testing.T) {
 	}{
 		// The skill says what a subagent calls, the Reviewer's file what the Lead calls.
 		{"skill", string(assets.Skill), [][]string{lead, {"ship_report"}}},
-		{"ship-builder", string(assets.Builder), [][]string{builder}},
-		{"ship-builder-lite", string(assets.BuilderLite), [][]string{builder}},
+		{"ship-builder", string(assets.Builder), nil},
 		{"build steps", string(assets.Steps), [][]string{lead}},
 		{"planning steps", string(assets.PlanSteps), [][]string{lead}},
-		{"builder brief", string(assets.Brief), [][]string{builder}},
-		{"UI brief", string(assets.UIBrief), [][]string{builder}},
-		{"task packet", engine.TaskPacketHeader, [][]string{builder}},
+		{"builder brief", string(assets.Brief), nil},
+		{"UI brief", string(assets.UIBrief), nil},
 		{"ship-reviewer", string(assets.Reviewer), [][]string{reviewer, {"ship_review_request"}}},
 		{"the Lead's tools", toolText((&Server{E: &engine.Engine{Actor: "lead"}}).tools()), [][]string{lead}},
-		{"the Builder's tools", toolText(builderToolList()), [][]string{builder}},
 		{"the Reviewer's tools", toolText((&Server{E: &engine.Engine{Actor: engine.ActorReviewer}}).tools()), [][]string{reviewer}},
 	} {
 		if c.text == "" {
@@ -98,7 +95,7 @@ func TestAgentTextNamesOnlyListedTools(t *testing.T) {
 				if reToolName.FindString(s) == s && (slices.Contains(served, s) || strings.Contains(path, "diagnose")) {
 					return true
 				}
-				if bad := unlisted(s, lead, builder, reviewer); len(bad) > 0 {
+				if bad := unlisted(s, lead, reviewer); len(bad) > 0 {
 					t.Errorf("%s names %v, which no server lists: %.120q", set.Position(lit.Pos()), bad, s)
 				}
 				return true

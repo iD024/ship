@@ -157,8 +157,6 @@
 .IntakeFiles[0].Removed = "true"
 .SpecSetup.NoAgents = "SHIP isn't connected to Antigravity on this machine (the owner can run `ship connect antigravity`)"
 .SpecReady.NoAgents = "SHIP isn't connected to Antigravity on this machine (the owner can run `ship connect antigravity`)"
-.SpecReady.Session = "ses_01MAJ992NYTXR5ADEWTE"
-.SpecReady.TS = 2026-12-23T20:25:28.07124056Z
 .SpecEditSeq = "8"
 .Run = "it_01MAJ992P6BDEN84JQQ3"
-after each of 14 events: f20869e5cb07904d829351beef7e8d092025a5c57ad00c856dea708ad73c5510
+after each of 14 events: 1829ba5c80ef1c89eba66fd9e4039820e197ed1916e457b4cabc20f440367d13

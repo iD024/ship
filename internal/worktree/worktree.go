@@ -1,11 +1,8 @@
-// Package worktree runs the git operations behind SHIP's parallel Builders: a base
-// commit built from the current snapshot, one worktree per task under .ship/wt/, task
-// commits, the integration merge, and applying the integrated change back to the
-// owner's checkout. Every git call has a deadline, no stdin, no prompts, no pager and
-// its own process group, which is killed when the deadline passes.
-//
-// The owner's branch, index and working tree are never changed, except by Apply, which
-// writes the integrated diff to the working tree only (no commit, no staging).
+// Package worktree runs SHIP's git operations: the base commit of a snapshot, temporary
+// worktrees under .ship/wt/ for test runs, and the part commits on the run's branch. Every
+// git call has a deadline, no stdin, no prompts, no pager and its own process group, which
+// is killed when the deadline passes. The owner's branch, index and working tree are never
+// changed.
 package worktree
 
 import (
@@ -25,7 +22,6 @@ import (
 	"time"
 
 	"github.com/iD024/ship/internal/fsx"
-	"github.com/iD024/ship/internal/policy"
 )
 
 // ExcludeLine keeps SHIP's worktrees out of the owner's git status and snapshots.
@@ -37,27 +33,18 @@ const RunsExcludeLine = ".ship/runs/"
 
 // Identity of commits SHIP makes.
 const (
-	BaseAuthor    = "SHIP"
-	BuilderAuthor = "SHIP builder"
-	Email         = "ship@noreply.invalid"
+	BaseAuthor = "SHIP"
+	Email      = "ship@noreply.invalid"
 )
 
 // ErrTimeout is returned when a git call outlives its deadline and is killed.
 var ErrTimeout = errors.New("git timed out and was stopped")
 
-// LockedError reports a git index lock SHIP found and left alone.
-type LockedError struct{ Path string }
-
-func (e *LockedError) Error() string {
-	return "git index is locked (" + e.Path + "): another git process is running, or one died and left the lock. SHIP never deletes it; remove it yourself once no git process is running"
-}
-
 // Repo is the owner's repository.
 type Repo struct {
-	Root         string
-	GitBin       string        // default "git"
-	Timeout      time.Duration // default 60s
-	MergeTimeout time.Duration // default 120s
+	Root    string
+	GitBin  string        // default "git"
+	Timeout time.Duration // default 60s
 }
 
 func (r Repo) bin() string {
@@ -75,13 +62,6 @@ func (r Repo) timeout(t time.Duration) time.Duration {
 		return r.Timeout
 	}
 	return 60 * time.Second
-}
-
-func (r Repo) mergeTimeout() time.Duration {
-	if r.MergeTimeout > 0 {
-		return r.MergeTimeout
-	}
-	return 120 * time.Second
 }
 
 var baseEnv = []string{"GIT_TERMINAL_PROMPT=0", "GIT_EDITOR=true", "GIT_PAGER=cat", "PAGER=cat", "LC_ALL=C", "GIT_ASKPASS=", "SSH_ASKPASS=", "GIT_MERGE_AUTOEDIT=no"}
@@ -347,68 +327,6 @@ func throughLink(path, rel string) bool {
 	return false
 }
 
-func (r Repo) checkLock(ctx context.Context, dir string) error {
-	gd, err := r.git(ctx, dir, 0, nil, "rev-parse", "--absolute-git-dir")
-	if err != nil {
-		return err
-	}
-	lock := filepath.Join(gd, "index.lock")
-	if _, err := os.Stat(lock); err == nil {
-		return &LockedError{Path: lock}
-	}
-	return nil
-}
-
-// Commit commits everything changed in the worktree at path as the SHIP builder. The
-// shared folders stay as they are at HEAD, linked or not. It returns the branch's commit
-// and whether a new commit was made.
-//
-// The new files are named to git one by one. Asking for everything except the shared
-// folders does not work: git refuses an exclude below a link and one that is ignored.
-func (r Repo) Commit(ctx context.Context, path, msg string, share []string) (string, bool, error) {
-	if err := r.checkLock(ctx, path); err != nil {
-		return "", false, err
-	}
-	out, err := r.git(ctx, path, 0, nil, "ls-files", "-z", "--others", "--exclude-standard")
-	if err != nil {
-		return "", false, err
-	}
-	others := strings.Split(out, "\x00")
-	skip := map[string]bool{"": true}
-	for _, f := range policy.ToolArtifacts(path, others) { // as it stays out of snapshots
-		skip[f] = true
-	}
-	others = slices.DeleteFunc(others, func(f string) bool { return skip[f] || inAny(f, share) })
-	if _, err := r.git(ctx, path, 0, nil, "add", "-u", "--", "."); err != nil {
-		return "", false, err
-	}
-	if len(others) > 0 {
-		if _, err := r.run(ctx, path, 0, nil, []byte(strings.Join(others, "\x00")+"\x00"), "--literal-pathspecs", "add", "--pathspec-from-file=-", "--pathspec-file-nul"); err != nil {
-			return "", false, err
-		}
-	}
-	if err := r.unstage(ctx, path, nil, "HEAD", share); err != nil {
-		return "", false, err
-	}
-	staged, err := r.git(ctx, path, 0, nil, "diff", "--cached", "--name-only")
-	if err != nil {
-		return "", false, err
-	}
-	if staged != "" {
-		if _, err := r.git(ctx, path, 0, identity(BuilderAuthor), "commit", "-q", "--no-verify", "-m", msg); err != nil {
-			return "", false, err
-		}
-	}
-	head, err := r.git(ctx, path, 0, nil, "rev-parse", "HEAD")
-	return head, staged != "", err
-}
-
-// inAny reports whether file f is one of the folders or lies in one.
-func inAny(f string, folders []string) bool {
-	f = strings.TrimSuffix(f, "/")
-	return slices.ContainsFunc(folders, func(d string) bool { return f == d || strings.HasPrefix(f, d+"/") })
-}
-
 // unstage gives the shared folders in an index the content they have at rev.
 func (r Repo) unstage(ctx context.Context, dir string, env []string, rev string, share []string) error {
 	if len(share) == 0 {
@@ -439,61 +357,10 @@ func (r Repo) WithoutShared(ctx context.Context, tree, rev string, share []strin
 	return r.git(ctx, r.Root, 0, env, "write-tree")
 }
 
-// Merge merges branches, in order, into the worktree at path with --no-ff. On a
-// conflict it aborts, resets the worktree to where it started and returns the
-// conflicting paths; the branches are kept. It returns the worktree's commit.
-func (r Repo) Merge(ctx context.Context, path string, branches []string) (string, []string, error) {
-	if err := r.checkLock(ctx, path); err != nil {
-		return "", nil, err
-	}
-	start, err := r.git(ctx, path, 0, nil, "rev-parse", "HEAD")
-	if err != nil {
-		return "", nil, err
-	}
-	for _, b := range branches {
-		_, err := r.git(ctx, path, r.mergeTimeout(), identity(BaseAuthor), "merge", "-q", "--no-ff", "--no-edit", "--no-verify", "-m", "SHIP integration: merge "+b, b)
-		if err == nil {
-			continue
-		}
-		var ee *ExitError
-		if !errors.As(err, &ee) {
-			r.git(ctx, path, 0, nil, "merge", "--abort")
-			r.git(ctx, path, 0, nil, "reset", "-q", "--hard", start)
-			return "", nil, err
-		}
-		conflicts, _ := r.git(ctx, path, 0, nil, "diff", "--name-only", "-z", "--diff-filter=U")
-		r.git(ctx, path, 0, nil, "merge", "--abort")
-		if _, rerr := r.git(ctx, path, 0, nil, "reset", "-q", "--hard", start); rerr != nil {
-			return "", nil, rerr
-		}
-		var out []string
-		for _, c := range strings.Split(conflicts, "\x00") {
-			if c != "" {
-				out = append(out, c)
-			}
-		}
-		if len(out) == 0 {
-			return "", nil, err
-		}
-		return start, out, nil
-	}
-	head, err := r.git(ctx, path, 0, nil, "rev-parse", "HEAD")
-	return head, nil, err
-}
-
 // ResetTo moves the worktree at path, and its branch, to commit.
 func (r Repo) ResetTo(ctx context.Context, path, commit string) error {
 	_, err := r.git(ctx, path, 0, nil, "reset", "-q", "--hard", commit)
 	return err
-}
-
-// Diff returns a binary patch from one commit to another, of the given paths or of all.
-func (r Repo) Diff(ctx context.Context, from, to string, paths ...string) ([]byte, error) {
-	args := []string{"--literal-pathspecs", "diff", "--binary", "--full-index", "--no-color", "--no-ext-diff", from, to}
-	if len(paths) > 0 {
-		args = append(append(args, "--"), paths...)
-	}
-	return r.run(ctx, r.Root, 0, nil, nil, args...)
 }
 
 // PutBack makes files in the worktree at path what they are in tree, removing the ones the
@@ -549,24 +416,6 @@ func (r Repo) ChangedPaths(ctx context.Context, from, to string) ([]string, erro
 	return ps, nil
 }
 
-// ApplyCheck reports whether patch applies cleanly to the checkout's working tree.
-func (r Repo) ApplyCheck(ctx context.Context, patch []byte) error {
-	if len(patch) == 0 {
-		return nil
-	}
-	_, err := r.run(ctx, r.Root, 0, nil, patch, "apply", "--check", "--binary", "--whitespace=nowarn", "-")
-	return err
-}
-
-// Apply writes patch to the checkout's working tree only: nothing is staged or committed.
-func (r Repo) Apply(ctx context.Context, patch []byte) error {
-	if len(patch) == 0 {
-		return nil
-	}
-	_, err := r.run(ctx, r.Root, 0, nil, patch, "apply", "--binary", "--whitespace=nowarn", "-")
-	return err
-}
-
 // Remove deletes the worktree at path and prunes its entry; its branch stays.
 func (r Repo) Remove(ctx context.Context, path string) error {
 	if ok, _ := r.WorktreeExists(ctx, path); ok {
@@ -603,30 +452,6 @@ func (r Repo) Branches(ctx context.Context, prefix string) ([]string, error) {
 		}
 	}
 	return bs, nil
-}
-
-// IsAncestor reports whether commit a is an ancestor of (or equal to) commit b.
-func (r Repo) IsAncestor(ctx context.Context, a, b string) (bool, error) {
-	_, err := r.git(ctx, r.Root, 0, nil, "merge-base", "--is-ancestor", a, b)
-	if err == nil {
-		return true, nil
-	}
-	var ee *ExitError
-	var xe *exec.ExitError
-	if errors.As(err, &ee) && errors.As(ee.Err, &xe) && xe.ExitCode() == 1 {
-		return false, nil
-	}
-	return false, err
-}
-
-// ReverseApplies reports whether patch is already in the checkout's working tree: its
-// reverse applies cleanly. Recovery uses it to tell whether an interrupted apply landed.
-func (r Repo) ReverseApplies(ctx context.Context, patch []byte) bool {
-	if len(patch) == 0 {
-		return true
-	}
-	_, err := r.run(ctx, r.Root, 0, nil, patch, "apply", "--check", "--reverse", "--binary", "--whitespace=nowarn", "-")
-	return err == nil
 }
 
 // FileStat is one file's line counts from `git diff --numstat`. Binary files count 0/0.

@@ -2,7 +2,6 @@ package engine
 
 import (
 	"errors"
-	"slices"
 	"strings"
 	"testing"
 
@@ -151,7 +150,7 @@ func TestM36PartSetupRunsOnceInTheCheckout(t *testing.T) {
 	part := spec.Part{ID: "P1", Setup: []spec.SetupCmd{{Command: "echo run >> setup.log"}, {Command: "mkdir -p gen && echo x > gen/f.txt"}}}
 	for range 2 {
 		withHandle(t, e, item, func(h *handle) {
-			if err := runPartSetup(ctx, h, part); err != nil {
+			if err := runPartSetup(ctx, h, part, false); err != nil {
 				t.Fatal(err)
 			}
 		})
@@ -183,7 +182,7 @@ func TestM36PartSetupFailureCarriesTheLast40Lines(t *testing.T) {
 	part := spec.Part{ID: "P1", Setup: []spec.SetupCmd{{Command: "seq 1 100; exit 3"}}}
 	for range 2 { // a failure is not marked done: it runs again
 		withHandle(t, e, item, func(h *handle) {
-			err := runPartSetup(ctx, h, part)
+			err := runPartSetup(ctx, h, part, false)
 			var f *SetupFailure
 			if !errors.As(err, &f) || f.Command != "seq 1 100; exit 3" {
 				t.Fatalf("want a SetupFailure, got %v", err)
@@ -196,54 +195,5 @@ func TestM36PartSetupFailureCarriesTheLast40Lines(t *testing.T) {
 	}
 	if st := stateOf(t, e, item); len(st.SetupRuns) != 2 || st.SetupRuns[0].OK {
 		t.Fatalf("setup_run events: %+v", st.SetupRuns)
-	}
-}
-
-// A task's pre command runs in its worktree before the Builder starts; its files are on
-// the task branch below the attempt's base, so the Builder's report doesn't list them.
-func TestM36TaskPreRunsInTheWorktreeAndIsTheAttemptBase(t *testing.T) {
-	t.Parallel()
-	tasks := crewTasks()
-	tasks[0].Pre = []spec.SetupCmd{{Command: "echo gen > pre.txt"}}
-	f := newCrew(t, crewRepoWithRole(t), crewCriteria(), tasks)
-	pk := invoked(t, f.next(t, NextInput{}))
-	st := f.state(t)
-	a, b := st.Crew.Current("t1"), st.Crew.Current("t2")
-	if got := read(t, a.Worktree, "pre.txt"); got != "gen\n" {
-		t.Fatalf("pre.txt in the worktree: %q", got)
-	}
-	if subj := gitOut(t, f.repo, "log", "-1", "--format=%s", a.From); subj != "SHIP pre for t1" {
-		t.Fatalf("the attempt's base is %q", subj)
-	}
-	if gitOut(t, f.repo, "show", a.From+":pre.txt") != "gen" || gitOut(t, f.repo, "rev-parse", a.Branch) != a.From {
-		t.Fatal("pre.txt is not on the task branch at the attempt's base")
-	}
-	if b.From != st.Crew.Waves[0].Base || a.From == b.From {
-		t.Fatalf("a task without pre starts from the wave base: %s %s", b.From, st.Crew.Waves[0].Base)
-	}
-	if n := len(st.SetupRuns); n != 1 || st.SetupRuns[0].Task != "t1" || !st.SetupRuns[0].OK {
-		t.Fatalf("setup_run events: %+v", st.SetupRuns)
-	}
-	// The Builder reports without listing pre.txt, and the wave integrates.
-	f.build(t, pk["t1"], true, map[string]string{"a.txt": "alpha\n"})
-	f.build(t, pk["t2"], true, map[string]string{"b.txt": "beta\n"})
-	if rep := f.state(t).Crew.Current("t1").Report; rep == nil || slices.Contains(rep.Files, "pre.txt") {
-		t.Fatalf("report: %+v", rep)
-	}
-	f.done(t, f.next(t, NextInput{}))
-	if got := read(t, f.repo, "pre.txt"); got != "gen\n" {
-		t.Fatalf("pre.txt reached the checkout as %q", got)
-	}
-}
-
-// A failing pre stops the attempt with the typed failure.
-func TestM36TaskPreFailure(t *testing.T) {
-	t.Parallel()
-	tasks := crewTasks()
-	tasks[0].Pre = []spec.SetupCmd{{Command: "echo boom; exit 2"}}
-	f := newCrew(t, crewRepoWithRole(t), crewCriteria(), tasks)
-	r := f.next(t, NextInput{})
-	if r.Action != "ask" || r.Step != "P1 setup" || !strings.Contains(r.Ask, "t1") || !strings.Contains(r.Ask, "boom") {
-		t.Fatalf("want an ask about t1's setup: %+v", r)
 	}
 }

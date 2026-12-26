@@ -15,20 +15,14 @@ var Skill []byte
 var Reviewer []byte
 
 // Builder is the ship-builder subagent, written beside the Reviewer by
-// `ship connect antigravity --project DIR`. Builders write only through the ship_build
-// server's own tools (docs/history/m3-probes.md).
+// `ship connect antigravity --project DIR`. It has the host's own tools to
+// read and edit files, and nothing else.
 //
 //go:embed agents/ship-builder.md
 var Builder []byte
 
-// BuilderLite is the ship-builder-lite subagent: the same Builder on the fast model, for
-// small tasks.
-//
-//go:embed agents/ship-builder-lite.md
-var BuilderLite []byte
-
 // Brief is the builder brief: how to build small, tested changes. The engine puts it in a
-// Builder's task packet and, once, in the Lead's plan result for a solo Build or Debug
+// Builder's task file and, once, in the Lead's plan result for a solo Build or Debug
 // item (charter "brief": "on"). It is never part of the skill or the briefing, so only an
 // agent that is about to build pays for it. Credits (MIT): Ponytail (the options ladder,
 // the never-cut list, the shortcut comment), Matt Pocock's skills (the test
@@ -50,7 +44,7 @@ var Steps []byte
 //go:embed brief/plan-steps.md
 var PlanSteps []byte
 
-// UIBrief is the condensed UI rulebook, added to a Builder's packet only when the task
+// UIBrief is the condensed UI rulebook, added to a Builder's task file only when the task
 // writes UI files.
 //
 //go:embed brief/ui-brief.md

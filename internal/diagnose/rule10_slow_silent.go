@@ -13,12 +13,12 @@ const (
 
 // Rule 10 answers "it just sat there": a tool call that took longer than 15 s (or a slow
 // line, with its goroutine dump), and a gap of more than five minutes with no SHIP line
-// at all while an item was open. ship_run and ship_run_wait are not counted as slow: they
-// run the owner's checks and legitimately take minutes.
+// at all while an item was open. ship_run, ship_run_wait and ship_next are not counted as
+// slow: they run the owner's checks and legitimately take minutes.
 func rule10SlowOrSilent(in *Input) []Finding {
 	var out []Finding
 	slow := in.pick(func(l Line) bool {
-		return l.Tool != "ship_run" && l.Tool != "ship_run_wait" && (l.Kind == "slow" || l.Kind == "call" && l.MS > slowCallMS && l.Synth != "servers")
+		return l.Tool != "ship_run" && l.Tool != "ship_run_wait" && l.Tool != "ship_next" && (l.Kind == "slow" || l.Kind == "call" && l.MS > slowCallMS && l.Synth != "servers")
 	})
 	if len(slow) > 0 {
 		out = append(out, Finding{
@@ -40,7 +40,7 @@ func rule10SlowOrSilent(in *Input) []Finding {
 	n := 0
 	for i := 1; i < len(ls); i++ {
 		a, b := ls[i-1].TS, ls[i].TS
-		if b.Sub(a) <= silentGap {
+		if b.Sub(a) <= silentGap || in.waitedForOwner(a, b) {
 			continue
 		}
 		open := ""
@@ -65,7 +65,7 @@ func rule10SlowOrSilent(in *Input) []Finding {
 			Title:    "Silent gap",
 			What:     fmt.Sprintf("%d stretch(es) of more than 5 minutes with no SHIP line at all while an item was open. Nothing was being built or recorded then.", n),
 			Evidence: gaps,
-			Cause:    "The host (or a model turn) was stalled, waiting for you, or the server was dead; SHIP itself wrote nothing.",
+			Cause:    "The host (or a model turn) was stalled, or the server was dead; SHIP itself wrote nothing.",
 			Code:     "internal/trace/trace.go (Append: every server, hook and run writes lines); the Conductor's wait step in internal/engine/conductor.go",
 			Next:     "Check the host window at those times for a stuck turn or a permission prompt waiting for you; say continue if the run stalled.",
 		})

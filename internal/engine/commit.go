@@ -220,7 +220,7 @@ func finished(st *State) bool { return st.Status == StVerified || st.Status == S
 // pretends to have committed already.
 func (e *Engine) commitItem(ctx context.Context, item, message string, dryRun bool, pending []*State) (*CommitResult, error) {
 	if e.Actor != "user" {
-		return nil, errors.New("ship commit is run by the user")
+		return nil, errCommitByUser
 	}
 	item = strings.TrimSpace(item)
 	if !strings.HasPrefix(item, "it_") || strings.ContainsAny(item, "/\\ .") {
@@ -789,11 +789,13 @@ func (r *SpecCommitResult) landing() string {
 	return "committed " + joinAnd(ids) + " anew"
 }
 
+var errCommitByUser = errors.New("ship commit is run by the user in their own terminal; a command typed with ! in Claude Code counts as the agent's")
+
 const alreadyLanded = "Already landed: "
 
 func (e *Engine) commitSpec(ctx context.Context, project, path string, dryRun bool) (*SpecCommitResult, error) {
 	if e.Actor != "user" {
-		return nil, errors.New("ship commit is run by the user")
+		return nil, errCommitByUser
 	}
 	root, pid, _, err := e.ensureProject(ctx, project, false)
 	if err != nil {

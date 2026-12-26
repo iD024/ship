@@ -78,6 +78,6 @@ func rule14Decisions(in *Input) []Finding {
 		Evidence: capEvidence(ev, 20),
 		Cause:    cause,
 		Code:     "internal/engine/ops.go (*handle).decide; internal/engine/decisions.go (*Engine).decideInChat",
-		Next:     next + " waive red:…, unblock, retry-task, go-solo, restart and cancel can also be answered in chat.",
+		Next:     next + " waive red:…, unblock, go-solo, restart and cancel can also be answered in chat.",
 	}}
 }

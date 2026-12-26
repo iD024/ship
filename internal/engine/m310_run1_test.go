@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/iD024/ship/internal/evidence"
 	"github.com/iD024/ship/internal/spec"
@@ -289,12 +290,6 @@ func TestM310EarlyLandingNamesThePartThatWaits(t *testing.T) {
 	if _, err := owner(e).Decide(ctx, p2, "review-accept", "", "fine"); err != nil {
 		t.Fatal(err)
 	}
-	// SHIP ticks the plan file whenever it likes: other ticks never stop the landing.
-	plan := read(t, repo, "docs/ship/shop-plan.md")
-	if !strings.Contains(plan, "- [ ]") {
-		t.Fatalf("no box to tick:\n%s", plan)
-	}
-	write(t, repo, "docs/ship/shop-plan.md", strings.Replace(plan, "- [ ]", "- [x]", 1))
 	write(t, repo, "b.txt", "beta, and my edit\n")
 	if msg := land(); !strings.Contains(msg, "b.txt") {
 		t.Fatalf("an owner's edit must still be named: %s", msg)
@@ -407,76 +402,14 @@ func TestM310ReadyForReviewIsAlwaysAcceptable(t *testing.T) {
 	}
 }
 
-// plantParts is the shape of the run: P1 makes package.json, P2's three tasks only read it.
-func plantParts() []obj {
-	uses := func(t obj, names ...string) obj { t["consumes"] = names; return t }
-	base := ptask("T1", "Base", []string{"package.json", "a.txt"}, ac("AC1", "./check.sh a.txt alpha", 1))
-	base["produces"] = []string{"package.json", "a.txt:alpha"}
-	return []obj{
-		{"id": "P1", "title": "Base", "goal": "Set up", "sections": []string{"S3"}, "accept": []string{"Items can be added"}, "tasks": []obj{base}},
-		{"id": "P2", "title": "Money, search, delivery", "goal": "Three modules", "sections": []string{"S4"}, "depends_on": []string{"P1"}, "accept": []string{"Pay by card"}, "tasks": []obj{
-			uses(ptask("T1", "Money", []string{"b.txt", "b2.txt"}, ac("AC1", "./check.sh b.txt beta", 1)), "package.json"),
-			uses(ptask("T2", "Search", []string{"c.txt", "c2.txt"}, ac("AC2", "./check.sh c.txt gamma", 1)), "package.json", "a.txt:alpha"),
-			uses(ptask("T3", "Delivery", []string{"d.txt", "d2.txt"}, ac("AC3", "./check.sh d.txt delta", 1)), "package.json"),
-		}},
-	}
-}
-
 // Three independent tasks were built one at a time because each reads package.json, which
 // an earlier part made.
-func TestM310TasksThatReadAnEarlierPartsFileRunTogether(t *testing.T) {
-	t.Parallel()
-	f := newConduct(t, autoCharter, true, plantParts())
-	r := f.next(t, NextInput{})
-	if r.Action != "do" || r.Step != "P1 build T1" {
-		t.Fatalf("%+v", r)
-	}
-	write(t, f.repo, "package.json", "{}\n")
-	write(t, f.repo, "a.txt", "alpha\n")
-	if r = f.next(t, NextInput{Done: "T1"}); r.Action != "invoke" || r.Step != "P2 wave 1" || len(r.Invoke) != 2 {
-		t.Fatalf("P2's independent tasks must run together: %+v", r)
-	}
-
-	// A name nobody made still forces one at a time.
-	have := func(n string) bool { return n == "package.json" }
-	l := PlanLayout{Waves: [][]string{{"T1", "T2"}}, Files: 4}
-	if ok, why := ParallelPart(l, []Task{{ID: "T1", Consumes: []string{"package.json"}}, {ID: "T2"}}, "auto", have); !ok {
-		t.Errorf("a file the repository has: %s", why)
-	}
-	if ok, why := ParallelPart(l, []Task{{ID: "T1", Consumes: []string{"Z"}}, {ID: "T2"}}, "auto", have); ok || !strings.Contains(why, "Z") {
-		t.Errorf("a name nobody made: %v %q", ok, why)
-	}
-}
 
 // The owner learned only from the stats that a part was built one task at a time.
-func TestM310SummarySaysWhyTasksRunOneAtATime(t *testing.T) {
-	t.Parallel()
-	repo := partsRepo(t, autoCharter, true)
-	e := newEngine(t, t.TempDir())
-	parts := plantParts()
-	p3 := obj{"id": "P3", "title": "Chain", "goal": "Steps", "sections": []string{"S4"}, "depends_on": []string{"P1"}, "accept": []string{"Pay later"}, "tasks": []obj{
-		ptask("T1", "One", []string{"e.txt"}, ac("AC1", "./check.sh e.txt eps", 1)),
-		after(ptask("T2", "Two", []string{"f.txt"}, ac("AC2", "./check.sh f.txt zeta", 1)), "T1")}}
-	p4 := obj{"id": "P4", "title": "Small", "goal": "Small", "sections": []string{"S4"}, "depends_on": []string{"P1"}, "accept": []string{"Pay never"}, "tasks": []obj{
-		ptask("T1", "One", []string{"g.txt"}, ac("AC1", "./check.sh g.txt eta", 1)),
-		ptask("T2", "Two", []string{"h.txt"}, ac("AC2", "./check.sh h.txt theta", 1))}}
-	item := intakeWith(t, e, repo, append(parts, p3, p4))
-	if _, err := e.Record(ctx, RecordInput{Item: item, Kind: "design", Text: testDesign}); err != nil {
-		t.Fatal(err)
-	}
-	ask := intakeNext(stateOf(t, e, item))
-	has(t, ask, "P3's tasks are built one after another: T2 needs T1 first", "P4's tasks are built one after another: they write only 2 files")
-	if strings.Contains(ask, "P1's tasks") || strings.Contains(ask, "P2's tasks") {
-		t.Fatalf("only parts that go one at a time are named:\n%s", ask)
-	}
-	yes(t, e, item)
-	_, out := finishText(t, e, item)
-	has(t, out, "P3's tasks are built one after another")
-}
 
-// The agents SHIP installs after the yes can't start in the turn that is running: the run
-// stopped with "ship-reviewer not found", and nobody had told the owner.
-func TestM310YesMessageSaysTheReviewerNeedsANewConversation(t *testing.T) {
+// The owner hears before the yes that the build starts in a new conversation, also where SHIP
+// installs no agents.
+func TestM310YesMessageSaysTheBuildNeedsANewConversation(t *testing.T) {
 	t.Parallel()
 	ask := func(home string) string {
 		repo := bareSpec(t)
@@ -487,11 +420,10 @@ func TestM310YesMessageSaysTheReviewerNeedsANewConversation(t *testing.T) {
 		}
 		return intakeNext(stateOf(t, e, intake))
 	}
-	if a := ask(connectedHome(t, Version)); strings.Count(a, "new conversation") != 1 || !strings.Contains(a, "/ship continue") {
-		t.Fatalf("say it once:\n%s", a)
-	}
-	if a := ask(t.TempDir()); strings.Contains(a, "new conversation") {
-		t.Fatalf("no agents are installed here:\n%s", a)
+	for _, home := range []string{connectedHome(t, Version), t.TempDir()} {
+		if a := ask(home); strings.Count(a, "new conversation") != 1 || !strings.Contains(a, "/ship continue") {
+			t.Fatalf("say it once:\n%s", a)
+		}
 	}
 }
 
@@ -501,8 +433,8 @@ func TestM310ReviewerThatNeverStartsIsRetriedOnceThenAsked(t *testing.T) {
 	parts[0]["risk"] = "sensitive"
 	f := newConduct(t, `{"schema":"ship.charter/1","preset":"none","team":{"parallel":"on"},"done_checks":[],"review":"on"}`, true, parts)
 	r := f.next(t, NextInput{})
-	f.build(t, r.Invoke[0], true, map[string]string{"a.txt": "alpha\n"})
-	f.reinvokeAfter(0)
+	f.build(t, r.Invoke[0], map[string]string{"a.txt": "alpha\n"})
+	f.e.knobs.reinvokeAfter = new(time.Duration)
 	first := f.next(t, NextInput{})
 	if first.Action != "invoke" || first.Invoke[0].Agent != "ship-reviewer" || !strings.Contains(first.Next, "not found") {
 		t.Fatalf("%+v", first)
@@ -624,9 +556,12 @@ func TestM310IntakeFilesAreRemovedAfterTheYes(t *testing.T) {
 			if _, err := os.Stat(filepath.Join(repo, "docs/ship/spec.json")); err != nil {
 				t.Fatal("removed before the plan was finished")
 			}
-			_, out, err := e.Finish(ctx, FinishInput{Item: intake, Summary: "planned"})
+			res, out, err := e.Finish(ctx, FinishInput{Item: intake, Summary: "planned"})
 			if err != nil {
 				t.Fatal(err)
+			}
+			if p := strings.Join(res.Proof, "\n"); strings.Contains(p, "docs/ship/spec.json") || !strings.Contains(p, "docs/ship/unread.json") {
+				t.Errorf("only files the intake didn't read are news:\n%s", p)
 			}
 			left := map[string]bool{"docs/ship/spec.json": false, "docs/ship/gaps.json": false, "docs/ship/mine.json": true,
 				"docs/ship/edited.json": true, "docs/ship/unread.json": true, "docs/extra.json": true, "docs/ship/shop-plan.md": true}

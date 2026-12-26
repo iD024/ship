@@ -30,6 +30,9 @@ func (e *Engine) debugFacts(pid string, sel []*debugItem, sc DebugScope, in *dia
 	}
 	slices.SortStableFunc(in.Decisions, func(a, b diagnose.Decision) int { return a.TS.Compare(b.TS) })
 	for _, d := range sel {
+		in.Talk = append(in.Talk, recordedWords(d.st)...)
+	}
+	for _, d := range sel {
 		in.Reports = append(in.Reports, reportsOf(d, in.Lines)...)
 	}
 	slices.SortStableFunc(in.Reports, func(a, b diagnose.Report) int { return a.TS.Compare(b.TS) })
@@ -68,24 +71,10 @@ func (e *Engine) debugFacts(pid string, sel []*debugItem, sc DebugScope, in *dia
 	}
 }
 
-// reportsOf lists an item's reports that didn't go through: SHIP's own records of them, and
-// for those without one (a Reviewer's, or a run before SHIP recorded them) the traced calls.
+// reportsOf lists an item's reports that didn't go through, from the traced calls.
 func reportsOf(d *debugItem, lines []diagnose.Line) []diagnose.Report {
 	var out []diagnose.Report
 	passed := map[string]time.Time{}
-	for _, ev := range d.evs {
-		var p struct{ Packet, Text, Error string }
-		if ev.Kind != "task_reported" && ev.Kind != "task_rejected" && ev.Kind != "task_report_failed" || json.Unmarshal(ev.Payload, &p) != nil {
-			continue
-		}
-		if ev.Kind == "task_reported" {
-			passed[p.Packet] = ev.TS
-			continue
-		}
-		out = append(out, diagnose.Report{TS: ev.TS, Packet: p.Packet, Role: "builder", Err: cmp.Or(p.Error, p.Text), Refused: ev.Kind == "task_rejected",
-			Ref: fmt.Sprintf("%s/events.jsonl#%d", d.st.Item, ev.Seq)})
-	}
-	own := len(out)
 	for _, l := range lines {
 		if l.Item != d.st.Item || l.Kind != trace.KindCall || l.Tool != "ship_report" || l.Synth != "" || l.Packet == "" {
 			continue
@@ -94,22 +83,11 @@ func reportsOf(d *debugItem, lines []diagnose.Line) []diagnose.Report {
 			passed[l.Packet] = l.TS
 			continue
 		}
-		if !slices.ContainsFunc(out[:own], func(r diagnose.Report) bool {
-			return r.Packet == l.Packet && l.TS.Sub(r.TS).Abs() < 5*time.Second
-		}) {
-			out = append(out, diagnose.Report{TS: l.TS, Packet: l.Packet, Role: l.Role, Err: cmp.Or(l.ErrorText, l.AnswerFirst), Ref: l.Ref})
-		}
+		out = append(out, diagnose.Report{TS: l.TS, Item: d.st.Item, Part: d.st.SpecPart, Packet: l.Packet, Err: cmp.Or(l.ErrorText, l.AnswerFirst), Ref: l.Ref})
 	}
 	for i := range out {
-		r := &out[i]
-		r.Item, r.Part = d.st.Item, d.st.SpecPart
-		if d.st.Crew != nil {
-			if a := d.st.Crew.attempt(r.Packet); a != nil {
-				r.Task = a.Task
-			}
-		}
-		if at := passed[r.Packet]; at.After(r.TS) {
-			r.Later = at
+		if at := passed[out[i].Packet]; at.After(out[i].TS) {
+			out[i].Later = at
 		}
 	}
 	return out
@@ -189,8 +167,6 @@ func decisionsOf(d *debugItem, lines []diagnose.Line) []diagnose.Decision {
 			if p.Ref != "max_runs" { // extend-budget has its own decision event
 				add(ev, false, "unblock", p.Text)
 			}
-		case "crew_grant":
-			add(ev, false, "retry-task "+p.Task, p.Reason)
 		case "crew_solo", "part_builder":
 			if !recent(ev, "go-solo") && (ev.Kind == "crew_solo" || p.Who == byLead) {
 				add(ev, false, "go-solo", "")
@@ -198,8 +174,6 @@ func decisionsOf(d *debugItem, lines []diagnose.Line) []diagnose.Decision {
 			if ev.Kind == "crew_solo" {
 				out[len(out)-1].Why = strings.TrimPrefix(p.Reason, "the owner stopped the crew: ")
 			}
-		case "integration_applied":
-			add(ev, false, "apply-integration", "")
 		case "status":
 			if p.Status == StCancelled {
 				add(ev, false, "cancel", strings.TrimPrefix(p.Summary, "cancelled by user: "))
@@ -209,7 +183,7 @@ func decisionsOf(d *debugItem, lines []diagnose.Line) []diagnose.Decision {
 	return out
 }
 
-// partFacts fills in a part's commit and who was given its tasks.
+// partFacts fills in a part's commit.
 func partFacts(d *debugItem, it *diagnose.Item) {
 	st := d.st
 	it.Finished = finished(st)
@@ -217,33 +191,9 @@ func partFacts(d *debugItem, it *diagnose.Item) {
 	if bc := st.BranchCommit; bc != nil {
 		it.Commit, it.NoChange = bc.Commit, bc.None
 	}
-	task := map[string]string{} // packet -> task; a packet that only fixes a finished part's checks is nobody's task
 	for _, ev := range d.evs {
-		ref := fmt.Sprintf("%s/events.jsonl#%d", st.Item, ev.Seq)
-		switch ev.Kind {
-		case "branch_commit":
+		if ev.Kind == "branch_commit" {
 			it.Committed = ev.TS
-		case "task_packet":
-			var a TaskAttempt
-			if json.Unmarshal(ev.Payload, &a) == nil && a.Reason != "fix" {
-				task[a.Packet] = a.Task
-			}
-		case "conduct_step":
-			var s ConductStep
-			if json.Unmarshal(ev.Payload, &s) != nil {
-				continue
-			}
-			for _, p := range s.Packets {
-				b := diagnose.Build{TS: ev.TS, Task: task[p], By: "builders", Packet: p, Ref: ref}
-				if t, ok := strings.CutPrefix(p, "do:"); ok {
-					b = diagnose.Build{TS: ev.TS, Task: t, By: "lead", Ref: ref}
-				} else if t, ok := strings.CutPrefix(p, "done:"); ok {
-					b = diagnose.Build{TS: ev.TS, Task: t, By: "lead", Done: true, Ref: ref}
-				}
-				if b.Task != "" && (b.By == "lead" || s.Action == "invoke") {
-					it.Builds = append(it.Builds, b)
-				}
-			}
 		}
 	}
 }

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/iD024/ship/internal/connect"
 	"github.com/iD024/ship/internal/fsx"
 )
 
@@ -154,10 +155,15 @@ func Doctor(ctx context.Context, e *Engine) string {
 		wdRoot = shipRoot(wd, nil)
 	}
 	if wdRoot != "" {
-		b.WriteString(e.GuardStatus(wdRoot) + "\n")
+		guard := e.GuardStatus(wdRoot)
+		if m, _ := connect.LoadClaude(e.Home); m != nil && strings.HasPrefix(guard, "Guard: OFF") {
+			guard = "Guard: on in Claude Code, off in Antigravity for this project (`ship connect antigravity --project DIR` turns it on)."
+		}
+		b.WriteString(guard + "\n")
 	} else {
 		b.WriteString("Guard: per repository (opt in with `ship connect antigravity --project DIR`).\n")
 	}
+	e.doctorClaude(&b)
 	e.doctor27(&b, wdRoot)
 	return b.String()
 }

@@ -50,10 +50,7 @@ func TestM310SharedFoldersNeverStopOrEnterACommit(t *testing.T) {
 			write(t, wt, "src/app.js", "// by t1\n")
 			write(t, wt, "src/new file.js", "// by t1\n")
 			os.Remove(filepath.Join(wt, "index.html"))
-			got, made, err := r.Commit(ctx, wt, "t1", c.share)
-			if err != nil || !made {
-				t.Fatalf("made=%v: %v", made, err)
-			}
+			got := committed(t, r, wt, b, c.share...)
 			if ch := strings.TrimSpace(sh(t, d, "git diff --name-status "+b+" "+got)); ch != "D\tindex.html\nM\tsrc/app.js\nA\tsrc/new file.js" {
 				t.Fatalf("committed:\n%s", ch)
 			}
@@ -73,20 +70,8 @@ func TestM310TrackedSharedFolderStaysAsItWas(t *testing.T) {
 		t.Fatal(err)
 	}
 	sh(t, wt, "rm -r vendor && ln -s "+filepath.Join(d, "vendor")+" vendor && echo x > new.txt")
-	c, _, err := r.Commit(ctx, wt, "t1", []string{"vendor"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	c := committed(t, r, wt, b, "vendor", "node_modules")
 	if ch := strings.TrimSpace(sh(t, d, "git diff --name-status "+b+" "+c)); ch != "A\tnew.txt" {
 		t.Fatalf("committed:\n%s", ch)
-	}
-	// The same for a tree that already holds the link.
-	tree := strings.TrimSpace(sh(t, wt, "git add -A && git write-tree"))
-	clean, err := r.WithoutShared(ctx, tree, b, []string{"vendor", "node_modules"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if ch := strings.TrimSpace(sh(t, d, "git diff --name-status "+b+" "+clean)); ch != "A\tnew.txt" {
-		t.Fatalf("the cleaned tree holds:\n%s", ch)
 	}
 }

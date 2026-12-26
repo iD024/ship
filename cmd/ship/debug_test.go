@@ -56,13 +56,15 @@ func TestCleanOnlyOld(t *testing.T) {
 	mk(filepath.Join(pdir, "crash", "a.txt"), true)
 	mk(filepath.Join(pdir, "crash", "b.txt"), false)
 	mk(filepath.Join(home, "trace-full", "d.jsonl"), true)
+	mk(filepath.Join(pdir, "shots", "run_1", "J1-360.jpg"), true)
+	mk(filepath.Join(pdir, "shots", "run_2", "J1-360.jpg"), false)
 	mk(filepath.Join(pdir, "calls.jsonl"), true)
 	mk(filepath.Join(pdir, "meter.jsonl"), true)
 	n, _ := cleanOld(home, nil, 14*24*time.Hour, time.Now(), os.Stderr)
-	if n != 3 {
+	if n != 4 {
 		t.Fatalf("removed %d", n)
 	}
-	for _, keep := range []string{"trace.jsonl", "trace.jsonl.2", "crash/b.txt", "calls.jsonl", "meter.jsonl"} {
+	for _, keep := range []string{"trace.jsonl", "trace.jsonl.2", "crash/b.txt", "shots/run_2/J1-360.jpg", "calls.jsonl", "meter.jsonl"} {
 		if _, err := os.Stat(filepath.Join(pdir, keep)); err != nil {
 			t.Errorf("%s removed", keep)
 		}
@@ -90,6 +92,8 @@ func TestBundleSizeAndRedaction(t *testing.T) {
 		in.Lines = append(in.Lines, diagnose.Line{Line: trace.Line{TS: t0.Add(time.Duration(i) * time.Second), Kind: "call", Tool: "ship_record", Item: "it_1", Text: secret}})
 	}
 	in.Lines = append(in.Lines, diagnose.Line{Line: trace.Line{TS: t0, Kind: "hook", Role: "host", Event: "note", Text: secret}})
+	in.Talk = []diagnose.Said{{TS: t0, Who: "SHIP asked", Text: "Which key?"}, {TS: t0.Add(time.Minute), Who: "you wrote", Text: secret}}
+	in.TalkNote, in.Tokens = "no conversation found", "Tokens\n  Lead: 4 million\n"
 	p, err := writeBundle(context.Background(), root, in, time.Now())
 	if err != nil {
 		t.Fatal(err)
@@ -103,6 +107,11 @@ func TestBundleSizeAndRedaction(t *testing.T) {
 	}
 	if !strings.Contains(string(b), "## Timeline") || !strings.Contains(string(b), "## Charter") {
 		t.Error("sections missing")
+	}
+	for _, want := range []string{"## Questions and replies\n", "SHIP asked: Which key?", "you wrote: ", "no conversation found", "## Tokens\n", "Lead: 4 million"} {
+		if !strings.Contains(string(b), want) {
+			t.Errorf("the bundle lacks %q", want)
+		}
 	}
 	if gi, _ := os.ReadFile(filepath.Join(root, ".ship", "debug", ".gitignore")); string(gi) != "*\n" {
 		t.Error("no .gitignore")
@@ -119,9 +128,9 @@ func TestWatchOneIteration(t *testing.T) {
 
 func TestWaitingOn(t *testing.T) {
 	now := time.Now()
-	in := &diagnose.Input{Items: []diagnose.Item{{ID: "it_1", Open: true}}, Packets: map[string]diagnose.Packet{"pk": {Task: "T2"}}}
-	in.Lines = []diagnose.Line{{Line: trace.Line{TS: now.Add(-3 * time.Minute), Kind: "conduct", Event: "packet", Packet: "pk"}}}
-	if got := WaitingOn(in); !strings.HasPrefix(got, "waiting on Builder T2 for 3m") {
+	in := &diagnose.Input{Items: []diagnose.Item{{ID: "it_1", Open: true}}}
+	in.Lines = []diagnose.Line{{Line: trace.Line{TS: now.Add(-3 * time.Minute), Kind: "conduct", Event: "step", Action: "invoke", Packet: "handout:1"}}}
+	if got := WaitingOn(in); !strings.HasPrefix(got, "waiting on the Builder for 3m") {
 		t.Error(got)
 	}
 	in.Lines = append(in.Lines, diagnose.Line{Line: trace.Line{TS: now.Add(-41 * time.Second), Kind: "run", Event: "start", RunID: "r", Command: "flutter test x"}})

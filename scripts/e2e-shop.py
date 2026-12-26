@@ -4,14 +4,13 @@
     scripts/e2e-shop.py BINARY     e.g. go build -o bin/ship ./cmd/ship && scripts/e2e-shop.py bin/ship
 
 One folder without git whose parent holds an empty .git folder, one spec, a scripted Lead,
-scripted Builders and a scripted Reviewer (MCP servers with their own role), and the App's
+a scripted Builder and a scripted Reviewer (an MCP server with its own role), and the App's
 PreToolUse hook with a transcript of what the user typed. Each step went wrong in the real run:
   1. the empty .git in the parent doesn't stop the start;
   2. "5 categories" with a 6-row table: one recorded gap settles it;
   3. the gap recorded again after the yes, in other words, keeps the yes;
   4. the Lead's draft JSON files are gone after the yes;
-  5. independent tasks that read an earlier part's file run at once, as many as the charter allows
-     (two), and the one that is left is the Lead's;
+  5. the part that changes the list of packages is the Lead's, the next ones go to one Builder;
   6. a check whose script is still to come says "not built yet";
   7. the part with the CI file waits for the owner: the finish shows what they accept, once;
   8. `ship commit --spec` tried too early names that part and changes nothing;
@@ -22,11 +21,9 @@ And in the second one, the same day:
  12. the first step that needs a Builder comes in the conversation of the yes: SHIP asks for a new
      one, and /ship continue there goes on, with the App's same server;
  13. the spec names source/ and source/photos/ inside it, .gitignore says node_modules without a
-     slash: both Builders of a wave hand in, and no shared folder is in a commit;
- 14. a hand-in that fails in git is said at once with git's error, and goes through once that is
-     put right; no Builder is started again for it;
- 15. the App is closed while one of two Builders is at work: /ship continue goes on;
- 16. that Builder is started again, and go solo brings back what the first one had written.
+     slash: no such folder is in a commit;
+ 15. the App is closed while a Builder is at work: /ship continue goes on;
+ 16. go solo then keeps what that Builder had written.
 And in the third one, the next day:
  17. the plan's offer says which parts get a review;
  18. two criteria with one check: the report proves both, and quotes the part finished last;
@@ -39,6 +36,7 @@ import json, os, re, shutil, subprocess, sys, tempfile, time
 if len(sys.argv) != 2:
     sys.exit(__doc__)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from e2e_builder import builds, work_file
 from e2e_offers import Offers
 
 BIN = os.path.abspath(sys.argv[1])
@@ -115,7 +113,7 @@ class MCP:
         self.p.wait(15)
 
 
-ITEM, TK, PK = (re.compile(p + r"_[0-9A-Z]{20}") for p in ("it", "tk", "pk"))
+ITEM, PK = (re.compile(p + r"_[0-9A-Z]{20}") for p in ("it", "pk"))
 SPECPATH = "docs/spec.md"
 KINDS = ["herbs", "indoor", "flowering", "succulents", "bonsai", "outdoor"]
 SPEC = """# Plant shop
@@ -249,31 +247,6 @@ def events(item):
     return []
 
 
-def item_of(inv):
-    pk = TK.search(inv["message"]).group(0)
-    for d, _, fs in os.walk(env["SHIP_HOME"]):
-        if pk + ".json" in fs:
-            with open(os.path.join(d, pk + ".json")) as f:
-                return json.load(f)["item_id"]
-
-
-def worktree(item, task):
-    return next(ev["payload"]["worktree"] for ev in events(item) if ev["kind"] == "task_packet" and ev["payload"]["task"] == task and ev["payload"]["wave"] > 0)
-
-
-def builder(b, inv, part, files=9):
-    """A Builder's work up to its report; files says how many of its files it gets to write."""
-    pk = TK.search(inv["message"]).group(0)
-    task = re.search(r"for task (T\d+)", inv["message"]).group(1)
-    b.call("ship_packet", packet=pk)
-    b.call("ship_run", packet=pk, criterion="all", purpose="red")
-    for f in WRITES[(part, task)][:files]:
-        b.call("ship_write", packet=pk, path=f, content=FILES[f])
-    if files > 1:
-        b.call("ship_run", packet=pk, criterion="all")
-    return task, pk
-
-
 def count_runs():
     """Every command SHIP ran for proof, and those that repeated one on the same files. A run
     before the work (red) is never proof of the work, so it counts apart."""
@@ -284,7 +257,7 @@ def count_runs():
         for ev in events(os.path.basename(d)):
             r = (ev.get("payload") or {})
             r = r.get("evidence") or r if isinstance(r, dict) else {}
-            if ev["kind"] not in ("run_finished", "task_run") or r.get("reused"):
+            if ev["kind"] != "run_finished" or r.get("reused"):
                 continue
             n += 1
             key = (r.get("command_key"), r.get("snapshot"), r.get("purpose") == "red")
@@ -316,105 +289,70 @@ def main():
     t, e = lead.call("ship_record", item=it, kind="gap", file="docs/ship/gaps.json")
     ok(not e and "NOT RECORDED" not in t, "the gap is taken from its file", t)
     offer, e = lead.call("ship_record", item=it, kind="design", text=DESIGN)
-    ok("git init" in offer and offer.count("new conversation") == 1, "the one message says what the yes sets up, and that the agents need a new conversation", offer)
-    ok("The Builders and the Reviewer can start only after that" in offer, "it names the Builders too", offer)
+    ok("git init" in offer and offer.count("new conversation") == 1, "the one message says what the yes sets up, and that the build starts in a new conversation", offer)
     ok("tasks are built one after another" not in offer, "no part is announced as one task at a time", offer)
     ok(re.search(r"[Rr]eview", offer) and "P4" in offer, "it says which parts get a review", offer)
-    chat.user("yes")
-    lead.call("ship_record", item=it, kind="decision", source="user_chat", text="yes")
     gap["text"] = "Line 7 says 5 categories, but the \"Categories\" table has 6 rows. The owner agreed to all 6."
     write("docs/ship/gaps.json", json.dumps({"gaps": [gap]}))
     t, e = lead.call("ship_record", item=it, kind="gap", file="docs/ship/gaps.json")
-    ok(not e and "NOT RECORDED" not in t, "the gap is recorded a second time, after the yes", t)
-    t, e = lead.call("ship_finish", item=it, summary="planned")
-    ok("SPEC PLANNED" in t, "the yes still stands and the count is settled", t)
-    ok("the Builders and the Reviewer were installed just now" in t, "the notice comes again right after the yes", t)
+    ok(not e and "NOT RECORDED" not in t, "the gap is recorded a second time", t)
+    chat.user("yes")
+    t, e = lead.call("ship_record", item=it, kind="decision", source="user_chat", text="yes")
+    ok("SPEC PLANNED" in t, "the yes finishes the plan in the same call", t)
+    ok(t.count("new conversation") == 1 and "/ship continue" in t, "the notice comes again right after the yes", t)
     ok(not there("docs/ship/gaps.json") and not there("docs/ship/plan.json") and there("docs/ship/spec-plan.md"), "the drafts are gone, SHIP's plan is there", os.listdir(R + "/docs/ship"))
     ok(git("rev-parse", "--show-toplevel") == R and os.listdir(W + "/Projects/.git") == [], "the repository is the project's own")
 
     # 5 and 6: the build
     n = nxt(lead)
+    ok(n["action"] == "ask" and "new conversation" in n["ask"] and "/ship continue" in n["ask"], "the build waits for a new conversation", n)
+    lead.call("ship_start", project=R, **{"continue": True})
+    n = nxt(lead)
     ok(n["action"] == "do" and n["step"] == "P1 build T1", "the Lead builds P1", n)
     write("tools/check.sh", CHECK)
     write("package.json", FILES["package.json"])
-    lead.call("ship_run", item=ITEM.search(n["do"]).group(0), criterion="all", purpose="red")
     for f in WRITES[("P1", "T1")]:
         write(f, FILES[f])
     n = nxt(lead, done="T1")
-    ok(n["action"] == "ask" and "new conversation" in n["ask"] and "/ship continue" in n["ask"], "the first Builders wait for a new conversation", n)
-    lead.call("ship_start", project=R, **{"continue": True})
-    n = nxt(lead)
-    ok(n["action"] == "invoke" and len(n["invoke"]) == 2, "there, two Builders start at once on P2", n)
-    p2 = item_of(n["invoke"][0])
-    t, _ = lead.call("ship_status", item=[i for i in ITEM.findall(lead.call("ship_status", project=R)[0]) if i != it][-1], full=True)
-    ok("not built yet" in t and "check-data.sh" in t, "a check whose script is still to come says so", t)
+    ok(n["action"] == "invoke" and n["step"] == "P2 builder" and len(n["invoke"]) == 1, "then one Builder gets P2", n)
+    ok("not built yet" in n["say"] and "check-data.sh" in n["say"], "a check whose script is still to come says so", n)
 
-    # 13 and 14: the hand-in
-    b = MCP("--role", "builder")
-    packets = {}
-    for inv in n["invoke"]:
-        task, pk = builder(b, inv, "P2")
-        packets[task] = pk
-        wt = worktree(p2, task)
-        ok(os.path.exists(wt + "/source/photos/basil.png") and os.path.exists(wt + "/node_modules/dep/index.js"), f"the Builder of {task} sees the shared folders", wt)
-        if task == "T2":
-            lock = subprocess.run(["git", "rev-parse", "--absolute-git-dir"], cwd=wt, check=True, capture_output=True, text=True, env=env).stdout.strip() + "/index.lock"
-            open(lock, "w").close()
-        t, e = b.call("ship_report", packet=pk, summary="done")
-        ok(e == (task == "T2"), f"the Builder of {task} reports" + (", and git is locked" if e else ""), t)
-    ok("index.lock" in t and "not your work" in t, "the Builder hears what failed and that it is done", t)
-    at = time.time()
-    n = nxt(lead)
-    ok(n["action"] == "ask" and "index.lock" in n["ask"] and "deadline" not in json.dumps(n) and time.time() - at < 10, "SHIP says at once why T2's files didn't come in", n)
-    os.remove(lock)
-    n = nxt(lead)
-    ok(n["action"] == "do" and n["step"] == "P2 build T3", "it hands them in itself, and the third page is the Lead's", n)
-    evs = events(p2)
-    ok(sum(ev["kind"] == "task_packet" and ev["payload"]["wave"] > 0 for ev in evs) == 2 and any(ev["kind"] == "task_report_failed" for ev in evs), "no Builder was started again", [ev["kind"] for ev in evs])
-    names = [git("ls-tree", "-r", "--name-only", ev["payload"]["commit"]) for ev in evs if ev["kind"] == "task_reported"]
-    ok(len(names) == 2 and not any("source" in x or "node_modules" in x for x in names), "no shared folder is in a Builder's commit", names)
-    lead.call("ship_run", item=ITEM.search(n["do"]).group(0), criterion="all", purpose="red")
-    for f in WRITES[("P2", "T3")]:
-        write(f, FILES[f])
-    n = nxt(lead, done="T3")
-    ok(n["action"] == "invoke" and len(n["invoke"]) == 2 and n["step"] == "P3 wave 1", "P2 is done and two Builders start on P3", n)
+    def files_of(part):
+        return {f: FILES[f] for (p, _), fs in WRITES.items() if p == part for f in fs}
 
-    # 15 and 16: the App is closed, a Builder is started again, the owner takes the part
-    p3 = item_of(n["invoke"][0])
-    task, pk = builder(b, n["invoke"][0], "P3")
-    t, e = b.call("ship_report", packet=pk, summary="done")
-    ok(task == "T1" and not e, "the Builder of P3's T1 reports", t)
-    builder(b, n["invoke"][1], "P3", files=1)
+    # 13: the Builder's files
+    ok(all(f in work_file(R, n["invoke"][0]) for f in files_of("P2")), "its file names everything it writes", work_file(R, n["invoke"][0]))
+    builds(R, n["invoke"][0], files_of("P2"))
+    n = nxt(lead)
+    ok(n["action"] == "invoke" and n["step"] == "P3 builder", "P2 is done and P3 goes to a Builder", n)
+    names = git("ls-tree", "-r", "--name-only", "ship/spec")
+    ok("source/" not in names and "node_modules" not in names, "no data or packages folder is in the commit", names)
+
+    # 15 and 16: the App is closed, and the owner takes the part
+    p3 = ITEM.search(n["invoke"][0]["message"]).group(0)
+    p3files = files_of("P3")
+    first = next(iter(p3files))
+    builds(R, n["invoke"][0], {first: p3files[first]}, report=False)
     lead.kill()
-    b.kill()
-    lead, b = MCP(), MCP("--role", "builder")
+    lead = MCP()
     t, e = lead.call("ship_start", project=R, **{"continue": True})
     ok(not e and p3 in t, "/ship continue finds P3 after the App was closed", t)
     n = nxt(lead, wait_s=1)
-    ok(n["action"] == "wait", "SHIP can't know yet that T2's Builder is gone", n)
-    chat.user("the app was closed, start T2 again")
-    t, e = chat.record(lead, item=p3, kind="decision", source="user_chat", ref="retry T2", text="the app was closed, start T2 again")
-    ok(not e, "the owner has it started again", t)
-    n = nxt(lead)
-    ok(n["action"] == "invoke" and len(n["invoke"]) == 1 and "task T2" in n["invoke"][0]["message"], "only T2 is started again", n)
-    ok("src/contact.js" in n.get("say", ""), "SHIP says where the first one's file is", n)
-    b.call("ship_packet", packet=TK.search(n["invoke"][0]["message"]).group(0))
-    chat.user("no, build the rest of P3 yourself")
-    t, e = chat.record(lead, item=p3, kind="decision", source="user_chat", ref="go-solo", text="no, build the rest of P3 yourself")
+    ok(n["action"] == "wait", "SHIP can't know yet that the Builder is gone", n)
+    chat.user("the app was closed, build the rest of P3 yourself")
+    t, e = chat.record(lead, item=p3, kind="decision", source="user_chat", ref="go-solo", text="the app was closed, build the rest of P3 yourself")
     ok(not e, "the owner has the Lead build the rest", t)
     n = nxt(lead)
-    ok(n["action"] == "do" and there("src/about.css") and there("src/contact.js") and not there("src/contact.css"), "both Builders' files are in the checkout", n)
+    ok(n["action"] == "do" and there(first), "what the Builder wrote stays", n)
     for task in ("T1", "T2"):
         if n["step"] == "P3 build " + task:
             for f in WRITES[("P3", task)]:
                 write(f, FILES[f])
             n = nxt(lead, done=task)
-    ok(n["action"] == "do" and n["step"] == "P4 build T1", "P3 is done and the Lead builds P4", n)
-    p4 = ITEM.search(n["do"]).group(0)
-    lead.call("ship_run", item=p4, criterion="all", purpose="red")
-    for f in WRITES[("P4", "T1")]:
-        write(f, FILES[f])
-    n = nxt(lead, done="T1")
+    ok(n["action"] == "invoke" and n["step"] == "P4 builder", "P3 is done, and P4 goes to a Builder again", n)
+    p4 = ITEM.search(lead.call("ship_status", project=R)[0]).group(0)
+    builds(R, n["invoke"][0], files_of("P4"))
+    n = nxt(lead)
     ok(n["action"] == "invoke" and n["invoke"][0]["agent"] == "ship-reviewer", "the CI file goes to the Reviewer", n)
     c, o = cli("commit", "--spec", SPECPATH)
     ok(c != 0 and "P4 is not finished" in o and "files back" not in o, "ship commit before the review names P4", o)
@@ -446,7 +384,7 @@ def main():
         return chat.record(lead, item=p4, kind="decision", source="user_chat", ref="review-accept", text=words, **kw)
 
     t, e = accept("accept P4")
-    ok(e and "before READY FOR REVIEW" in t, "words from before the review don't count", t)
+    ok(e and "before SHIP showed" in t, "words from before the review don't count", t)
     t, e = accept("yes")
     ok(e, "the plan's yes doesn't count", t)
     t, e = accept("looks good, ship it")
@@ -455,8 +393,6 @@ def main():
     chat.user("ok, accept P4 with that caveat")
     t, e = accept("ok, accept P4 with that caveat", conv="conv-2")
     ok(e, "a subagent can't pass them on", t)
-    t, e = b.call("ship_record", item=p4, kind="decision", source="user_chat", ref="review-accept", text="ok, accept P4 with that caveat")
-    ok(e, "a Builder can't either", t)
     t, e = accept("ok, accept P4 with that caveat")
     ok(not e and "accepted in chat" in t and "checked against the conversation" in t, "the user's reply accepts P4", t)
 
@@ -484,7 +420,7 @@ def main():
                 with open(os.path.join(d, f), errors="replace") as fh:
                     landed += sum('"landed"' in l for l in fh)
     ok(landed == 1, "the landing is in the trace", landed)
-    for s in (lead, b, rv):
+    for s in (lead, rv):
         s.close()
     count_runs()
 

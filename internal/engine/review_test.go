@@ -294,7 +294,10 @@ func TestSensitiveNeedsReviewThenOwner(t *testing.T) {
 	e, item, _ := provenStandard(t, "sensitive")
 	requireMissing(t, finish(t, e, item), "independent review")
 	pk := requestReview(t, e, item, "")
-	reviewer(e).Report(ctx, ReportInput{Packet: pk, Verdict: "pass_with_caveats", Summary: "fine", Findings: []Finding{{Severity: "P3", Title: "comment", Impact: "none", File: "price.go", Line: 3, Quote: "// Discount returns the discount"}}})
+	said, err := reviewer(e).Report(ctx, ReportInput{Packet: pk, Verdict: "pass_with_caveats", Summary: "fine", Findings: []Finding{{Severity: "P3", Title: "comment", Impact: "none", File: "price.go", Line: 3, Quote: "// Discount returns the discount"}}})
+	if err != nil || !strings.Contains(said, ": pass_with_caveats.") {
+		t.Fatalf("the Reviewer is told the verdict it sent: %v %s", err, said)
+	}
 	r := finish(t, e, item)
 	if r.Status != StReadyForReview || r.ReviewPacket != pk {
 		t.Fatalf("%+v", r)

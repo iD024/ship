@@ -23,6 +23,7 @@ const (
 	Canceled    = "canceled"     // stopped by the caller: no verdict
 	OutputLimit = "output_limit" // too much output: no verdict
 	StartError  = "start_error"
+	Unavailable = "unavailable" // a journey on a machine without a browser: neither pass nor failure
 )
 
 // Tests holds parsed counts. Selected is -1 when the runner prints no count.
@@ -104,6 +105,10 @@ func IsCheckRed(r Record) bool {
 
 // IsPass: a passing run that really exercised tests (when countable).
 func IsPass(r Record) bool { return r.Source == "engine" && r.Verdict == Pass }
+
+// Stands: nothing more can be asked of this run. It passed, or it is a journey on a machine
+// without a browser: that proves nothing, and the reports say so, but it never blocks.
+func Stands(r Record) bool { return IsPass(r) || r.Source == "engine" && r.Verdict == Unavailable }
 
 var (
 	reGoCmd     = regexp.MustCompile(`(^|[\s;&|(])go test\b`)
@@ -328,7 +333,7 @@ var reNoise = regexp.MustCompile(`\d+(\.\d+)?(ms|s|µs)|0x[0-9a-f]+|\b\d{2,}\b|/
 
 // Signature summarises a failure so repeats of "the same failure" can be counted.
 func Signature(verdict string, t Tests, tail string) string {
-	if verdict == Pass {
+	if verdict == Pass || verdict == Unavailable {
 		return ""
 	}
 	var b strings.Builder

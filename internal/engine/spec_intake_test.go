@@ -99,15 +99,14 @@ func TestSpecIntakeStartReturnsOutline(t *testing.T) {
 	e := newEngine(t, t.TempDir())
 	item, b := specIntake(t, e, repo)
 	for _, want := range []string{
-		"SHIP item " + item + " — answer / routine",
+		"SHIP item " + item + " — plan a build from a spec, read-only",
 		"Request: Build from spec docs/shop.md",
-		"Why this mode and risk: spec intake",
 		"S3  ## Cart  L7–9  (",
 		"S1  # Shop  L1–14",
 		"Open markers (1)",
 		"L8: Add items. TBD: max items.",
 		"ship_record(kind=plan, file=",
-		"Then record the design, then ask.",
+		"docs/ship/design.md", "Then ask.",
 	} {
 		if !strings.Contains(b, want) {
 			t.Fatalf("missing %q in:\n%s", want, b)
@@ -214,7 +213,7 @@ func TestRecordSpecMergesAndRefusesBadFormat(t *testing.T) {
 	} {
 		out, err := e.Record(ctx, in)
 		if name == "empty" {
-			if err == nil || !strings.Contains(err.Error(), "Format: The file is one JSON object") {
+			if err == nil || !strings.Contains(err.Error(), "Format: One JSON object") {
 				t.Errorf("%s: want a refusal that shows the format, got %v", name, err)
 			}
 		} else if err != nil || !strings.HasPrefix(out, "NOT RECORDED") || !strings.Contains(out, "Example:") {
@@ -325,7 +324,6 @@ func TestPartStartsAsBuildItemWithBriefingSection(t *testing.T) {
 	for _, want := range []string{
 		"SHIP item " + part + " — build / routine",
 		"Request: Spec docs/shop.md part P1: Cart. Add items to a cart",
-		"Why this mode and risk: spec part P1",
 		"Spec part P1 of docs/shop.md (0/3 parts done): Cart",
 		"Goal: Add items to a cart",
 		"- Items can be added",
@@ -420,7 +418,7 @@ func TestAssumeDecidesAQuestion(t *testing.T) {
 	q := []obj{{"id": "Q1", "text": "How many items?", "line": 8, "assume": "100", "blocks": []string{"P1"}}}
 	recordSpec(t, e, intake, shopParts, nil, q)
 	r := finishIntake(t, e, intake)
-	if r.Status != StAnswered || strings.Contains(r.Spec, "Open questions") || !strings.Contains(r.Spec, "Next: call ship_next(project=") {
+	if r.Status != StAnswered || strings.Contains(r.Spec, "Open questions") || !strings.Contains(r.Spec, "/ship continue") {
 		t.Fatalf("an assumed question isn't open:\n%s", r.Spec)
 	}
 	b, err := e.Start(ctx, StartInput{Project: repo, Spec: "docs/shop.md"})

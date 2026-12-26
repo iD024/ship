@@ -74,63 +74,12 @@ func TestM310TheLeadsCheckRunsOncePerVersionOfTheFiles(t *testing.T) {
 	if r := f.next(t, NextInput{Done: "T1"}); r.Action != "done" {
 		t.Fatalf("%+v", r)
 	}
-	// Once for the Lead's done, whatever the number of criteria. Then SHIP ticks the task in
-	// the plan file, which is a change to the project: once more for the finish, whose
-	// result the charter's done check shares.
-	ranOnce(t, starts, 2, "the Lead's done, the part's finish and the charter's done check")
-	if n, runs := stateOf(t, f.e, item).ran(), len(stateOf(t, f.e, item).Runs); n != 4 || runs <= n {
+	// Once for the Lead's done, whatever the number of criteria: the finish and the charter's
+	// done check share the result.
+	ranOnce(t, starts, 1, "the Lead's done, the part's finish and the charter's done check")
+	if n, runs := stateOf(t, f.e, item).ran(), len(stateOf(t, f.e, item).Runs); n != 3 || runs <= n {
 		t.Fatalf("%d runs on the budget, %d results", n, runs)
 	}
-}
-
-func TestM310TheBuildersCheckRunsOncePerVersionOfTheFiles(t *testing.T) {
-	t.Parallel()
-	f, starts := countedRun(t, parallelCharter, true, shared(""))
-	r := f.next(t, NextInput{})
-	pk := reTk.FindString(r.Invoke[0].Message)
-	ranOnce(t, starts, 1, "SHIP's own look at the files before the work, for three criteria")
-	if _, err := f.b.BuilderPacket(ctx, pk); err != nil {
-		t.Fatal(err)
-	}
-	run := func(crit, purpose, want string) {
-		t.Helper()
-		out, err := f.b.BuilderRun(ctx, BuilderRunInput{Packet: pk, Criterion: crit, Purpose: purpose})
-		if err != nil || strings.Count(out, want) == 0 {
-			t.Fatalf("%v\n%s", err, out)
-		}
-	}
-	run("AC1", "red", "valid RED")
-	run("all", "red", "AC3 `./count.sh a.txt alpha`: fail (0/1 tests passed): valid RED")
-	ranOnce(t, starts, 1, "the failing run, asked for twice")
-	run("all", "green", "fail")
-	ranOnce(t, starts, 1, "a failing run is no pass")
-	f.writeAs(t, pk, "a.txt", "alpha\n")
-	run("all", "green", "AC3 `./count.sh a.txt alpha`: pass (1/1 tests passed): GREEN")
-	run("AC2", "green", "GREEN")
-	ranOnce(t, starts, 1, "the passing run, asked for twice")
-	f.writeAs(t, pk, "a.txt", "alpha beta\n")
-	if _, err := f.b.BuilderReport(ctx, BuilderReportInput{Packet: pk, Summary: "x"}); err == nil || !strings.Contains(err.Error(), "no GREEN on your worktree as it is now") {
-		t.Fatalf("a pass on other files: %v", err)
-	}
-	run("all", "green", "GREEN")
-	ranOnce(t, starts, 1, "after a change")
-	if _, err := f.b.BuilderReport(ctx, BuilderReportInput{Packet: pk, Summary: "x"}); err != nil {
-		t.Fatal(err)
-	}
-	a := stateOf(t, f.e, partItem(t, f, "P1")).Crew.attempt(pk)
-	n := 0
-	for _, r := range a.Runs {
-		if r.Reused == "" {
-			n++
-		}
-	}
-	if n != 4 {
-		t.Fatalf("%d runs on the attempt's limit: %+v", n, a.Runs)
-	}
-	if r = f.next(t, NextInput{}); r.Action != "done" {
-		t.Fatalf("%+v", r)
-	}
-	ranOnce(t, starts, 2, "once on the merged code, once in the checkout")
 }
 
 func TestM310FinishChecksAreReusedWhileTheReviewIsPending(t *testing.T) {

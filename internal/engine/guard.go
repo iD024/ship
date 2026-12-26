@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -71,6 +72,7 @@ type hookInput struct {
 	ContinuationActive bool   `json:"continuationActive"`
 	FullyIdle          *bool  `json:"fullyIdle"`
 	TerminationReason  string `json:"terminationReason"`
+	LastMessage        string `json:"-"` // what the agent wrote last, where the host says it
 }
 
 // Heartbeat is the per-workspace record of hook activity.
@@ -512,8 +514,8 @@ func (e *Engine) preInvocation(pid string, in *hookInput) ([]byte, error) {
 		return nil, nil // subagents get their own instructions
 	}
 	open := e.openItems(pid)
-	if len(open) == 0 {
-		return nil, nil
+	if len(open) == 0 || slices.ContainsFunc(e.shipCalls(pid), func(c shipCall) bool { return c.Conversation == in.ConversationID }) {
+		return nil, nil // a conversation that works with SHIP knows
 	}
 	dir := filepath.Join(e.hooksDir(), "notified")
 	if err := fsx.MkdirPrivate(dir); err != nil {
@@ -572,16 +574,41 @@ func (e *Engine) stopHook(pid string, in *hookInput) ([]byte, error) {
 			break
 		}
 	}
-	if last == nil || len(e.openItems(pid)) == 0 {
+	open := e.openItems(pid)
+	if last == nil || len(open) == 0 {
+		return nil, nil
+	}
+	it := open[max(0, slices.IndexFunc(open, func(o ItemSummary) bool { return o.Item == last.Item }))]
+	if it.asks || it.waits {
+		return nil, nil // SHIP itself said to end the turn here, or to wait for its subagent
+	}
+	if it.SpecRole == "part" && asksOwner(in) {
 		return nil, nil
 	}
 	switch last.Tool {
-	case "ship_finish", "ship_handoff", "ship_status", "ship_start", "ship_doctor":
+	case "ship_finish", "ship_handoff", "ship_status", "ship_start", "ship_doctor", "ship_review_request":
 		return nil, nil
 	}
 	reason := "SHIP check before you stop: if you are telling the user the work is done, call ship_finish first and report its result. If you are stopping at a checkpoint, end with the item id and the next step from ship_status. Then stop."
+	if it.SpecRole == "part" {
+		reason = "SHIP check before you stop: the build of the spec isn't over. Call ship_next and do what it says. If you wait for the owner's answer, end with your question."
+	}
 	b, _ := json.Marshal(map[string]string{"decision": "continue", "reason": reason})
 	return append(b, '\n'), nil
+}
+
+// asksOwner reports whether the agent's last message ends with a question.
+func asksOwner(in *hookInput) bool {
+	said := in.LastMessage
+	if said == "" {
+		msgs, _ := conversation(in.TranscriptPath)
+		if len(msgs) == 0 || !msgs[len(msgs)-1].Agent {
+			return false
+		}
+		said = msgs[len(msgs)-1].Words
+	}
+	said = strings.TrimSpace(said)
+	return strings.Contains(said[max(0, len(said)-400):], "?")
 }
 
 // beat records hook activity for a workspace; errors make the guard DEGRADED.
@@ -620,7 +647,7 @@ func (e *Engine) beat(root, event string, herr error, denied bool) {
 func (e *Engine) GuardStatus(root string) string {
 	b, err := os.ReadFile(filepath.Join(root, ".agents", "hooks.json"))
 	var hooks map[string]struct{ Enabled bool }
-	if err != nil || json.Unmarshal(b, &hooks) != nil || !hooks["ship_guard_m2"].Enabled {
+	if e.Host != HostClaude && (err != nil || json.Unmarshal(b, &hooks) != nil || !hooks["ship_guard_m2"].Enabled) {
 		return "Guard: OFF (checked mode: the engine enforces its gates through ship_* tools; nothing stops terminal use). Run every build/test command with ship_run, never in the terminal."
 	}
 	var hb Heartbeat

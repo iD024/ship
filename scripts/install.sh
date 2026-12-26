@@ -1,7 +1,8 @@
 #!/bin/sh
-# Install or update SHIP from a GitHub release, then wire it into Antigravity.
+# Install or update SHIP from a GitHub release, then wire it into Antigravity or Claude Code.
 #   curl -fsSL https://raw.githubusercontent.com/iD024/ship/main/scripts/install.sh | sh
 #   SHIP_VERSION=v0.2.5 sh install.sh      # a specific release
+#   SHIP_HOST=claude sh install.sh         # for Claude Code; a later update finds both hosts itself
 #   sh install.sh --dry-run                # show what connect would change
 set -eu
 
@@ -39,10 +40,16 @@ tar -xzf "$tmp/$name.tar.gz" -C "$tmp"
 
 # connect copies the binary to ~/.local/share/ship/bin, links ~/.local/bin/ship to it,
 # and installs the MCP server and /ship skill. It keeps a backup for --undo.
-"$tmp/$name/ship" connect antigravity "$@"
+store="${SHIP_HOME:-${XDG_DATA_HOME:-$HOME/.local/share}/ship}"
+hosts="${SHIP_HOST:-antigravity}"
+[ "$hosts" = claude ] && [ -f "$store/connect-manifest.json" ] && hosts="antigravity claude"
+[ "$hosts" = antigravity ] && [ -f "$store/connect-claude.json" ] && hosts="antigravity claude"
+for host in $hosts; do
+  "$tmp/$name/ship" connect "$host" "$@"
+done
 
 case ":$PATH:" in
   *":$HOME/.local/bin:"*) ;;
   *) echo "Add ~/.local/bin to your PATH to use the ship command." ;;
 esac
-echo "Start a new Antigravity conversation to load SHIP $version."
+echo "Start a new conversation to load SHIP $version."

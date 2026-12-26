@@ -1,0 +1,5 @@
+body { font: 16px sans-serif; margin: 12px; color: #222; background: #fff; overflow-x: hidden; }
+.filters { display: flex; flex-wrap: wrap; gap: 12px; }
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 12px; }
+.note { color: #444; }
+.sold { color: #888; }

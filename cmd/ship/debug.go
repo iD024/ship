@@ -253,7 +253,7 @@ func humanBytes(n int64) string {
 	return fmt.Sprintf("%.1f MB", float64(n)/(1<<20))
 }
 
-// cleanOld removes trace rotations, crash and trace-full files, and bundles, older than
+// cleanOld removes trace rotations, crash and trace-full files, journey pictures and bundles older than
 // age. It never touches trace.jsonl itself or any other record.
 func cleanOld(home string, roots []string, age time.Duration, now time.Time, w *os.File) (int, int64) {
 	cut := now.Add(-age)
@@ -275,11 +275,11 @@ func cleanOld(home string, roots []string, age time.Duration, now time.Time, w *
 				rm(p, fi)
 			}
 		}
-		for _, sub := range []string{trace.CrashDir, trace.FullDir} {
-			ents, _ := os.ReadDir(filepath.Join(d, sub))
-			for _, en := range ents {
-				if fi, err := en.Info(); err == nil {
-					rm(filepath.Join(d, sub, en.Name()), fi)
+		for _, sub := range []string{trace.CrashDir, trace.FullDir, "shots/*"} {
+			files, _ := filepath.Glob(filepath.Join(d, sub, "*"))
+			for _, p := range files {
+				if fi, err := os.Lstat(p); err == nil {
+					rm(p, fi)
 				}
 			}
 		}
@@ -362,6 +362,7 @@ func debugBundle(ctx context.Context, e *engine.Engine, args []string) error {
 	if root == "" {
 		root = sc.Project
 	}
+	e.BundleFacts(in)
 	path, err := writeBundle(ctx, root, in, time.Now())
 	if err != nil {
 		return err
@@ -409,6 +410,7 @@ func bundleText(root string, in *diagnose.Input) string {
 	}
 	s = append(s, section{"Scope and items", sc.String()})
 	s = append(s, section{"Findings", diagnose.RenderFindings(diagnose.Diagnose(in), in)})
+	s = append(s, section{"Questions and replies", questionsAndReplies(in)}, section{"Tokens", in.Tokens})
 	s = append(s, section{"Failing run output", failingRuns(in)})
 	var host strings.Builder
 	for _, l := range in.Lines {
@@ -441,7 +443,7 @@ func bundleText(root string, in *diagnose.Input) string {
 			body = "```\n" + inner + "\n```"
 		} else {
 			most := bundleSectionMax
-			if sec.title == "Findings" {
+			if sec.title == "Findings" || sec.title == "Questions and replies" {
 				most *= 2 // what the bundle is made for
 			}
 			room = min(room, most)
@@ -457,6 +459,18 @@ func bundleText(root string, in *diagnose.Input) string {
 		res = truncateBytes(res, bundleMax-32, false)
 	}
 	return res
+}
+
+// questionsAndReplies is what was asked of the owner and what they answered, oldest first.
+func questionsAndReplies(in *diagnose.Input) string {
+	var b strings.Builder
+	if in.TalkNote != "" {
+		b.WriteString(in.TalkNote + "\n")
+	}
+	for _, s := range in.Talk {
+		fmt.Fprintf(&b, "- %s %s: %s\n", s.TS.Local().Format("Jan 2 15:04:05"), s.Who, s.Text)
+	}
+	return b.String()
 }
 
 func truncateBytes(s string, n int, closeFence bool) string {

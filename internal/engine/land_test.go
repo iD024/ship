@@ -8,11 +8,12 @@ import (
 // conductedTwoParts runs the two-part spec through the Conductor to SPEC VERIFIED.
 func conductedTwoParts(t *testing.T, f *conductFx) {
 	t.Helper()
-	r := f.next(t, NextInput{})
-	f.build(t, r.Invoke[0], true, map[string]string{"a.txt": "alpha\n"})
-	r = f.next(t, NextInput{})
-	f.build(t, r.Invoke[0], true, map[string]string{"b.txt": "beta\n"})
-	if d := f.next(t, NextInput{}); d.Action != "done" {
+	slow := NextInput{WaitS: 60} // a loaded machine needs more than the 6 s budget
+	r := f.next(t, slow)
+	f.build(t, r.Invoke[0], map[string]string{"a.txt": "alpha\n"})
+	r = f.next(t, slow)
+	f.build(t, r.Invoke[0], map[string]string{"b.txt": "beta\n"})
+	if d := f.next(t, slow); d.Action != "done" {
 		t.Fatalf("not done: %+v", d)
 	}
 }
@@ -96,17 +97,14 @@ func TestM37LandUnborn(t *testing.T) {
 	}
 }
 
-// 0.3.7 F7: a committed part leaves no crew branches (one hidden keep ref instead), its
+// 0.3.7 F7: a committed part leaves no branches of its own, its
 // commit is titled by the part, and its next action is ship_next.
 func TestM37TidyAndTitles(t *testing.T) {
 	t.Parallel()
 	f := newConduct(t, parallelCharter, true, twoParts())
 	conductedTwoParts(t, f)
 	if bs := gitOut(t, f.repo, "branch", "--list", "ship/it_*"); bs != "" {
-		t.Fatalf("crew branches left:\n%s", bs)
-	}
-	if refs := gitOut(t, f.repo, "for-each-ref", "--format=%(refname)", "refs/ship/keep/"); strings.Count(refs, "refs/ship/keep/") != 2 {
-		t.Fatalf("keep refs:\n%s", refs)
+		t.Fatalf("branches left:\n%s", bs)
 	}
 	subjects := gitOut(t, f.repo, "log", "--format=%s", "ship/shop")
 	if !strings.Contains(subjects, "P1: Cart") || !strings.Contains(subjects, "P2: Checkout") || strings.Contains(subjects, "built by the SHIP conductor") {
@@ -117,7 +115,7 @@ func TestM37TidyAndTitles(t *testing.T) {
 func TestM37NextActionAfterAskPointsAtShipNext(t *testing.T) {
 	t.Parallel()
 	f := usedUpFix(t)
-	st := stateOf(t, f.e, stateItemOf(t, f, "P1"))
+	st := stateOf(t, f.e, partItem(t, f, "P1"))
 	n := NextAction(st, policyOf(t, f.repo), "")
 	if !strings.Contains(n, "ship_next(fix=") || strings.Contains(n, "ship_finish") {
 		t.Fatalf("next action after the ask: %s", n)

@@ -2,7 +2,7 @@
 Recorded criteria.
 Build it yourself with this brief:
 How to build (SHIP builder brief)
-Before you write: read the code the task touches. The packet lists callers; your change must reach every caller, test and fixture it breaks.
+Before you write: read the code the task touches. If the task lists callers, your change must reach every caller, test and fixture it breaks.
 Take the first option that fully works:
 1. Not needed for a criterion? Don't build it. Name it under skipped.
 2. Already in this codebase (helper, component, pattern)? Use it the way nearby code does.
@@ -16,7 +16,6 @@ Take the first option that fully works:
 - A known shortcut gets a comment: `shortcut: <limit>, <when to upgrade>`.
 Never cut: validation at trust boundaries, error handling that prevents data loss, security, accessibility, anything a criterion needs.
 Tests: test behaviour through the public interface. Expected values come from the criterion or a worked example, never recomputed the way the code does. A mock returns only what the real dependency can return. Never prove behaviour by searching source text (a CSS rule, a function name): run it.
-Report: put what you skipped and any risk in the report's fields. No other prose.
 Next: Write a failing test for AC1 (Add(2,3) == 5) and run `go test -run TestAdd ./...` with ship_run(purpose=red, criterion=AC1).
 == status
 SHIP item <ITEM> — debug / routine — active

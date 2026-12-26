@@ -83,13 +83,11 @@ func Timeline(in *Input) []Row {
 		b.add(l)
 	}
 	b.flushNoise()
-	b.flushWrites()
 	return b.rows
 }
 
 // dropEchoes removes the calls.jsonl lines (Synth "calls") that only repeat a line rebuilt
-// from the item's events a moment away (the Builder's ship_write is also a task_write
-// event). A failed call stays: its failure is the news.
+// from the item's events a moment away. A failed call stays: its failure is the news.
 func dropEchoes(lines []Line) []Line {
 	var out []Line
 	for i, l := range lines {
@@ -173,16 +171,11 @@ type builder struct {
 	noiseN     int
 	noiseLines []Line
 
-	// task_write lines of the packet being collapsed
-	wr      *Row
-	wrN     int
-	wrKey   string
 	lastTS  time.Time
 	lastSet bool
 }
 
 func (b *builder) emit(r Row) {
-	b.flushWrites()
 	if b.noiseN > 0 && !b.noiseFirst.TS.IsZero() && r.TS.Sub(b.noiseFirst.TS) < 30*time.Second && r.TS.Sub(b.noiseFirst.TS) >= 0 {
 		// counted into this row
 		r.Text += "   [" + b.noiseSummary() + "]"
@@ -196,8 +189,12 @@ func (b *builder) emit(r Row) {
 func (b *builder) push(r Row) {
 	if b.lastSet && !r.TS.IsZero() {
 		if gap := r.TS.Sub(b.lastTS); gap > GapAfter && b.itemOpenAt(b.lastTS) {
+			why := "with no SHIP call"
+			if b.in.waitedForOwner(b.lastTS, r.TS) {
+				why = "waiting for you"
+			}
 			b.rows = append(b.rows, Row{TS: b.lastTS, Role: "host", Warn: false,
-				Text: fmt.Sprintf("⏸ %s with no SHIP call", minutes(gap))})
+				Text: fmt.Sprintf("⏸ %s %s", minutes(gap), why)})
 		}
 	}
 	if !r.TS.IsZero() {
@@ -282,23 +279,6 @@ func countName(k string, n int) string {
 	return k
 }
 
-func (b *builder) flushWrites() {
-	if b.wr == nil {
-		return
-	}
-	r := *b.wr
-	r.Text = fmt.Sprintf("%s wrote %d file%s", r.Text, b.wrN, plural(b.wrN))
-	b.wr, b.wrN, b.wrKey = nil, 0, ""
-	b.push(r)
-}
-
-func plural(n int) string {
-	if n == 1 {
-		return ""
-	}
-	return "s"
-}
-
 func minutes(d time.Duration) string {
 	m := int(d.Round(time.Minute) / time.Minute)
 	if m < 1 {
@@ -338,16 +318,9 @@ func roleOf(l Line) string {
 
 // who is the sentence's subject for a Builder or Reviewer line.
 func (b *builder) who(l Line) string {
-	task := l.Task
-	if task == "" && l.Packet != "" {
-		task = b.in.Packets[l.Packet].Task
-	}
 	switch l.Role {
 	case "builder":
-		if task != "" {
-			return "Builder " + task
-		}
-		return "Builder"
+		return strings.TrimSpace("Builder " + l.Task)
 	case "reviewer":
 		return "Reviewer"
 	case "subagent":
@@ -391,19 +364,6 @@ func (b *builder) add(l Line) {
 	case trace.KindCall:
 		if l.Method == "initialize" || l.Method == "tools_list" || l.Method == "tools/list" {
 			b.noiseKey("handshakes", l)
-			return
-		}
-		if l.Tool == "ship_write" && l.Role == "builder" && !l.Error {
-			key := l.Item + "/" + l.Packet
-			if b.wr != nil && b.wrKey == key {
-				b.wrN++
-				b.wr.Lines = append(b.wr.Lines, l)
-				return
-			}
-			b.flushNoise()
-			b.flushWrites()
-			w := who(b, l)
-			b.wr, b.wrN, b.wrKey = &Row{TS: l.TS, Role: role, Item: l.Item, Text: w, Lines: []Line{l}}, 1, key
 			return
 		}
 		row.Text, row.Warn = b.callText(l)
@@ -510,10 +470,8 @@ func (b *builder) callText(l Line) (string, bool) {
 		} else {
 			s = b.subject(l) + "called ship_run" + tail("", l.AnswerFirst)
 		}
-	case "ship_write":
-		s = who(b, l) + " wrote " + orStr(l.Text, "a file")
-	case "ship_start", "ship_finish", "ship_status", "ship_record", "ship_wave", "ship_review", "ship_review_request",
-		"ship_handoff", "ship_search", "ship_edit", "ship_build", "ship_run_wait", "ship_doctor":
+	case "ship_start", "ship_finish", "ship_status", "ship_record", "ship_review", "ship_review_request",
+		"ship_handoff", "ship_search", "ship_run_wait", "ship_doctor":
 		s = b.subject(l) + "called " + tool
 		if l.AnswerFirst != "" {
 			s += " → " + trace.Clip(l.AnswerFirst, 100)
@@ -645,7 +603,6 @@ func (b *builder) runText(l Line) (string, bool) {
 }
 
 func (b *builder) conductText(l Line) (string, bool) {
-	task := orStr(l.Task, b.in.Packets[l.Packet].Task)
 	switch l.Event {
 	case "step":
 		s := "Conductor step " + l.Step + ": " + orStr(l.Action, "?")
@@ -656,56 +613,16 @@ func (b *builder) conductText(l Line) (string, bool) {
 			s += " " + l.Packet
 		}
 		return s, false
-	case "packet":
-		s := fmt.Sprintf("packet %s for %s handed out", orStr(l.Packet, "?"), orStr(task, "a task"))
-		if b.in.Packets[l.Packet].ByLead {
-			s = fmt.Sprintf("%s is the Lead's to build (packet %s)", orStr(task, "a task"), l.Packet)
-		}
-		if l.Attempt > 1 {
-			s += fmt.Sprintf(" (attempt %d", l.Attempt)
-			if l.Reason != "" {
-				s += ", " + l.Reason
-			}
-			s += ")"
-		} else if l.Reason != "" {
-			s += " (" + l.Reason + ")"
-		}
-		if l.Reason == "fix" || strings.HasPrefix(l.Text, "fix:") {
-			fix := strings.TrimSpace(strings.TrimPrefix(l.Text, "fix:"))
-			if fix == "" && b.in.Packets[l.Packet].Fix != "" {
-				fix = b.in.Packets[l.Packet].Fix
-			}
-			if emptyFix(fix) {
-				return s + ": the fix text is empty", true
-			}
-			return s + ": " + trace.Clip(fix, 120), false
-		}
-		return s, false
-	case "no_tools_retry":
-		return fmt.Sprintf("NO TOOLS retry: %s did not call SHIP, invoked again", orStr(task, orStr(l.Packet, "a Builder"))), true
 	case "takeover":
-		return "takeover of " + orStr(l.Task, "a task") + ": " + trace.Clip(l.Text, 140), true
+		return "the Lead builds from here on: " + trace.Clip(l.Text, 140), true
 	case "fix_grant":
 		return "fix granted: " + trace.Clip(l.Text, 140), false
 	case "solo":
-		return "crew stopped, going solo: " + trace.Clip(l.Text, 120), true
-	case "integration_held":
-		return "integration held: Builder work waits for you", true
+		return "the Lead builds the rest: " + trace.Clip(l.Text, 120), true
+	case "ask":
+		return "SHIP asked you: " + trace.Clip(l.Text, 200), false
 	}
 	return strings.TrimSpace("conductor " + l.Event + " " + l.Text), l.Error
-}
-
-// emptyFix: a fix packet whose text says nothing (empty, or only the stock lines).
-func emptyFix(fix string) bool {
-	fix = strings.TrimSpace(fix)
-	if fix == "" {
-		return true
-	}
-	low := strings.ToLower(fix)
-	for _, s := range []string{"fix:", "the review failed", "fix the findings", "address the findings", "see findings"} {
-		low = strings.ReplaceAll(low, s, "")
-	}
-	return strings.TrimSpace(strings.Trim(low, " .:;-")) == ""
 }
 
 func gitText(l Line) (string, bool) {

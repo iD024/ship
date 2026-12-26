@@ -4,8 +4,11 @@ import (
 	"fmt"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/iD024/ship/internal/journey"
 )
 
 // Part is one deliverable: what one build item can finish and prove.
@@ -17,7 +20,7 @@ type Part struct {
 	Accept    []string `json:"accept,omitempty"`
 	DependsOn []string `json:"depends_on,omitempty"`
 	Risk      string   `json:"risk,omitempty"`
-	// 0.3.6: commands the engine runs in the checkout before the part's first wave.
+	// Commands the engine runs in the checkout before the part is built.
 	Setup []SetupCmd `json:"setup,omitempty"`
 	// The part's task plan, written at intake and loaded into the part item.
 	Tasks []Task `json:"tasks,omitempty"`
@@ -33,13 +36,12 @@ type TaskCriterion struct {
 	Covers []int  `json:"covers,omitempty"`
 	// Floor lists the preset floor ids (e.g. "F-tap") this criterion proves.
 	Floor []string `json:"floor,omitempty"`
-	// ExpectRed overrides the RED rule: true makes the Builder record a test RED even for
-	// a command that isn't a test runner; false asks for no RED at all.
+	// ExpectRed overrides the RED rule: true asks for a failing run even for
+	// a command that isn't a test runner; false asks for none at all.
 	ExpectRed *bool `json:"expect_red,omitempty"`
 }
 
-// SetupCmd is a command the engine runs: a part's setup in the checkout, a task's pre and
-// run in its worktree.
+// SetupCmd is a command the engine runs: a part's setup, a task's pre and run.
 type SetupCmd struct {
 	Command  string `json:"command"`
 	Cwd      string `json:"cwd,omitempty"`
@@ -68,11 +70,19 @@ type Task struct {
 	Criteria  []TaskCriterion `json:"criteria,omitempty"`
 	DependsOn []string        `json:"depends_on,omitempty"`
 	Design    []string        `json:"design,omitempty"`
-	// Pre runs in the task's worktree before its Builder starts.
+	// Pre runs before the task is built.
 	Pre []SetupCmd `json:"pre,omitempty"`
 	// Run makes the task's generated files: the engine runs it once the task's
 	// files are written, before its checks.
 	Run []SetupCmd `json:"run,omitempty"`
+}
+
+// Extra is an improvement the spec doesn't ask for, offered with the plan. It is built only
+// when the owner picks it: Lines then names the accept lines that make it, like "P1:11".
+type Extra struct {
+	ID    string   `json:"id"`
+	Text  string   `json:"text"`
+	Lines []string `json:"lines,omitempty"`
 }
 
 // DoneCheck is a check proposed for the charter's done_checks.
@@ -105,9 +115,14 @@ type Plan struct {
 	Gaps   []Gap  `json:"gaps,omitempty"`
 	Manual []int  `json:"manual,omitempty"`
 	Preset string `json:"preset,omitempty"`
-	// Untracked or ignored folders the spec or plan names. Builder worktrees link
-	// them in read-only, like share_dirs, and a change to one voids proof.
+	// What the owner may add to the spec (at most MaxExtras).
+	Extras []Extra `json:"extras,omitempty"`
+	// Untracked or ignored folders the spec or plan names. A change to one
+	// voids proof.
 	Assets []string `json:"assets,omitempty"`
+	// How to open the finished app, and the click-throughs SHIP runs on it in a browser.
+	App      *journey.App      `json:"app,omitempty"`
+	Journeys []journey.Journey `json:"journeys,omitempty"`
 }
 
 // Limits and formats, named so refusals can quote them.
@@ -116,13 +131,14 @@ const (
 	MaxConstraints = 20
 	MaxDoneChecks  = 8
 	MaxGaps        = 30
+	MaxExtras      = 3
 	MaxContextPct  = 25
 	contextMinSize = 80 // lines; a short spec may be mostly context
 )
 
 // Format is the exact shape the engine accepts: what docs/ship/plan.json holds. It is shown
 // once before the plan is written, and with a refusal; the tool schema doesn't describe it.
-const Format = `The file is one JSON object, for example {"parts":[{"id":"P1","title":"Cart","goal":"Add items to a cart","sections":["S3"],"accept":["Items can be added"],"depends_on":[],"risk":"routine","setup":[{"command":"npm ci"}],"tasks":[{"id":"T1","title":"Cart model","writes":["src/cart.ts"],"consumes":[],"produces":["addItem"],"depends_on":[],"design":["Data model"],"pre":[{"command":"npm i zod"}],"run":[{"command":"node scripts/gen.mjs"}],"criteria":[{"id":"AC1","expect":"items can be added","check":"npm test -- cart","covers":[1],"floor":["F-tap"]}]}]}],"context":["S2"],"questions":[{"id":"Q1","text":"Max items?","line":8,"assume":"10","blocks":["P1"]}],"constraints":["Stack: …"],"done_checks":[{"name":"test","command":"npm test"}],"gaps":[{"id":"G1","line":3,"kind":"state","text":"…","recommended":"…","changes_build":false}],"manual":[2]}. Leave out what a part or task doesn't need; a criterion may also set expect_red, a command timeout_s, and both cwd. SHIP runs a task's run commands after its files are written and before its checks: list the command that makes any image or other generated file. manual = the accept lines only a person can judge, numbered from 1 across the parts. Limits: title<=80, goal<=400, accept<=12 lines quoted from the spec, text and assume<=300 (leave assume out to ask the user), constraints<=20 lines of <=200 chars.`
+const Format = `One JSON object, for example {"parts":[{"id":"P1","title":"Cart","goal":"Add items to a cart","sections":["S3"],"accept":["Items can be added"],"depends_on":[],"risk":"routine","setup":[{"command":"npm install"}],"tasks":[{"id":"T1","title":"Cart model","writes":["src/cart.ts"],"consumes":[],"produces":["addItem"],"depends_on":[],"design":["Data model"],"pre":[{"command":"npm i zod"}],"run":[{"command":"node scripts/gen.mjs"}],"criteria":[{"id":"AC1","expect":"items can be added","check":"npm test -- cart","covers":[1],"floor":["F-tap"]}]}]}],"context":["S2"],"questions":[{"id":"Q1","text":"Max items?","line":8,"assume":"10","blocks":["P1"]}],"constraints":["Stack: …"],"done_checks":[{"name":"test","command":"npm test"}],"gaps":[{"id":"G1","line":3,"kind":"state","text":"…","recommended":"…","changes_build":false}],"manual":[2],"app":{"start":"npm start","url":"http://localhost:$PORT"},"journeys":[{"id":"J1","title":"Fill a basket","after":"P1","covers":["P1:1"],"steps":["open /","in \"Aloe Vera\" click \"Add\"","see \"1 item\""]}],"extras":[{"id":"E1","text":"…"}]}. Leave out what isn't needed; a criterion may also set expect_red, a command timeout_s, and both cwd. A task's run = commands between writing and checking: list what generates images or other files. A gap's line is the spec's line, its kind error_path, state, data, platform, contradiction, floor or other; one with changes_build is asked by itself: no question for it. manual = the accept lines only a person can judge, numbered from 1 across the parts. For a web app, journeys are click-throughs SHIP runs in a hidden browser after the part named in after, and after each later part; a line one covers needs no criterion, nor does a task of that part that makes only such lines, and floor names the preset's floor it proves (a flow by keyboard: press Tab, press Enter). Typing replaces a field's text: prove one was emptied with see "X" empty. app opens it: start and url, or static = a folder of built files. Steps: ` + journey.Forms + `. {id} in a text is new on each run. Limits: title<=80, goal<=400, accept<=12 lines quoted from the spec, or as your pick for a question changes them, text and assume<=300 (leave assume out to ask the user), constraints<=20 lines of <=200 chars, 5 journeys of <=10 steps.`
 
 var (
 	rePart    = regexp.MustCompile(`^P[0-9]{1,3}$`)
@@ -141,6 +157,9 @@ func (p *Plan) Normalize() {
 		if p.Parts[i].Risk == "" {
 			p.Parts[i].Risk = "routine"
 		}
+	}
+	for i := range p.Journeys {
+		p.Journeys[i].StartOpen()
 	}
 }
 
@@ -167,7 +186,7 @@ func (p Plan) Question(id string) *Question {
 // Merge upserts parts and questions by id (the first sighting fixes the order) and takes
 // the new context when it has any.
 func Merge(old, add Plan) Plan {
-	out := Plan{Context: old.Context, Constraints: old.Constraints, DoneChecks: old.DoneChecks, Gaps: slices.Clone(old.Gaps), Manual: old.Manual, Preset: old.Preset, Assets: old.Assets}
+	out := Plan{Context: old.Context, Constraints: old.Constraints, DoneChecks: old.DoneChecks, Gaps: slices.Clone(old.Gaps), Manual: old.Manual, Preset: old.Preset, Assets: old.Assets, App: old.App, Journeys: slices.Clone(old.Journeys), Extras: slices.Clone(old.Extras)}
 	for _, p := range old.Parts {
 		out.Parts = append(out.Parts, p)
 	}
@@ -204,12 +223,29 @@ func Merge(old, add Plan) Plan {
 			out.Gaps = append(out.Gaps, g)
 		}
 	}
+	for _, x := range add.Extras {
+		if i := slices.IndexFunc(out.Extras, func(o Extra) bool { return o.ID == x.ID }); i >= 0 {
+			out.Extras[i] = x
+		} else {
+			out.Extras = append(out.Extras, x)
+		}
+	}
 	// The numbers count accept lines across the parts, so a changed part moves them. An empty
 	// list, unlike none, takes every mark back.
 	if add.Manual != nil {
 		out.Manual = add.Manual
 	} else {
 		out.Manual = MoveManual(old, out.Parts)
+	}
+	if add.App != nil {
+		out.App = add.App
+	}
+	for _, j := range add.Journeys {
+		if i := slices.IndexFunc(out.Journeys, func(o journey.Journey) bool { return o.ID == j.ID }); i >= 0 {
+			out.Journeys[i] = j
+		} else {
+			out.Journeys = append(out.Journeys, j)
+		}
 	}
 	if add.Preset != "" {
 		out.Preset = add.Preset
@@ -346,7 +382,7 @@ func Validate(p Plan, o Outline, final bool) []string {
 			add("part %s: risk must be routine, standard or sensitive; got %q", id, x.Risk)
 		}
 		out = append(out, setupProblems(fmt.Sprintf("part %s: setup", id), x.Setup)...)
-		out = append(out, validateTasks(id, x, final, p.manualIn(i, off))...)
+		out = append(out, validateTasks(id, x, final, p.provenElsewhere(i, off))...)
 		off += len(x.Accept)
 	}
 	for _, q := range p.Questions {
@@ -397,6 +433,8 @@ func Validate(p Plan, o Outline, final bool) []string {
 		}
 	}
 	out = append(out, gapProblems(p.Gaps)...)
+	out = append(out, extraProblems(p, final)...)
+	out = append(out, journeyProblems(p, final)...)
 	if !final {
 		return out
 	}
@@ -613,7 +651,7 @@ func Ready(p Plan, status func(partID string) PartState, answered func(qid strin
 
 // validateTasks checks one part's tasks: the shape always, the whole-part rules (at
 // least one task, depends_on, cycles, accept coverage) only when final.
-func validateTasks(pid string, x Part, final bool, manual map[int]bool) []string {
+func validateTasks(pid string, x Part, final bool, elsewhere map[int]bool) []string {
 	var out []string
 	add := func(f string, a ...any) { out = append(out, fmt.Sprintf("part %s: ", pid)+fmt.Sprintf(f, a...)) }
 	seenT, seenC := map[string]bool{}, map[string]bool{}
@@ -636,9 +674,6 @@ func validateTasks(pid string, x Part, final bool, manual map[int]bool) []string
 		}
 		out = append(out, setupProblems(fmt.Sprintf("part %s: task %s: pre", pid, id), t.Pre)...)
 		out = append(out, setupProblems(fmt.Sprintf("part %s: task %s: run", pid, id), t.Run)...)
-		if len(t.Criteria) == 0 {
-			add("task %s: needs at least one criterion {id, expect, check, covers}", id)
-		}
 		for _, c := range t.Criteria {
 			cid := c.ID
 			switch {
@@ -687,7 +722,7 @@ func validateTasks(pid string, x Part, final bool, manual map[int]bool) []string
 		add("task cycle: %s", strings.Join(cyc, " -> "))
 	}
 	for i, a := range x.Accept {
-		if !covered[i+1] && !manual[i+1] {
+		if !covered[i+1] && !elsewhere[i+1] {
 			add("accept line %d is covered by no criterion (covers:[%d]): %q", i+1, i+1, clipRunes(a, 60))
 		}
 	}
@@ -734,16 +769,31 @@ func findTaskCycle(ts []Task) []string {
 	return nil
 }
 
-// PartProblems checks the tasks of part x of p with the whole-part rules; p knows the plan's manual lines.
+// PartProblems checks the tasks of part x of p with the whole-part rules; p knows which lines
+// a person or a journey proves.
 func (p Plan) PartProblems(x Part) []string {
 	off := 0
 	for i := range p.Parts {
 		if p.Parts[i].ID == x.ID {
-			return validateTasks(x.ID, x, true, p.manualIn(i, off))
+			return validateTasks(x.ID, x, true, p.provenElsewhere(i, off))
 		}
 		off += len(p.Parts[i].Accept)
 	}
 	return validateTasks(x.ID, x, true, nil)
+}
+
+// provenElsewhere are the accept lines of part i (from 1) that need no criterion: a person
+// judges them, or a journey covers them.
+func (p Plan) provenElsewhere(i, off int) map[int]bool {
+	m := p.manualIn(i, off)
+	for _, j := range p.Journeys {
+		for _, l := range j.Lines() {
+			if l.Part == p.Parts[i].ID {
+				m[l.N] = true
+			}
+		}
+	}
+	return m
 }
 
 // manualIn maps the plan's manual lines (numbered across the parts) to the 1-based accept
@@ -785,6 +835,37 @@ func gapProblems(gs []Gap) []string {
 		}
 		if g.ChangesBuild && strings.TrimSpace(g.Recommended) == "" {
 			out = append(out, fmt.Sprintf("gap %s: changes_build needs a recommended answer (it becomes the question's assume)", g.ID))
+		}
+	}
+	return out
+}
+
+var reExtra = regexp.MustCompile(`^E[0-9]{1,2}$`)
+
+func extraProblems(p Plan, final bool) []string {
+	var out []string
+	if n := len(p.Extras); n > MaxExtras {
+		out = append(out, fmt.Sprintf("extras has %d entries (at most %d): keep the ones a user misses most", n, MaxExtras))
+	}
+	seen := map[string]bool{}
+	for _, x := range p.Extras {
+		switch {
+		case !reExtra.MatchString(x.ID):
+			out = append(out, fmt.Sprintf("extra id %q: use E1, E2, E3", x.ID))
+		case seen[x.ID]:
+			out = append(out, fmt.Sprintf("extra %s appears twice", x.ID))
+		}
+		seen[x.ID] = true
+		if !between(x.Text, 1, 200) {
+			out = append(out, fmt.Sprintf("extra %s: text must be 1-200 characters", x.ID))
+		}
+		for _, l := range x.Lines {
+			id, n, _ := strings.Cut(l, ":")
+			i, err := strconv.Atoi(n)
+			part := p.Part(id)
+			if err != nil || final && (part == nil || i < 1 || i > len(part.Accept)) {
+				out = append(out, fmt.Sprintf("extra %s: lines names %q, which is no accept line of the plan (part:number, like P1:3)", x.ID, l))
+			}
 		}
 	}
 	return out
@@ -877,4 +958,40 @@ func closure(id string, deps func(string) []string) map[string]bool {
 	}
 	visit(id)
 	return seen
+}
+
+// journeyProblems checks the journeys and the app; what they refer to only when final.
+func journeyProblems(p Plan, final bool) []string {
+	var out []string
+	if p.App != nil {
+		out = p.App.Problems()
+	}
+	if n := len(p.Journeys); n > journey.Max {
+		out = append(out, fmt.Sprintf("%d journeys (at most %d): keep the ones that show the main flows", n, journey.Max))
+	}
+	seen := map[string]bool{}
+	for _, j := range p.Journeys {
+		out = append(out, j.Problems()...)
+		if seen[j.ID] {
+			out = append(out, fmt.Sprintf("journey %s appears twice", j.ID))
+		}
+		seen[j.ID] = true
+		if !final || !rePart.MatchString(j.After) {
+			continue
+		}
+		x := p.Part(j.After)
+		if x == nil {
+			out = append(out, fmt.Sprintf("journey %s: after %s, which is not a part", j.ID, j.After))
+			continue
+		}
+		for _, l := range j.Lines() {
+			if l.Part == x.ID && (l.N < 1 || l.N > len(x.Accept)) {
+				out = append(out, fmt.Sprintf("journey %s: covers %s:%d, but the part has %d accept lines (from 1)", j.ID, l.Part, l.N, len(x.Accept)))
+			}
+		}
+	}
+	if final && len(p.Journeys) > 0 && p.App == nil {
+		out = append(out, `journeys need app, which says how to open it: {"start":"npm start","url":"http://localhost:$PORT"}, or {"static":"dist"}`)
+	}
+	return out
 }

@@ -3,7 +3,6 @@ package diagnose
 import (
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/iD024/ship/internal/trace"
 )
@@ -11,63 +10,6 @@ import (
 // The third run on 0.3.10 was fine, but its diagnosis counted what the Lead built itself as
 // Builder tasks, called one ordinary acceptance a sign of a wrong rule, and said that a
 // Builder "started its SHIP server (no start line was found)".
-
-func leadTurns(in *Input, from, n int) {
-	for i := 0; i < n; i++ {
-		in.Lines = append(in.Lines, Line{Line: trace.Line{TS: at310(from).Add(time.Duration(i) * time.Second), Kind: "meter", Event: "turn", Role: "lead"}})
-	}
-}
-
-func TestM310LeadBuiltTasksAreNotBuilderTasks(t *testing.T) {
-	in := &Input{Now: at310(60), Items: []Item{{ID: "it_6", Part: "P6", Role: "part", Created: at310(0), Updated: at310(10)}},
-		Packets: map[string]Packet{"tk_8": {ID: "tk_8", Item: "it_6", Task: "T8", ByLead: true, Created: at310(0)}, "tk_9": {ID: "tk_9", Item: "it_6", Task: "T8", ByLead: true, Created: at310(1)}}}
-	leadTurns(in, 1, 28)
-	in.Lines = append(in.Lines, Line{Line: trace.Line{TS: at310(0).Add(time.Second), Kind: "call", Method: "initialize", Role: "builder"}})
-	for _, rule := range []int{1, 11} {
-		if fs := findRule(Diagnose(in), rule); len(fs) != 0 {
-			t.Errorf("rule %d on a part the Lead built: %+v", rule, fs)
-		}
-	}
-	// A part with both: only the turns while a Builder had its task count.
-	in.Packets["tk_b"] = Packet{ID: "tk_b", Item: "it_6", Task: "T7", Created: at310(5), Claimed: true}
-	in.Lines = append(in.Lines, Line{Line: trace.Line{TS: at310(7), Kind: "call", Event: "task_reported", Role: "builder", Packet: "tk_b", Item: "it_6"}})
-	if fs := findRule(Diagnose(in), 11); len(fs) != 0 {
-		t.Errorf("the Lead's turns for its own tasks: %+v", fs)
-	}
-	leadTurns(in, 6, 9)
-	f := oneFinding(t, in, 11, "9 Lead turns", "1 Builder task")
-	if strings.Contains(f.What, "28") || strings.Contains(f.What, "37") {
-		t.Errorf("%s", f.What)
-	}
-	for _, r := range Timeline(in) {
-		if strings.Contains(r.Text, "tk_8") && strings.Contains(r.Text, "handed out") {
-			t.Errorf("a Lead's own task is not handed out: %s", r.Text)
-		}
-	}
-}
-
-func TestM310LateServerStartIsFoundOrSaidPlainly(t *testing.T) {
-	in := &Input{Now: at310(60), Packets: map[string]Packet{"tk_4": {ID: "tk_4", Item: "it_3", Task: "T4", Created: at310(0), Claimed: true}}}
-	line := func(sec int, l trace.Line) {
-		l.TS = at310(0).Add(time.Duration(sec) * time.Second)
-		in.Lines = append(in.Lines, Line{Line: l})
-	}
-	line(0, trace.Line{Kind: "conduct", Event: "packet", Role: "lead", Item: "it_3", Packet: "tk_4", Task: "T4"})
-	line(94, trace.Line{Kind: "conduct", Event: "no_tools_retry", Role: "lead", Item: "it_3", Packet: "tk_4", Task: "T4"})
-	line(103, trace.Line{Kind: "call", Method: "tools/call", Tool: "ship_packet", Role: "builder", Item: "it_3", Packet: "tk_4"})
-	f := oneFinding(t, in, 1, "T4", "no start of a Builder's SHIP server", "invoked it again once", "fetched its packet at 18:35:43")
-	if strings.Contains(f.What, "started its SHIP server") {
-		t.Errorf("contradicts itself: %s", f.What)
-	}
-	// Four seconds after the hand-out, as in the run.
-	line(4, trace.Line{Kind: "server", Event: "start", Role: "builder", PID: 9128})
-	line(4, trace.Line{Kind: "call", Method: "initialize", Role: "builder", PID: 9128})
-	line(100, trace.Line{Kind: "server", Event: "start", Role: "builder", PID: 9999}) // after the retry: not this start
-	f = oneFinding(t, in, 1, "4s after the hand-out", "pid=9128")
-	if strings.Contains(f.What+strings.Join(f.Evidence, "\n"), "no start of") || strings.Contains(strings.Join(f.Evidence, "\n"), "9999") {
-		t.Errorf("%s\n%s", f.What, strings.Join(f.Evidence, "\n"))
-	}
-}
 
 func TestM310NormalAcceptIsNoFinding(t *testing.T) {
 	in := &Input{Now: at310(60), Decisions: []Decision{{TS: at310(5), Item: "it_5", Part: "P5", What: "review-accept", Why: "looks good", Chat: true, Proof: "checked against the conversation"}}}

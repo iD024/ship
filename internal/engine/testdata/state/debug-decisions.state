@@ -70,7 +70,6 @@
 .Tasks[0].Criteria[0] = "AC1"
 .Tasks[0].Writes[0]
 .Tasks[0].Writes[0] = "a.txt"
-.CrewPlanned = "true"
 .Effects[ef_01MAJ98PZW24TZQYRSFS]
 .Effects[ef_01MAJ98PZW24TZQYRSFS].ID = "ef_01MAJ98PZW24TZQYRSFS"
 .Effects[ef_01MAJ98PZW24TZQYRSFS].Op = "base"
@@ -112,29 +111,13 @@
 .Crew.Waves[0].Base = "32946ddfca2a3a73b5b1c362b58a50d0f5363cff"
 .Crew.Waves[0].Tasks[0]
 .Crew.Waves[0].Tasks[0] = "T1"
-.Crew.Waves[0].Plan[0]
-.Crew.Waves[0].Plan[0][0]
-.Crew.Waves[0].Plan[0][0] = "T1"
-.Crew.Waves[0].Checkout = "64b3a1a6de53e3bd2965512a4e3388a5f818edef"
-.Crew.Waves[0].Started = 2026-12-23T20:25:16.042993348Z
-.Crew.Waves[0].Seq = "9"
 .Crew.Attempts[0]
 .Crew.Attempts[0].Packet = "tk_01MAJ98Q19KXNDTT789B"
 .Crew.Attempts[0].Task = "T1"
-.Crew.Attempts[0].Attempt = "1"
 .Crew.Attempts[0].Wave = "1"
 .Crew.Attempts[0].From = "32946ddfca2a3a73b5b1c362b58a50d0f5363cff"
 .Crew.Attempts[0].Worktree = "/tmp/TestM310DebugDecisions39569305/002/wt/pr_BFA4E0F55D43E72B/it_01MAJ98PYSYPWBA11RJV/T1"
-.Crew.Attempts[0].Branch = "ship/it_01MAJ98PYSYPWBA11RJV/T1"
-.Crew.Attempts[0].Deadline = 2026-12-23T20:45:16.07355567Z
-.Crew.Attempts[0].Agent = "ship-builder"
-.Crew.Attempts[0].Digest = "2af687fbd4da6dc9a270c761743807d2c0d9257f9696bf6d5f0693dc4dbb05c5"
-.Crew.Attempts[0].Seq = "13"
-.Crew.Attempts[0].Created = 2026-12-23T20:25:16.075550291Z
-.Crew.Attempts[0].Superseded = "the Lead went solo"
-.Crew.Attempts[0].Saved.Packet = "tk_01MAJ98Q19KXNDTT789B"
 .Crew.Solo = "the owner said: just build it yourself"
-.Crew.Keeps = "true"
 .Runs[0]
 .Runs[0].Schema = "ship.evidence/1"
 .Runs[0].ID = "ev_01MAJ98Q197QB9YQSMBN"
@@ -210,8 +193,7 @@
 .PartBuilder.Waves[0]
 .PartBuilder.Waves[0].Tasks[0]
 .PartBuilder.Waves[0].Tasks[0] = "T1"
-.PartBuilder.Waves[0].By = "builders"
-.PartBuilder.Waves[0].Why = "team.parallel is on"
 .PartBuilder.Session = "ses_01MAJ98PXD75RS6VJCXQ"
 .PartBuilder.TS = 2026-12-23T20:25:16.10460383Z
-after each of 24 events: a073670ebbc3836a31f9325b0e52676260169c83712d6b71b8a705ca39d1fbe7
+.ReworkSeq = "20"
+after each of 24 events: c1ef8c2d915ca800fd6e55590719574bc58e881157cfaf4cf5700f97d7a45742

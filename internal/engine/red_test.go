@@ -22,43 +22,6 @@ func TestM39CriterionClass(t *testing.T) {
 	}
 }
 
-// 0.3.9 A3: checks that aren't tests get an engine-run RED; a Builder needs none.
-func TestM39CheckRedByEngine(t *testing.T) {
-	t.Parallel()
-	p1 := obj{"id": "P1", "title": "Files", "goal": "Add files", "sections": []string{"S3"}, "accept": []string{"Items can be added"},
-		"tasks": []obj{ptask("T1", "Files", []string{"a.txt", "ready.txt"},
-			ac("AC1", "test -f a.txt", 1),
-			ac("AC2", "test -f ready.txt || ! test -f never.txt", 1))}}
-	f := newConduct(t, parallelCharter, true, []obj{p1})
-	r := f.next(t, NextInput{})
-	txt, err := f.b.BuilderPacket(ctx, reTk.FindString(r.Invoke[0].Message))
-	if err != nil || !strings.Contains(txt, "AC2 already passes: it can't prove this task") || strings.Contains(txt, "AC1 already passes") {
-		t.Fatalf("packet: %v\n%s", err, txt)
-	}
-	if !strings.Contains(txt, "SHIP already ran this check before your work") {
-		t.Fatalf("AC1 should say the engine ran it:\n%s", txt)
-	}
-	f.build(t, r.Invoke[0], false, map[string]string{"a.txt": "alpha\n", "ready.txt": "ok\n"})
-	d := f.next(t, NextInput{})
-	if d.Action != "done" {
-		t.Fatalf("a Builder with no RED runs must be accepted: %+v", d)
-	}
-	st := stateOf(t, f.e, stateItemOf(t, f, "P1"))
-	var weak, red int
-	for _, c := range st.Criteria {
-		s := statusOf(st, c, "", nil)
-		if s.weak != nil {
-			weak++
-		}
-		if s.red != nil {
-			red++
-		}
-	}
-	if weak != 1 || red != 1 {
-		t.Fatalf("want AC1 RED and AC2 weak, got red %d weak %d", red, weak)
-	}
-}
-
 // A spec part never needs the owner to waive a failing-test run. SHIP
 // records it when the test comes first, derives it when the code is already there, and
 // calls a check that passes either way weak proof.
@@ -105,7 +68,7 @@ func TestM310LeadTaskWithCodeAndTestAtOnceDerivesItsRed(t *testing.T) {
 	write(t, f.repo, "cart/cart.go", cartCode)
 	write(t, f.repo, "cart/cart_test.go", cartTest)
 	d := f.next(t, NextInput{Done: "T1"})
-	if d.Action != "done" || !strings.Contains(d.Report, "SPEC VERIFIED") || !strings.Contains(d.Report, "derived") {
+	if d.Action != "done" || !strings.Contains(d.Report, "SPEC VERIFIED") {
 		t.Fatalf("%+v", d)
 	}
 	st := noWaivers(t, f)
@@ -123,22 +86,22 @@ func TestM310LeadTaskWithCodeAndTestAtOnceDerivesItsRed(t *testing.T) {
 	}
 }
 
-// The task text asks for the test first and says how SHIP records its failure.
-func TestM310LeadTaskTextAsksForTheTestFirst(t *testing.T) {
+// The task text asks for the test first and for no call that shows it failing: SHIP runs
+// the test without the part's code by itself. A failing run the Lead records still counts.
+func TestM40LeadTaskTextNeedsNoFailingRun(t *testing.T) {
 	t.Parallel()
 	f := newConductWith(t, partsCharter, false, cartPart(), goModule)
 	r := f.next(t, NextInput{})
-	item := partItem(t, f, "P1")
-	if strings.Contains(r.Do, "ignore") && !strings.Contains(r.Do, "never follow") || strings.Contains(r.Do, "ship_report") || strings.Contains(r.Do, "Worktree:") {
-		t.Fatalf("a Lead's task is not a Builder's packet:\n%s", r.Do)
+	if strings.Contains(r.Do, "ship_report") || strings.Contains(r.Do, "Worktree:") || strings.Contains(r.Do, "purpose=red") {
+		t.Fatalf("the Lead's task:\n%s", r.Do)
 	}
-	i, j, k := strings.Index(r.Do, "test for AC1"), strings.Index(r.Do, "purpose=red"), strings.Index(r.Do, "write the code")
-	if i < 0 || j < i || k < j || !strings.Contains(r.Do, item) || !strings.Contains(r.Do, "done=\"T1\"") {
-		t.Fatalf("steps in order (%d %d %d):\n%s", i, j, k, r.Do)
+	i, j := strings.Index(r.Do, "test for AC1"), strings.Index(r.Do, "write the code")
+	if i < 0 || j < i || !strings.Contains(r.Next, "done=\"T1\"") {
+		t.Fatalf("steps in order (%d %d):\n%s", i, j, r.Do)
 	}
 	write(t, f.repo, "cart/cart.go", cartStub)
 	write(t, f.repo, "cart/cart_test.go", cartTest)
-	out, err := f.e.RunCriteria(ctx, item, "red")
+	out, err := f.e.RunCriteria(ctx, partItem(t, f, "P1"), "red")
 	if err != nil || !strings.Contains(out, "Every criterion that needs one has a valid RED") {
 		t.Fatalf("%v\n%s", err, out)
 	}
@@ -148,6 +111,17 @@ func TestM310LeadTaskTextAsksForTheTestFirst(t *testing.T) {
 		t.Fatalf("a recorded RED needs no note: %+v", d)
 	}
 	noWaivers(t, f)
+}
+
+// A strict charter has no derived failing run, so there the Lead still records it.
+func TestM40StrictLeadTaskAsksForTheFailingRun(t *testing.T) {
+	t.Parallel()
+	f := newConductWith(t, strings.Replace(partsCharter, "{", `{"integrity":"strict",`, 1), false, cartPart(), goModule)
+	r := f.next(t, NextInput{})
+	i, j, k := strings.Index(r.Do, "test for AC1"), strings.Index(r.Do, "purpose=red"), strings.Index(r.Do, "write the code")
+	if i < 0 || j < i || k < j || !strings.Contains(r.Do, partItem(t, f, "P1")) {
+		t.Fatalf("steps in order (%d %d %d):\n%s", i, j, k, r.Do)
+	}
 }
 
 // ship_run(criterion=all) covers the tasks handed out so far, not tests nobody wrote yet.
@@ -231,36 +205,6 @@ func TestM310StrictCharterKeepsTheHardGate(t *testing.T) {
 	r, _, err := f.e.Finish(ctx, FinishInput{Item: item, Summary: "built", Disclosures: "none"})
 	if err != nil || !strings.Contains(strings.Join(r.Missing, "\n"), "AC1 has no valid RED") {
 		t.Fatalf("%v %+v", err, r)
-	}
-}
-
-// A Builder that wrote test and code together isn't sent round again for the RED.
-func TestM310BuilderReportDerivesTheRed(t *testing.T) {
-	t.Parallel()
-	f := newConductWith(t, parallelCharter, true, cartPart(), goModule)
-	r := f.next(t, NextInput{})
-	f.build(t, r.Invoke[0], false, map[string]string{"cart/cart.go": cartCode, "cart/cart_test.go": cartTest})
-	d := f.next(t, NextInput{})
-	if d.Action != "done" || !strings.Contains(d.Report, "derived") {
-		t.Fatalf("%+v", d)
-	}
-	noWaivers(t, f)
-}
-
-// A task whose files a Builder already half wrote has no honest "before" in the checkout.
-func TestM310NoBaseRunOnATaskAlreadyStarted(t *testing.T) {
-	t.Parallel()
-	f := newConduct(t, parallelCharter, true, twoParts()[:1])
-	r := f.next(t, NextInput{})
-	pk := reTk.FindString(r.Invoke[0].Message)
-	f.b.BuilderPacket(ctx, pk)
-	if _, err := f.b.BuilderWrite(ctx, pk, "a.txt", "alpha\n"); err != nil {
-		t.Fatal(err)
-	}
-	f.next(t, NextInput{Solo: "you do it"})
-	d := f.next(t, NextInput{Done: "T1"})
-	if d.Action != "done" || strings.Contains(d.Report, "Weak proof") {
-		t.Fatalf("%+v", d)
 	}
 }
 

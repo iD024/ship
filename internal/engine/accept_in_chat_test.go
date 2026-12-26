@@ -40,10 +40,10 @@ func (f *heldFx) said(words string, at time.Time) {
 }
 
 // hook fires the PreToolUse hook the host sends before the Lead's call.
-func (f *heldFx) hook(t *testing.T, root, last, words string, transcript bool) string {
+func (f *heldFx) hook(t *testing.T, ref, root, last, words string, transcript bool) string {
 	t.Helper()
 	in := tool(f.conv, root, "call_mcp_tool", map[string]any{"ServerName": "ship", "ToolName": "ship_record",
-		"Arguments": map[string]any{"item": f.p2, "kind": "decision", "source": "user_chat", "ref": "review-accept", "text": words}}, f.repo)
+		"Arguments": map[string]any{"item": f.p2, "kind": "decision", "source": "user_chat", "ref": ref, "text": words}}, f.repo)
 	in["lastUserInput"] = last
 	if transcript {
 		var b strings.Builder
@@ -112,7 +112,7 @@ func TestM310AcceptInChatChecksTheConversation(t *testing.T) {
 	}
 	f.said("yes", time.Now().Add(-time.Hour))
 	f.said("yes", time.Now().Add(2*time.Second)) // the same word again, now as the answer
-	f.hook(t, f.conv, "yes", "yes", true)
+	f.hook(t, "review-accept", f.conv, "yes", "yes", true)
 	f.accepted(t, "yes", "checked against the conversation")
 	if _, err := owner(f.e).CommitSpec(ctx, f.repo, "docs/shop.md", false); err != nil {
 		t.Fatal(err)
@@ -126,24 +126,24 @@ func TestM310AcceptInChatRefusals(t *testing.T) {
 	f.refused(t, f.e, "yes, build it", "before") // the plan's yes, no hook to ask
 
 	f.said("fine by me", time.Now().Add(-time.Hour))
-	f.hook(t, f.conv, "fine by me", "fine by me", true)
-	f.refused(t, f.e, "fine by me", "before READY FOR REVIEW")
+	f.hook(t, "review-accept", f.conv, "fine by me", "fine by me", true)
+	f.refused(t, f.e, "fine by me", "before SHIP showed")
 
 	f.said("no, rename it first", time.Now().Add(2*time.Second))
-	f.hook(t, f.conv, "no, rename it first", "accept P2", true)
+	f.hook(t, "review-accept", f.conv, "no, rename it first", "accept P2", true)
 	f.refused(t, f.e, "accept P2", "no such message")
 
-	f.hook(t, f.conv, "no, rename it first", "accept P2", false) // no transcript: the hook's own copy
+	f.hook(t, "review-accept", f.conv, "no, rename it first", "accept P2", false) // no transcript: the hook's own copy
 	f.refused(t, f.e, "accept P2", "last message")
 
 	f.said("accept P2", time.Now().Add(3*time.Second))
-	if d := f.hook(t, "the-lead", "accept P2", "accept P2", true); d != "deny" {
+	if d := f.hook(t, "review-accept", "the-lead", "accept P2", "accept P2", true); d != "deny" {
 		t.Fatalf("a subagent's call: %s", d)
 	}
 	f.refused(t, f.e, "accept P2", "subagent")
 
 	// Another process is stopped by the item's lease already; the same session is not.
-	for _, actor := range []string{ActorBuilder, ActorReviewer} {
+	for _, actor := range []string{ActorReviewer} {
 		other := New(f.e.Home, actor)
 		other.Session = f.e.Session
 		f.refused(t, other, "accept P2", "Lead")
@@ -157,7 +157,7 @@ func TestM310AcceptInChatRefusals(t *testing.T) {
 	}
 
 	write(t, f.repo, "b.txt", "beta\nmore\n")
-	f.hook(t, f.conv, "accept P2", "accept P2", true)
+	f.hook(t, "review-accept", f.conv, "accept P2", "accept P2", true)
 	f.refused(t, f.e, "accept P2", "changed since")
 }
 
@@ -167,7 +167,7 @@ func TestM310AcceptInChatWithoutAHook(t *testing.T) {
 	f, _ := held(t)
 	f.accepted(t, "ok, take P2", "passed on by the agent, not checked")
 	f, _ = held(t)
-	f.hook(t, f.conv, "ok, take P2", "ok, take P2", false)
+	f.hook(t, "review-accept", f.conv, "ok, take P2", "ok, take P2", false)
 	f.accepted(t, "ok, take P2", "the user's last message")
 }
 
@@ -225,7 +225,7 @@ func TestM310ConductorAsksForTheAcceptAndGoesOn(t *testing.T) {
 	parts[0]["risk"] = "sensitive"
 	f := newConduct(t, `{"schema":"ship.charter/1","preset":"none","team":{"parallel":"on"},"done_checks":[],"review":"on"}`, true, parts)
 	r := f.next(t, NextInput{})
-	f.build(t, r.Invoke[0], true, map[string]string{"a.txt": "alpha\n"})
+	f.build(t, r.Invoke[0], map[string]string{"a.txt": "alpha\n"})
 	r = f.next(t, NextInput{})
 	pk := rePacketRef.FindString(r.Invoke[0].Message)
 	if _, err := New(f.e.Home, ActorReviewer).ReviewPacketText(ctx, pk); err != nil {
@@ -250,7 +250,7 @@ func TestM310ConductorAsksForTheAcceptAndGoesOn(t *testing.T) {
 	if r = f.next(t, NextInput{}); r.Action != "invoke" || r.Step == ask.Step {
 		t.Fatalf("P2 should start: %+v", r)
 	}
-	f.build(t, r.Invoke[0], true, map[string]string{"b.txt": "beta\n"})
+	f.build(t, r.Invoke[0], map[string]string{"b.txt": "beta\n"})
 	r = f.next(t, NextInput{})
 	if r.Action == "invoke" { // P2 has its own review
 		if _, err := New(f.e.Home, ActorReviewer).Report(ctx, ReportInput{Packet: rePacketRef.FindString(r.Invoke[0].Message), Verdict: "pass", Summary: "ok"}); err != nil {

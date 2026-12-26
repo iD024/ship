@@ -10,34 +10,6 @@ import (
 	"github.com/iD024/ship/internal/spec"
 )
 
-func TestM36LineCheckWordLists(t *testing.T) {
-	t.Parallel()
-	for _, l := range []string{"When the user taps add the cart shows the item", "If the card is declined the page displays an error", "Given an empty cart checkout is rejected, it returns 400"} {
-		if !lineTrigger.MatchString(l) || !lineResult.MatchString(l) {
-			t.Errorf("%q should have a trigger and a result", l)
-		}
-	}
-	for _, l := range []string{"Items can be added", "The cart shows items", "When the user taps add"} {
-		if lineTrigger.MatchString(l) && lineResult.MatchString(l) {
-			t.Errorf("%q should miss a trigger or a result", l)
-		}
-	}
-	for _, v := range []string{"shows", "displays", "returns", "saves", "stores", "creates", "sends", "opens", "exits", "prints", "writes", "rejects", "navigates", "contains", "is", "are", "has"} {
-		if !lineResult.MatchString("x " + v + " y") {
-			t.Errorf("verb %q missing", v)
-		}
-	}
-	p := spec.Plan{Parts: []spec.Part{{ID: "P1", Accept: []string{"When it runs it prints ok", "When it runs it prints ok too", "no trigger"}, Tasks: []spec.Task{{ID: "T1", Criteria: []spec.TaskCriterion{
-		{ID: "A", Check: "true", Covers: []int{1}}, {ID: "B", Check: "  ", Covers: []int{2}}, {ID: "C", Check: "true", Covers: []int{3}}}}}}}}
-	var got []bool
-	for _, l := range acceptLines(p) {
-		got = append(got, l.Testable)
-	}
-	if len(got) != 3 || !got[0] || got[1] || got[2] {
-		t.Fatalf("testable needs trigger, result and a criterion with a check: %v", got)
-	}
-}
-
 // intakeWith records parts (with tasks) on a fresh intake of the no-marker shop spec.
 func intakeWith(t *testing.T, e *Engine, repo string, parts []obj) string {
 	t.Helper()
@@ -103,10 +75,16 @@ func TestM36GapsBecomeQuestionsOrAssumptions(t *testing.T) {
 		t.Fatalf("design file:\n%s", data)
 	}
 	part, briefing := startPartItem(t, e, repo)
-	if !strings.Contains(briefing, "Assumed by SHIP G2 (line 2): Empty cart -> show a hint") {
-		t.Fatalf("briefing:\n%s", briefing)
+	if strings.Contains(briefing, "Assumed by SHIP") || strings.Contains(briefing, "Criteria:") || !strings.Contains(briefing, "read nothing for it") {
+		t.Fatalf("a Builder builds this part: its Lead needs no copy of the task file:\n%s", briefing)
 	}
-	h, _ := e.open(part, false, false)
+	h, _ := e.open(part, true, false)
+	if err := h.leadTakesPart(whySoloPart); err != nil {
+		t.Fatal(err)
+	}
+	if s := e.partSection(h.st); !strings.Contains(s, "Assumed by SHIP G2 (line 2): Empty cart -> show a hint") {
+		t.Fatalf("a Lead that builds it needs them:\n%s", s)
+	}
 	if c, _, _ := h.packetSpecContext(Task{ID: "T1"}); !strings.Contains(strings.Join(c, "\n"), "Assumed by SHIP: G2 (line 2): Empty cart -> show a hint") {
 		t.Fatalf("packet constraints: %v", c)
 	}
@@ -145,15 +123,30 @@ func TestM36HealthLineAndRewrites(t *testing.T) {
 		t.Fatal(err)
 	}
 	out := finishPlanText(t, e, item)
-	want := "Spec health: 1 of 2 lines testable · 3 gaps (1 asked, 2 assumed) · preset none"
-	if !strings.Contains(out, want) {
-		t.Fatalf("want %q in:\n%s", want, out)
+	if strings.Contains(out, "rewrite") || strings.Contains(out, "testable") {
+		t.Fatalf("a gap's line is the spec's, so it says nothing about an acceptance line:\n%s", out)
 	}
-	if !strings.Contains(out, `L2 "Items can be listed": not testable as written; suggested rewrite: When the user lists items, the page shows them in order`) {
-		t.Fatalf("rewrite shown next to the line:\n%s", out)
+}
+
+func TestOwnerReadsHowLinesAreProvenBeforeTheYes(t *testing.T) {
+	t.Parallel()
+	p := spec.Plan{Parts: []spec.Part{{ID: "P1", Accept: []string{"The list is kept", "The page looks tidy on a phone.", "It feels calm"}}}, Manual: []int{1}}
+	want := "0 of 3 acceptance lines are proven by a check; for your eyes: P1 #1: The list is kept; P1 #2: The page looks tidy on a phone.; P1 #3: It feels calm."
+	if got := healthLine(p); got != want {
+		t.Fatalf("got  %s\nwant %s", got, want)
 	}
-	if got := healthLine(spec.Plan{Preset: "flutter-app", Parts: []spec.Part{{Accept: []string{"x"}}}}); got != "Spec health: 0 of 1 lines testable · 0 gaps (0 asked, 0 assumed) · preset flutter-app (4 floor checks)" {
+	p = spec.Plan{Parts: []spec.Part{{ID: "P1", Accept: []string{"The list is kept"}}}}
+	if got := setupOffer(&State{SpecPlan: p, Root: t.TempDir()}); !strings.Contains(got, `"1 of 1 acceptance lines are proven by a check."`) {
 		t.Fatal(got)
+	}
+}
+
+func TestGapKindTheLeadShortened(t *testing.T) {
+	t.Parallel()
+	for in, want := range map[string]string{"error": "error_path", "data_storage": "data", "scope": "other", "": "other"} {
+		if got, _, _ := gapKindFor(in); got != want {
+			t.Errorf("%q: %s, want %s", in, got, want)
+		}
 	}
 }
 

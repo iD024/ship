@@ -5,6 +5,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -130,21 +131,16 @@ func WaitingOn(in *diagnose.Input) string {
 			return fmt.Sprintf("%s running %s", cmd, since(now, l.TS))
 		}
 	}
-	// a packet handed out and not reported
-	reported := map[string]bool{}
-	for _, l := range in.Lines {
-		if l.Kind == "call" && (l.Tool == "ship_report" || l.Event == "task_reported") && l.Packet != "" {
-			reported[l.Packet] = true
-		}
-	}
-	for i := len(in.Lines) - 1; i >= 0; i-- {
-		l := in.Lines[i]
-		if l.Kind == "conduct" && l.Event == "packet" && l.Packet != "" && !reported[l.Packet] {
-			task := l.Task
-			if task == "" {
-				task = in.Packets[l.Packet].Task
+	for _, l := range slices.Backward(in.Lines) {
+		if l.Kind == "conduct" && l.Event == "step" {
+			if l.Action == "invoke" {
+				who := "the Reviewer"
+				if strings.HasPrefix(l.Packet, "handout:") {
+					who = "the Builder"
+				}
+				return fmt.Sprintf("waiting on %s for %s", who, since(now, l.TS))
 			}
-			return fmt.Sprintf("waiting on Builder %s for %s", task, since(now, l.TS))
+			break
 		}
 	}
 	for i := len(in.Lines) - 1; i >= 0; i-- {

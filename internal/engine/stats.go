@@ -207,15 +207,17 @@ func (e *Engine) Stats(item string) (string, error) {
 		b.WriteString("SHIP tool calls: not counted (the item predates 0.2.5's call counter); estimates from the log follow.\n")
 	}
 	purposes := map[string]int{}
-	ran := st.allRan()
-	for _, r := range ran {
+	for _, r := range st.Runs {
+		if r.Reused != "" {
+			continue
+		}
 		p := r.Purpose
 		if p == "" {
 			p = "check"
 		}
 		purposes[p]++
 	}
-	fmt.Fprintf(&b, "Commands run: %d: %s.\n", len(ran), countList(purposes))
+	fmt.Fprintf(&b, "Commands run: %d: %s.\n", st.ran(), countList(purposes))
 	rec := map[string]int{}
 	for _, k := range []string{"criteria", "plan", "step", "decision", "blocker", "unblocked", "lesson", "dead_end", "note", "mode", "design", "finding_resolved"} {
 		if kinds[k] > 0 {
@@ -282,7 +284,6 @@ func (e *Engine) Stats(item string) (string, error) {
 		fmt.Fprintf(&b, "Review budget: %s used (a narrow delta round counts half).\n", roundFigure(used, st.reviewLimit()))
 	}
 	b.WriteString(changeStats(st))
-	b.WriteString(crewStats(st, calls))
 	b.WriteString(e.meterStats(pid, st, total))
 	return b.String(), nil
 }

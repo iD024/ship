@@ -215,8 +215,6 @@
 .SpecFiles.Plan.SHA = "6c6ea242a3605eb7f4fe5d9ff1cda240ee015b6b8170033fc674bd33c6762788"
 .SpecSetup.NoAgents = "SHIP isn't connected to Antigravity on this machine (the owner can run `ship connect antigravity`)"
 .SpecReady.NoAgents = "SHIP isn't connected to Antigravity on this machine (the owner can run `ship connect antigravity`)"
-.SpecReady.Session = "ses_01MAJ98EXWE6WANW56BN"
-.SpecReady.TS = 2026-12-23T20:25:07.854737869Z
 .SpecEditSeq = "8"
 .Run = "it_01MAJ98EY5XYR0ESBY9A"
-after each of 14 events: 5c64cd35ae10b1cd5b592639043f4ebb67226fddae88a5ece46357f4ada42571
+after each of 14 events: 463fb5ad701f8478579824d76782644e481fefe592e35cfc43bcd4ea408df607

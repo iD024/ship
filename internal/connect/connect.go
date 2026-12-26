@@ -626,6 +626,13 @@ func Undo(home string) ([]string, error) {
 	if !exists {
 		return nil, errors.New("no connect manifest: nothing to undo")
 	}
+	claude, err := LoadClaude(home)
+	if err != nil {
+		return nil, err
+	}
+	if claude != nil { // it runs this binary too, and keeps the ship command
+		delete(man.Created, claude.Pinned)
+	}
 	plan, err := man.undoPlan()
 	if err != nil {
 		return nil, err
@@ -647,7 +654,12 @@ func Undo(home string) ([]string, error) {
 	if err := fsx.MkdirPrivate(man.BackupDir); err != nil {
 		return acts, err
 	}
-	return acts, os.Rename(filepath.Join(home, "connect-manifest.json"), filepath.Join(man.BackupDir, "manifest.undone.json"))
+	if err := os.Rename(filepath.Join(home, "connect-manifest.json"), filepath.Join(man.BackupDir, "manifest.undone.json")); err != nil || claude == nil || man.Link == "" {
+		return acts, err
+	}
+	c := &Claude{Home: home, Link: man.Link}
+	err = c.command(claude)
+	return append(acts, c.acts...), err
 }
 
 func (m *Manifest) undoPlan() ([]step, error) {

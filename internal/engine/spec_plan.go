@@ -11,14 +11,13 @@ import (
 	"os"
 	"path"
 	"path/filepath"
-	"slices"
 	"sort"
 	"strings"
 	"time"
 	"unicode"
 
-	"github.com/iD024/ship/internal/evidence"
 	"github.com/iD024/ship/internal/fsx"
+	"github.com/iD024/ship/internal/journey"
 	"github.com/iD024/ship/internal/spec"
 )
 
@@ -57,23 +56,18 @@ func partTasks(p spec.Part) ([]Task, []Criterion) {
 }
 
 // planProblems is spec.Validate(final) plus, for every part whose tasks are well formed,
-// the error the engine's own layout (the one the part will run) reports.
+// the error the part itself would report.
 func planProblems(ctx context.Context, root string, p spec.Plan, o spec.Outline, notes []Note) []string {
 	probs := spec.Validate(p, o, true)
 	probs = append(probs, setupPlanProblems(root, p)...)
+	probs = append(probs, checkCommandProblems(p)...)
 	probs = append(probs, floorProblems(p, notes)...)
-	var files []string
-	loaded := false
 	for _, x := range p.Parts {
 		if len(x.Tasks) == 0 || len(p.PartProblems(x)) > 0 {
 			continue
 		}
-		if !loaded {
-			files, _ = repoFiles(ctx, root)
-			loaded = true
-		}
 		tasks, crit := partTasks(x)
-		if _, _, err := LayoutPlan(tasks, crit, files, DefaultMaxBuilders); err != nil {
+		if _, err := checkTasks(tasks, append(crit, journeysAfter(p, x.ID)...)); err != nil {
 			probs = append(probs, fmt.Sprintf("part %s: %v", x.ID, err))
 		}
 	}
@@ -136,6 +130,9 @@ func renderDesignFile(st *State) []byte {
 	if as := assumptionLines(st.SpecPlan); len(as) > 0 {
 		out += "\n## Assumed by SHIP\n- " + strings.Join(as, "\n- ") + "\n"
 	}
+	if picked, left := extrasOf(st.SpecPlan); len(picked)+len(left) > 0 {
+		out += "\n## Extras\n" + extraLines("Picked by the owner: ", picked) + extraLines("Offered, not picked: ", left)
+	}
 	return []byte(out)
 }
 
@@ -143,10 +140,13 @@ type planFileJSON struct {
 	Constraints []string         `json:"constraints,omitempty"`
 	DoneChecks  []spec.DoneCheck `json:"done_checks,omitempty"`
 	Parts       []spec.Part      `json:"parts"`
+
+	App      *journey.App      `json:"app,omitempty"`
+	Journeys []journey.Journey `json:"journeys,omitempty"`
 }
 
-// planHash is the hash the plan file is checked against: the engine's task ticks
-// ("- [x]" or "- [ ]") don't count, so a tick is never a hand edit.
+// planHash is the hash the plan file is checked against. Up to 0.3.12 SHIP ticked proven
+// tasks in it ("- [x]" or "- [ ]"), so a tick is never a hand edit.
 func planHash(data []byte) string {
 	lines := strings.Split(string(data), "\n")
 	for i, l := range lines {
@@ -157,8 +157,9 @@ func planHash(data []byte) string {
 	return shaHex([]byte(strings.Join(lines, "\n")))
 }
 
-// renderPlanFile renders the plan file; proven["P1/T1"] ticks a task whose criteria are all proven.
-func renderPlanFile(st *State, designPath string, proven map[string]bool) []byte {
+// renderPlanFile renders the plan file. How far the build is isn't in it: the file is
+// committed before the work, and a later change would be left in the owner's checkout.
+func renderPlanFile(st *State, designPath string) []byte {
 	p := st.SpecPlan
 	var b strings.Builder
 	fmt.Fprintf(&b, "<!-- Written by SHIP from the ledger of intake %s. To change a part that has no item yet, edit the json block at the end: SHIP re-checks it on the next start. -->\n", st.Item)
@@ -197,11 +198,7 @@ func renderPlanFile(st *State, designPath string, proven map[string]bool) []byte
 			b.WriteString("SHIP runs before the part: " + commandList(x.Setup) + "\n")
 		}
 		for _, t := range x.Tasks {
-			tick := " "
-			if proven[x.ID+"/"+t.ID] {
-				tick = "x"
-			}
-			fmt.Fprintf(&b, "\n#### %s %s\n- [%s] Proven\n- Writes: %s\n", t.ID, t.Title, tick, strings.Join(t.Writes, ", "))
+			fmt.Fprintf(&b, "\n#### %s %s\n- Writes: %s\n", t.ID, t.Title, strings.Join(t.Writes, ", "))
 			for _, kv := range []struct {
 				k string
 				v []string
@@ -230,9 +227,32 @@ func renderPlanFile(st *State, designPath string, proven map[string]bool) []byte
 			}
 		}
 	}
-	js, _ := json.MarshalIndent(planFileJSON{Constraints: p.Constraints, DoneChecks: p.DoneChecks, Parts: p.Parts}, "", "  ")
+	writeJourneys(&b, p)
+	js, _ := json.MarshalIndent(planFileJSON{Constraints: p.Constraints, DoneChecks: p.DoneChecks, Parts: p.Parts, App: p.App, Journeys: p.Journeys}, "", "  ")
 	b.WriteString("\n## Machine-readable plan\n\n```json\n" + string(js) + "\n```\n")
 	return []byte(b.String())
+}
+
+// writeJourneys lists the app and the journeys in the plan file.
+func writeJourneys(b *strings.Builder, p spec.Plan) {
+	if p.App == nil || len(p.Journeys) == 0 {
+		return
+	}
+	how := "the folder `" + p.App.Static + "`"
+	if p.App.Start != "" {
+		how = "`" + p.App.Start + "` at " + p.App.URL
+	}
+	fmt.Fprintf(b, "\n## Journeys\nSHIP opens %s in a hidden browser and does these itself. This plan needs SHIP 0.4.0 or newer.\n", how)
+	for _, j := range p.Journeys {
+		fmt.Fprintf(b, "\n### %s %s\nRuns after %s", j.ID, j.Title, j.After)
+		if len(j.Covers) > 0 {
+			b.WriteString("; proves " + strings.Join(j.Covers, ", "))
+		}
+		b.WriteString("\n")
+		for i, s := range j.Steps {
+			fmt.Fprintf(b, "%d. %s\n", i+1, s)
+		}
+	}
 }
 
 func joinInts(ns []int) string {
@@ -259,6 +279,9 @@ func parsePlanFile(data []byte) (planFileJSON, error) {
 	d := json.NewDecoder(strings.NewReader(body[:j]))
 	d.DisallowUnknownFields()
 	if err := d.Decode(&out); err != nil {
+		if strings.Contains(err.Error(), "unknown field") {
+			return out, fmt.Errorf("the json block has something SHIP %s doesn't know (%v): a typo, or the plan comes from a newer SHIP", Version, err)
+		}
 		return out, fmt.Errorf("the json block is not valid: %v", err)
 	}
 	return out, nil
@@ -312,7 +335,7 @@ func (e *Engine) ensureSpecFiles(h *handle) error {
 		return nil
 	}
 	dp, pp := specFilePaths(st.Spec)
-	design, plan := renderDesignFile(st), renderPlanFile(st, dp, nil)
+	design, plan := renderDesignFile(st), renderPlanFile(st, dp)
 	if err := writeProjectFile(st.Root, dp, design); err != nil {
 		return err
 	}
@@ -351,7 +374,7 @@ func (e *Engine) syncPlanFile(ctx context.Context, pid string, v *specView) (*sp
 		return refuse(err.Error())
 	}
 	old := in.SpecPlan
-	np := spec.Plan{Parts: edited.Parts, Context: old.Context, Questions: old.Questions, Constraints: edited.Constraints, DoneChecks: edited.DoneChecks, Gaps: old.Gaps, Manual: spec.MoveManual(old, edited.Parts), Preset: old.Preset}
+	np := spec.Plan{Parts: edited.Parts, Context: old.Context, Questions: old.Questions, Constraints: edited.Constraints, DoneChecks: edited.DoneChecks, Gaps: old.Gaps, Manual: spec.MoveManual(old, edited.Parts), Preset: old.Preset, Assets: old.Assets, App: edited.App, Journeys: edited.Journeys, Extras: old.Extras}
 	np.Normalize()
 	if probs := planProblems(ctx, in.Root, np, in.SpecSrc.outline(), in.Notes); len(probs) > 0 {
 		if len(probs) > 8 {
@@ -365,9 +388,17 @@ func (e *Engine) syncPlanFile(ctx context.Context, pid string, v *specView) (*sp
 			continue
 		}
 		np1 := np.Part(op.ID)
-		if np1 == nil || !sameJSON(op, *np1) {
+		if np1 == nil || !sameJSON(op, withChecksOf(*np1, op)) {
 			return refuse(fmt.Sprintf("part %s already has an item (%s); the edit changes or removes it. Undo that change, or replan: ship_start(project, spec=%s, replan=true)", op.ID, st.Item, v.path))
 		}
+	}
+	names, changed := journeyEdits(old, np, func(part string) bool { return v.parts[part] != nil })
+	checks := v.checkEdits(old, np)
+	if len(checks) > 0 {
+		changed = append(changed, "checks")
+	}
+	if why := v.notAllowed(changed); why != "" {
+		return refuse(why)
 	}
 	release, err := e.begin(in.Item, "ship_start")
 	if err != nil {
@@ -378,8 +409,21 @@ func (e *Engine) syncPlanFile(ctx context.Context, pid string, v *specView) (*sp
 	if err != nil {
 		return v, fmt.Errorf("the plan file %s changed but SHIP can't record it: %v", sf.Plan.Path, err)
 	}
+	if len(checks) > 0 { // first, so that a crash in between leaves the edit to be read again
+		if err := e.newChecks(v, np); err != nil {
+			return v, err
+		}
+	}
 	if !sameJSON(old, np) {
 		if err := h.append("spec", "", np); err != nil {
+			return v, err
+		}
+	}
+	for ref, edits := range map[string][]string{noteNames: names, noteChecks: checks} {
+		if len(edits) == 0 {
+			continue
+		}
+		if err := h.append("note", "", map[string]string{"text": strings.Join(edits, "; "), "source": "engine", "ref": ref}); err != nil {
 			return v, err
 		}
 	}
@@ -394,7 +438,7 @@ func (e *Engine) syncPlanFile(ctx context.Context, pid string, v *specView) (*sp
 func (e *Engine) restorePlanFile(pid string, v *specView) (*specView, error) {
 	in := v.planned
 	dp, pp := in.SpecFiles.Design.Path, in.SpecFiles.Plan.Path
-	data := renderPlanFile(in, dp, e.provenTasks(v))
+	data := renderPlanFile(in, dp)
 	if err := writeProjectFile(in.Root, pp, data); err != nil {
 		return v, nil // best effort: a file that can't be written is not a reason to refuse
 	}
@@ -443,57 +487,6 @@ func taskCount(p spec.Part) string {
 		return "1 task"
 	}
 	return fmt.Sprintf("%d tasks", len(p.Tasks))
-}
-
-// provenTasks maps "P1/T1" to true for each task whose criteria are all proven: every
-// task of a finished part, otherwise those whose criteria's newest run passed.
-func (e *Engine) provenTasks(v *specView) map[string]bool {
-	out := map[string]bool{}
-	if v.planned == nil {
-		return out
-	}
-	for id, st := range v.parts {
-		if st.run() != v.planned.run() {
-			continue
-		}
-		for _, t := range st.Tasks {
-			ok := len(t.Criteria) > 0 || finished(st)
-			for _, cid := range t.Criteria {
-				if finished(st) {
-					break
-				}
-				i := slices.IndexFunc(st.Criteria, func(c Criterion) bool { return c.ID == cid })
-				if i < 0 {
-					ok = false
-					break
-				}
-				stt := statusOf(st, st.Criteria[i], "", nil)
-				ok = ok && stt.err == nil && stt.last != nil && evidence.IsPass(*stt.last)
-			}
-			out[id+"/"+t.ID] = ok
-		}
-	}
-	return out
-}
-
-// tickPlanFile re-renders the plan file with the current ticks. A file the owner edited
-// by hand is left alone (the next start validates it); the ledger needs no event because
-// ticks don't change the plan hash.
-func (e *Engine) tickPlanFile(pid, path string) {
-	v := e.specViewOf(pid, path)
-	in := v.planned
-	if in == nil || in.SpecFiles == nil || in.SpecSrc == nil {
-		return
-	}
-	sf := in.SpecFiles
-	abs := filepath.Join(in.Root, filepath.FromSlash(sf.Plan.Path))
-	cur, err := os.ReadFile(abs)
-	if err != nil || planHash(cur) != sf.Plan.SHA {
-		return
-	}
-	if data := renderPlanFile(in, sf.Design.Path, e.provenTasks(v)); !bytes.Equal(data, cur) {
-		_ = writeProjectFile(in.Root, sf.Plan.Path, data)
-	}
 }
 
 // ---------- lessons per spec ----------

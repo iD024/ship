@@ -2,15 +2,20 @@ package engine
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/iD024/ship/internal/evidence"
 	"github.com/iD024/ship/internal/fsx"
 	"github.com/iD024/ship/internal/ids"
 	"github.com/iD024/ship/internal/policy"
+	"github.com/iD024/ship/internal/runner"
+	"github.com/iD024/ship/internal/secrets"
 	"github.com/iD024/ship/internal/snapshot"
 )
 
@@ -51,28 +56,6 @@ func resultFor(r evidence.Record, criterion, purpose string) evidence.Record {
 // ran is how many commands were really run: a result recorded for one more criterion costs
 // nothing.
 func (s *State) ran() int { return countRan(s.Runs) }
-
-// allRan lists every command run for the item: the gate's and, beside them, the Builders' own.
-// An accepted RED of a Builder is among both.
-func (s *State) allRan() []evidence.Record {
-	var out []evidence.Record
-	seen := map[string]bool{}
-	add := func(runs []evidence.Record) {
-		for _, r := range runs {
-			if r.Reused == "" && !seen[r.ID] {
-				seen[r.ID] = true
-				out = append(out, r)
-			}
-		}
-	}
-	add(s.Runs)
-	if s.Crew != nil {
-		for _, a := range s.Crew.Attempts {
-			add(a.Runs)
-		}
-	}
-	return out
-}
 
 func countRan(runs []evidence.Record) int {
 	n := 0
@@ -121,48 +104,67 @@ func (h *handle) checkOnce(ctx context.Context, dir, rel string, in RunInput, cr
 	return &shared, h.append("run_finished", snap.ID, map[string]any{"evidence": shared.Evidence})
 }
 
-// tailOfRun is the end of a run's stored output, as execute returns it.
-func (h *handle) tailOfRun(r evidence.Record) string {
-	b, err := os.ReadFile(filepath.Join(h.e.projectDir(h.pid), "blobs", filepath.Base(r.OutputBlob)))
-	if err != nil {
+// output is what run r printed, or "" when that isn't stored any more.
+func (e *Engine) output(pid string, r evidence.Record) string {
+	if r.OutputBlob == "" || filepath.Base(r.OutputBlob) != r.OutputBlob {
 		return ""
 	}
-	return tailOf(string(b), 4096)
+	b, _ := os.ReadFile(filepath.Join(e.projectDir(pid), "blobs", r.OutputBlob))
+	return string(b)
 }
 
-// onceIn runs criteria in one worktree: a command that several of them share runs once for
-// the same files. The zero value is ready to use.
-type onceIn map[string]onceRun
-
-type onceRun struct {
-	rec  evidence.Record
-	tail string
+// tailOfRun is the end of a run's stored output, as execute returns it.
+func (h *handle) tailOfRun(r evidence.Record) string {
+	return tailOf(h.e.output(h.pid, r), 4096)
 }
 
-func (o onceIn) run(ctx context.Context, e *Engine, charter policy.Charter, pid, root, item string, c Criterion, purpose string) (evidence.Record, string, error) {
-	key, err := worktreeKey(ctx, e, charter, root, c, purpose)
+// runCriterionIn runs criterion c's check in the tree at root under the charter's budgets and
+// returns its evidence record, unsigned by any event, and the redacted output tail;
+// timeoutS > 0 replaces the default timeout.
+func runCriterionIn(ctx context.Context, e *Engine, charter policy.Charter, pid, root, item string, c Criterion, purpose string, timeoutS int) (evidence.Record, string, error) {
+	dir, rel, err := within(root, c.Cwd)
 	if err != nil {
 		return evidence.Record{}, "", err
 	}
-	if r, ok := o[key]; ok {
-		return resultFor(r.rec, c.ID, purpose), r.tail, nil
+	tmp := e.tmpDir()
+	if err := fsx.MkdirPrivate(tmp); err != nil {
+		return evidence.Record{}, "", err
 	}
-	rec, tail, err := runCriterionIn(ctx, e, charter, pid, root, item, c, purpose)
-	if err == nil {
-		o[key] = onceRun{rec, tail}
-	}
-	return rec, tail, err
-}
-
-// worktreeKey names a check on the files of the tree at root as they are now.
-func worktreeKey(ctx context.Context, e *Engine, charter policy.Charter, root string, c Criterion, purpose string) (string, error) {
-	_, rel, err := within(root, c.Cwd)
+	before, err := snapshot.Compute(ctx, root, charter.ExtraInputs, charter.Scratch, tmp)
 	if err != nil {
-		return "", err
+		return evidence.Record{}, "", err
 	}
-	if err := fsx.MkdirPrivate(e.tmpDir()); err != nil {
-		return "", err
+	bud := charter.Budgets
+	if bud.DefaultTimeoutS == 0 {
+		bud = policy.DefaultBudgets
 	}
-	snap, err := snapshot.Compute(ctx, root, charter.ExtraInputs, charter.Scratch, e.tmpDir())
-	return strings.Join([]string{evidence.CommandKey(c.Check, rel), snap.ID, purpose}, " "), err
+	raw := filepath.Join(tmp, ids.New("run")+".log")
+	defer os.Remove(raw)
+	timeout := min(bud.DefaultTimeoutS, bud.MaxTimeoutS)
+	if timeoutS > 0 {
+		timeout = min(timeoutS, bud.MaxTimeoutS)
+	}
+	res := runner.Run(ctx, runner.Spec{Command: c.Check, Dir: dir, OutputPath: raw, Timeout: time.Duration(timeout) * time.Second,
+		Idle: time.Duration(bud.IdleTimeoutS) * time.Second, MaxOutput: int64(max(bud.MaxOutputMB, 1)) << 20})
+	data, _ := os.ReadFile(raw)
+	text := secrets.Redact(string(data))
+	tests := evidence.ParseTests(c.Check, text, res.Exit)
+	verdict := evidence.Classify(string(res.Outcome), res.Exit, tests)
+	// The output is kept like any run's: finish checks the cited output's digest.
+	sum := sha256.Sum256([]byte(text))
+	blob := hex.EncodeToString(sum[:])
+	blobDir := filepath.Join(e.projectDir(pid), "blobs")
+	if err := fsx.MkdirPrivate(blobDir); err != nil {
+		return evidence.Record{}, "", err
+	}
+	if err := fsx.WriteFileAtomic(filepath.Join(blobDir, blob), []byte(text), 0o600); err != nil {
+		verdict, blob = evidence.Error, ""
+	}
+	tail := tailOf(text, 4096)
+	env := snapshot.EnvFor(c.Check, dir, os.Environ(), charter.EnvKeys)
+	rec := evidence.Record{Schema: evidence.Schema, ID: ids.New("ev"), Item: item, Command: c.Check, CommandKey: evidence.CommandKey(c.Check, rel), Cwd: rel,
+		Snapshot: before.ID, Tree: before.Tree, Env: env.ID, Purpose: purpose, Criterion: c.ID, Exit: res.Exit, Verdict: verdict, Tests: tests,
+		Started: e.Now().UTC().Add(-res.Duration), DurationMs: res.Duration.Milliseconds(), OutputBlob: blob, OutputBytes: res.OutputBytes, Survivors: res.Survivors, Source: "engine"}
+	rec.Signature = evidence.Signature(verdict, tests, tail)
+	return rec, tail, nil
 }

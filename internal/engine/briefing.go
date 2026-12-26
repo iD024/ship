@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -46,8 +47,8 @@ const LedgerLine = "Ledger: everything in this item is recorded in a ledger and 
 
 // ledgerLine is LedgerLine for items that get a Reviewer; a routine or read-only item
 // gets no Reviewer, so its line says only what is true.
-func ledgerLine(s *State) string {
-	if s.Risk == "routine" || s.Mode == "answer" {
+func ledgerLine(s *State, c policy.Charter) string {
+	if s.Risk == "routine" || s.Mode == "answer" || reviewOffLine(s.Mode, s.Risk, c) != "" {
 		return "Ledger: everything in this item is recorded in a ledger, and ship_finish checks it against fresh proof."
 	}
 	return LedgerLine
@@ -135,6 +136,23 @@ func skillsFor(s *State, candidates []string) []string {
 	return names
 }
 
+// skills are the skill files to load for the item now. A part's task text has the rules for
+// screens, so a Lead that hands it to a Builder needs none, and SHIP checks the pages of a
+// plan with journeys itself.
+func (h *handle) skills() []string {
+	names := skillsFor(h.st, h.st.Map)
+	if h.st.SpecRole != "part" || len(names) == 0 {
+		return names
+	}
+	if h.whoBuilds().Who != byLead {
+		return nil
+	}
+	if len(h.partPlan().Journeys) > 0 {
+		names = slices.DeleteFunc(names, func(n string) bool { return n == "web-design-guidelines" })
+	}
+	return names
+}
+
 // skillRoots are the folders Antigravity loads skills from, in precedence order: the
 // workspace, the user's config, then plugins. ~/.gemini/skills is the CLI's folder and
 // is not visible to the App.
@@ -151,7 +169,10 @@ func skillRoots(root string) []string {
 
 // skillPath finds name's SKILL.md as a regular file in a real directory (Antigravity
 // doesn't follow symlinks), or "".
-func skillPath(root, name string) string {
+func (e *Engine) skillPath(root, name string) string {
+	if e.Host == HostClaude {
+		return claudeSkillPath(root, name)
+	}
 	for _, r := range skillRoots(root) {
 		dir := filepath.Join(r, name)
 		di, err := os.Lstat(dir)
@@ -167,19 +188,21 @@ func skillPath(root, name string) string {
 }
 
 // skillsLine is the briefing line naming each needed skill's file.
-func skillsLine(root string, names []string) string {
+func (e *Engine) skillsLine(root string, names []string) string {
 	if len(names) == 0 {
 		return ""
 	}
 	var parts []string
+	only := ""
 	for _, n := range names {
-		if p := skillPath(root, n); p != "" {
+		if p := e.skillPath(root, n); p != "" {
 			parts = append(parts, n+" ("+p+")")
+			only = " Read only these files; don't browse for other skills."
 		} else {
 			parts = append(parts, n+" (not installed: follow its practice yourself)")
 		}
 	}
-	return "Skills for this step: " + strings.Join(parts, "; ") + ". Read only these files; don't browse for other skills."
+	return "Skills for this step: " + strings.Join(parts, "; ") + "." + only
 }
 
 // latestUserDecision is the newest decision recorded from the user's own words.

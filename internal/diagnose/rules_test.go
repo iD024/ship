@@ -13,10 +13,10 @@ import (
 func init() { time.Local = time.UTC } // evidence times in tests are UTC
 
 // loadFixture reads testdata/<name>.jsonl (one Line per row) and the optional sibling
-// <name>.input.json (Items, Packets, Failures, History, done checks, flags) into an Input.
+// <name>.input.json (Items, Failures, History, done checks, flags) into an Input.
 func loadFixture(t *testing.T, name string) *Input {
 	t.Helper()
-	in := &Input{Packets: map[string]Packet{}, Now: time.Date(2026, 12, 19, 12, 0, 0, 0, time.UTC)}
+	in := &Input{Now: time.Date(2026, 12, 19, 12, 0, 0, 0, time.UTC)}
 	if b, err := os.ReadFile(filepath.Join("testdata", name+".input.json")); err == nil {
 		if err := json.Unmarshal(b, in); err != nil {
 			t.Fatalf("%s.input.json: %v", name, err)
@@ -36,9 +36,6 @@ func loadFixture(t *testing.T, name string) *Input {
 		}
 	} else if !os.IsNotExist(err) {
 		t.Fatal(err)
-	}
-	if in.Packets == nil {
-		in.Packets = map[string]Packet{}
 	}
 	return in
 }
@@ -67,18 +64,11 @@ func TestM38Rules(t *testing.T) {
 		want int      // findings of that rule
 		in   []string // text expected in the finding's What+Evidence
 	}{
-		{1, "rule01_pos", 1, []string{"tk_1", "no_tools_retry", "initialize"}},
-		{1, "rule01_neg", 0, nil},
 		{2, "rule02_pos", 1, []string{"pid=100", "stop mcp instance"}},
 		{2, "rule02_neg", 0, nil},
 		{2, "rule02_degraded_pos", 1, []string{"run_1", "abandoned"}},
 		{2, "rule02_degraded_neg", 0, nil},
 		{3, "rule03_pos", 1, []string{"run_1", "4242"}},
-		{4, "rule04_empty_pos", 1, []string{"tk_f", "standard sentences", "project_config_test"}},
-		{4, "rule04_wrongfiles_pos", 1, []string{"may write none", "lib/features/timer/**", "test/core/project_config_test.dart"}},
-		{4, "rule04_neg", 0, nil},
-		{5, "rule05_pos", 2, []string{"lib/main.dart", "lib/a.dart"}},
-		{5, "rule05_neg", 0, nil},
 		{6, "rule06_pos", 1, []string{"active", "done"}},
 		{6, "rule06_verified_after_refusal_pos", 1, []string{"verified", "refused"}},
 		{6, "rule06_neg", 0, nil},
@@ -90,8 +80,6 @@ func TestM38Rules(t *testing.T) {
 		{9, "rule09_neg", 0, nil},
 		{10, "rule10_pos", 2, []string{"21000ms", "/tmp/dump-1.txt", "no SHIP line"}},
 		{10, "rule10_neg", 0, nil},
-		{11, "rule11_pos", 1, []string{"20 lead turns", "P1"}},
-		{11, "rule11_neg", 0, nil},
 		{12, "rule12_pos", 1, []string{"ship_guard"}},
 		{12, "rule12_neg", 0, nil},
 		{13, "rule13_pos", 1, []string{"/tmp/crash-1.txt", "ship_finish"}},
@@ -160,7 +148,7 @@ func TestM38MultiDayWindowShowsDate(t *testing.T) {
 }
 
 func TestM38NeverPanicsOnEmptyInput(t *testing.T) {
-	for _, in := range []*Input{nil, {}, {Lines: []Line{{}}, Packets: map[string]Packet{"x": {}}}} {
+	for _, in := range []*Input{nil, {}, {Lines: []Line{{}}}} {
 		_ = RenderFindings(Diagnose(in), in)
 	}
 }

@@ -164,7 +164,7 @@ func TestM310UnrecordedCommitLostKeepsTheBranch(t *testing.T) {
 			t.Parallel()
 			f := newConduct(t, parallelCharter, true, twoParts())
 			r := f.next(t, NextInput{})
-			f.build(t, r.Invoke[0], true, map[string]string{"a.txt": "alpha\n"})
+			f.build(t, r.Invoke[0], map[string]string{"a.txt": "alpha\n"})
 			r = f.next(t, NextInput{})
 			if c.part == "P1" {
 				_, dir, err := f.e.findItem(partItem(t, f, "P2")) // it hadn't started yet
@@ -175,7 +175,7 @@ func TestM310UnrecordedCommitLostKeepsTheBranch(t *testing.T) {
 					t.Fatal(err)
 				}
 			} else {
-				f.build(t, r.Invoke[0], true, map[string]string{"b.txt": "beta\n"})
+				f.build(t, r.Invoke[0], map[string]string{"b.txt": "beta\n"})
 				f.next(t, NextInput{})
 			}
 			cutAfterEffect(t, f.e, partItem(t, f, c.part), c.cut, "branch_commit")
@@ -190,7 +190,7 @@ func TestM310UnrecordedCommitLostKeepsTheBranch(t *testing.T) {
 				if r.Action != "invoke" {
 					t.Fatalf("P2 should start: %+v", r)
 				}
-				f.build(t, r.Invoke[0], true, map[string]string{"b.txt": "beta\n"})
+				f.build(t, r.Invoke[0], map[string]string{"b.txt": "beta\n"})
 				r = f.next(t, NextInput{})
 			}
 			if r.Action != "done" || !strings.Contains(r.Report, "SPEC VERIFIED") {

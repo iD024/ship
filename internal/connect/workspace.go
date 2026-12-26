@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -19,7 +20,7 @@ import (
 //
 //	DIR/.agents/hooks.json                the ship_guard_m2 hook group (`ship hook <event>`)
 //	DIR/.agents/agents/ship-reviewer.md   the isolated Reviewer subagent
-//	DIR/.agents/agents/ship-builder.md    the Builder subagent of a crew
+//	DIR/.agents/agents/ship-builder.md    the Builder subagent
 //
 // Other hook groups in hooks.json are kept. Every change is journaled in the SHIP store
 // before it happens; --undo removes SHIP's group (keeping later edits to other groups)
@@ -237,10 +238,42 @@ func Workspace(home, root, binary string, roles []Role, dry, undo bool) ([]strin
 			}
 		}
 	}
+	gone, err := m.retire(home, roles, dry)
+	acts = append(acts, gone...)
+	if err != nil {
+		return acts, err
+	}
 	if len(acts) == 0 {
 		acts = append(acts, "already up to date")
 	} else if !dry {
 		acts = append(acts, "these files are part of the repository's working tree: commit them, or list them in .gitignore, before starting SHIP items")
+	}
+	return acts, nil
+}
+
+// retire removes the role files an older version wrote and this one no longer has
+// (ship-builder-lite). One that was edited since stays: it is the owner's.
+func (m *WorkspaceManifest) retire(home string, roles []Role, dry bool) (acts []string, err error) {
+	for _, p := range slices.Sorted(maps.Keys(m.Files)) {
+		name := strings.TrimSuffix(filepath.Base(p), ".md")
+		if filepath.Base(p) == "hooks.json" || slices.ContainsFunc(roles, func(r Role) bool { return r.Name == name }) {
+			continue
+		}
+		cur, err := os.ReadFile(p)
+		if err != nil || !m.wrote(p, cur) {
+			continue
+		}
+		acts = append(acts, "remove "+p+", which this version doesn't use")
+		if dry {
+			continue
+		}
+		if err := os.Remove(p); err != nil {
+			return acts, err
+		}
+		delete(m.Files, p)
+		if err := m.save(home); err != nil {
+			return acts, err
+		}
 	}
 	return acts, nil
 }

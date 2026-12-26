@@ -44,7 +44,17 @@ func refTip(ctx context.Context, root, ref string) (string, error) {
 	return "", fmt.Errorf("%s can't be read: %w", strings.TrimPrefix(ref, "refs/heads/"), err)
 }
 
-var reOid = regexp.MustCompile(`\b[0-9a-f]{40}(?:[0-9a-f]{24})?\b`)
+var (
+	reOid     = regexp.MustCompile(`\b[0-9a-f]{40}(?:[0-9a-f]{24})?\b`)
+	reOidPath = regexp.MustCompile(`\bobjects/([0-9a-f]{2})/([0-9a-f]{38}(?:[0-9a-f]{24})?)\b`)
+)
+
+// oidsIn returns the objects a git message names, by id or (newer git) only by their file.
+func oidsIn(msg string) []string {
+	ids := reOid.FindAllString(reOidPath.ReplaceAllString(msg, "$1$2"), -1)
+	slices.Sort(ids)
+	return slices.Compact(ids)
+}
 
 // unreadable is a git history or tree with damaged or missing objects.
 type unreadable struct {
@@ -64,7 +74,7 @@ func (e *unreadable) Error() string {
 func (e *unreadable) Unwrap() error { return e.Err }
 
 func newUnreadable(what string, err error) *unreadable {
-	return &unreadable{What: what, Oids: slices.Compact(reOid.FindAllString(err.Error(), -1)), Err: err}
+	return &unreadable{What: what, Oids: oidsIn(err.Error()), Err: err}
 }
 
 // missingObjects returns the ids git can't read, by their headers. (With a custom format
@@ -319,7 +329,7 @@ func settle(ctx context.Context, root string, build func() (string, error)) (str
 			return id, nil
 		}
 		moved := false
-		for _, oid := range reOid.FindAllString(errorChain(err), -1) {
+		for _, oid := range oidsIn(errorChain(err)) {
 			moved = setAside(ctx, root, oid) || moved
 		}
 		if !moved {
@@ -359,8 +369,9 @@ func (h *handle) keepTree(ctx context.Context, kind, tree string) {
 // dropTrees removes the hidden refs of items whose work has landed or was given up.
 func dropTrees(ctx context.Context, root string, items ...string) {
 	for _, it := range items {
-		for _, k := range []string{"base", "finish"} {
-			_, _ = gitCmd(ctx, root, "update-ref", "-d", keepRef(it, k))
+		refs, _ := gitCmd(ctx, root, "for-each-ref", "--format=%(refname)", keepRef(it, ""))
+		for _, ref := range strings.Fields(refs) {
+			_, _ = gitCmd(ctx, root, "update-ref", "-d", ref)
 		}
 	}
 }
@@ -505,7 +516,6 @@ func (h *handle) closePart(ctx context.Context) {
 				return err
 			}
 		}
-		h.tidyCrew(ctx)
 		return nil
 	}()
 }
@@ -598,13 +608,13 @@ func (h *handle) specProblems(ctx context.Context, v *specView, plan spec.Plan) 
 }
 
 // landLine says where the finished run is and what the owner's own branch still needs.
-func (h *handle) landLine(ctx context.Context, bc *BranchCommit) string {
+func (h *handle) landLine(ctx context.Context, bc *BranchCommit) (line string, moves bool) {
 	name := cmpOr(h.gitOut(ctx, "symbolic-ref", "--short", "-q", "HEAD"), "Your checkout (no branch)")
 	out := fmt.Sprintf("Committed on branch %s (tip %s).", bc.Branch, shortID(bc.Commit))
 	if _, err := gitCmd(ctx, h.st.Root, "merge-base", "--is-ancestor", bc.Commit, "HEAD"); err == nil {
-		return out + " " + name + " has it already."
+		return out + " " + name + " has it already.", false
 	}
-	return out + fmt.Sprintf(" %s has not moved yet. To take the work into it, the owner runs `ship commit --spec %s` (`--dry-run` shows what it would do): it moves %s to %s when the files match, with no new commits.", name, h.st.Spec, name, bc.Branch)
+	return out + fmt.Sprintf(" %s has not moved yet. Say yes here to move it to %s, with no new commits, or run `ship commit --spec %s` in your own terminal.", name, bc.Branch, h.st.Spec), true
 }
 
 // ---------- the run's branch ----------

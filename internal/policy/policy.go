@@ -44,7 +44,7 @@ type Charter struct {
 	Scratch      []string `json:"scratch"`
 	SecretsAllow []string `json:"secrets_allow,omitempty"`
 	Budgets      Budgets  `json:"budgets"`
-	// Team configures parallel Builders. Absent means the defaults.
+	// Team configures the Builders. Absent means the defaults.
 	Team Team `json:"team,omitzero"`
 	// Review turns the independent Reviewer on or off for standard-risk work.
 	// Absent means off. Sensitive work needs a review (or the owner's waiver) either way,
@@ -54,9 +54,8 @@ type Charter struct {
 	Brief string `json:"brief,omitempty"`
 	// UI lists globs of UI files; a task writing one gets the UI brief.
 	UI []string `json:"ui,omitempty"`
-	// Integrity is "normal" (default) or "strict": strict refuses a Builder report
-	// that changed a test file after its RED (unless Risks names it) and a finish without
-	// disclosures.
+	// Integrity is "normal" (default) or "strict": strict refuses a finish
+	// without disclosures.
 	Integrity string `json:"integrity,omitempty"`
 	// Preset picks the spec health preset: "auto" or absent detects the stack, a
 	// preset name forces it, "none" turns the floor off.
@@ -69,8 +68,6 @@ type Charter struct {
 	} `json:"spec,omitzero"`
 	Conduct struct {
 		FixAttempts *int `json:"fix_attempts,omitempty"` // automatic fix steps per failure point, 0-2, default 1
-		// max_parallel served the headless runner, removed in 0.3.11: accepted and ignored.
-		MaxParallel json.RawMessage `json:"max_parallel,omitempty"`
 	} `json:"conduct,omitzero"`
 }
 
@@ -97,25 +94,14 @@ func (c Charter) BriefOn() bool { return c.Brief != "off" }
 // ReviewOn reports whether standard-risk work needs an independent review to be VERIFIED.
 func (c Charter) ReviewOn() bool { return c.Review == "on" }
 
-// Team configures parallel Builders. Zero values mean the defaults.
+// Team configures the Builders. Zero values mean the defaults. builder_model, max_builders,
+// builder_deadline_min and heartbeat_min of older versions are accepted and ignored.
 type Team struct {
-	Parallel           string   `json:"parallel,omitempty"`      // "auto" (default), "on" or "off" (0.3.6: auto decides per part)
-	BuilderModel       string   `json:"builder_model,omitempty"` // "auto" (default), "inherit" or "flash"
-	MaxBuilders        int      `json:"max_builders,omitempty"`
-	BuilderDeadlineMin int      `json:"builder_deadline_min,omitempty"`
-	HeartbeatMin       int      `json:"heartbeat_min,omitempty"`
-	ShareDirs          []string `json:"share_dirs,omitempty"`
+	Parallel  string   `json:"parallel,omitempty"` // "auto" (default) and "on": a Builder builds each part that it can; "off": the Lead builds
+	ShareDirs []string `json:"share_dirs,omitempty"`
 }
 
-// Team defaults and the hard ceiling on Builders at once.
-const (
-	DefaultMaxBuilders     = 2
-	CeilingMaxBuilders     = 3
-	DefaultBuilderDeadline = 20
-	DefaultHeartbeat       = 10
-)
-
-// DefaultShareDirs are linked into Builder worktrees when they exist in the checkout.
+// DefaultShareDirs are linked into the worktrees SHIP runs tests in, when they exist in the checkout.
 var DefaultShareDirs = []string{"node_modules", ".venv", "venv"}
 
 // ParallelMode is "auto" (the default), "on" or "off".
@@ -126,45 +112,10 @@ func (t Team) ParallelMode() string {
 	return t.Parallel
 }
 
-// BuilderModelMode is "auto" (the default), "inherit" or "flash".
-func (t Team) BuilderModelMode() string {
-	if t.BuilderModel == "" {
-		return "auto"
-	}
-	return t.BuilderModel
-}
-
-// Off reports whether parallel Builders are turned off.
+// Off reports whether Builders are turned off.
 func (t Team) Off() bool { return t.Parallel == "off" }
 
-// Builders is the effective number of Builders at once.
-func (t Team) Builders() int {
-	switch {
-	case t.MaxBuilders <= 0:
-		return DefaultMaxBuilders
-	case t.MaxBuilders > CeilingMaxBuilders:
-		return CeilingMaxBuilders
-	}
-	return t.MaxBuilders
-}
-
-// DeadlineMin is the effective Builder deadline in minutes.
-func (t Team) DeadlineMin() int {
-	if t.BuilderDeadlineMin <= 0 {
-		return DefaultBuilderDeadline
-	}
-	return t.BuilderDeadlineMin
-}
-
-// HeartbeatMinutes is the effective heartbeat in minutes.
-func (t Team) HeartbeatMinutes() int {
-	if t.HeartbeatMin <= 0 {
-		return DefaultHeartbeat
-	}
-	return t.HeartbeatMin
-}
-
-// Shared is the effective list of directories linked into Builder worktrees.
+// Shared is the effective list of directories linked into the worktrees SHIP runs tests in.
 func (t Team) Shared() []string {
 	// 0.3.9: a configured list adds to the defaults; it no longer replaces them.
 	out := slices.Clone(DefaultShareDirs)
@@ -227,9 +178,6 @@ func Parse(b []byte) (Charter, error) {
 		if p := c.Team.Parallel; p != "" && p != "on" && p != "auto" && p != "off" {
 			return c, errors.New(`.ship/charter.json team.parallel must be "on", "auto" or "off"`)
 		}
-		if m := c.Team.BuilderModel; m != "" && m != "auto" && m != "inherit" && m != "flash" {
-			return c, errors.New(`.ship/charter.json team.builder_model must be "auto", "inherit" or "flash"`)
-		}
 		if c.Integrity != "" && c.Integrity != "normal" && c.Integrity != "strict" {
 			return c, errors.New(`.ship/charter.json "integrity" must be "normal" or "strict"`)
 		}
@@ -283,19 +231,16 @@ func (c Charter) RequiresApproval(base Charter) bool {
 		nb.MaxTimeoutS > ob.MaxTimeoutS || nb.IdleTimeoutS > ob.IdleTimeoutS || nb.MaxOutputMB > ob.MaxOutputMB {
 		return true
 	}
-	// More Builders at once, a longer Builder deadline or a slower stall check weakens
-	// the crew's limits. Turning parallel off never does.
 	// Turning the Reviewer off lowers the bar the owner approved.
 	if base.ReviewOn() && !c.ReviewOn() {
 		return true
 	}
-	nt, ot := c.Team, base.Team
-	if c.FixAttempts() > base.FixAttempts() || nt.Builders() > ot.Builders() || nt.DeadlineMin() > ot.DeadlineMin() || nt.HeartbeatMinutes() > ot.HeartbeatMinutes() {
+	if c.FixAttempts() > base.FixAttempts() {
 		return true
 	}
-	// A shared directory is linked from the checkout into every Builder worktree, so a
-	// new one lets Builders' checks reach more of the checkout.
-	if !containsAll(ot.Shared(), nt.Shared()) {
+	// A shared directory is linked from the checkout into the worktrees SHIP runs tests in,
+	// so a new one lets those checks reach more of it.
+	if !containsAll(base.Team.Shared(), c.Team.Shared()) {
 		return true
 	}
 	return !containsAll(c.EnvKeys, base.EnvKeys) || !containsAll(c.ExtraInputs, base.ExtraInputs) ||

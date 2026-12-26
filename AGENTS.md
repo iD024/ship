@@ -26,13 +26,14 @@ go build -o bin/ship ./cmd/ship
 ```
 
 - `go test -race ./...` for concurrency, runner or recovery changes. CI runs it, and also fails on a function nothing reaches and on one that is more complex than today's worst.
-- `python3 scripts/e2e-NAME.py` drives a built binary over MCP and the CLI with scripted agents. NAME is `spec`, `next`, `crew`, `fresh`, `shop`, `debug` or `npm`; each file's first lines say what it covers and how to call it.
+- `python3 scripts/e2e-NAME.py` drives a built binary over MCP and the CLI with scripted agents. `claude` runs the real Claude Code with a scripted model (no sign-in; skipped without `claude`). NAME is also `spec`, `next`, `fresh`, `shop` or `debug`; each file's first lines say what it covers and how to call it.
+- In an agent's own terminal, `ship` refuses the owner's commands. Run the scripts there with `env -u CLAUDECODE -u ANTIGRAVITY_AGENT`.
 - `python3 scripts/compat-check.py OLD_BINARY bin/ship` when records, tools or commands change.
 - In WSL, take the `/mnt/...` entries out of `PATH` first; looking up commands on the Windows drive can make tests hang.
 
 Tests and scripts use temporary homes and stores. A build never changes the installed SHIP; only `ship connect` does, and that is the owner's to run. So are pushing, tagging and releasing ([RELEASING](docs/RELEASING.md)).
 
-Scripted agents show that the engine works. They don't show how Antigravity behaves: say which parts of a change still need a run in the App.
+Scripted agents show that the engine works. They don't show how Antigravity or a real model behaves: say which parts of a change still need a run in the App or in Claude Code.
 
 ## Using SHIP on a repository
 

@@ -18,9 +18,7 @@ func spoiled() *Input {
 	return &Input{
 		Now: at310(3000), From: at310(0), To: at310(3000),
 		Items: []Item{
-			{ID: "it_1", Part: "P1", Role: "part", Status: "cancelled", Created: at310(0), Updated: at310(13), Builds: []Build{
-				{TS: at310(0), Task: "T1", By: "lead"}, {TS: at310(1), Task: "T1", By: "lead", Done: true},
-				{TS: at310(6), Task: "T1", By: "builders", Packet: "tk_1", Ref: "it_1/events.jsonl#60"}}},
+			{ID: "it_1", Part: "P1", Role: "part", Status: "cancelled", Created: at310(0), Updated: at310(13)},
 			{ID: "it_3", Part: "P3", Role: "part", Status: "verified", Finished: true, Commits: true, Commit: "225035a7bb", Committed: at310(15), Created: at310(14), Updated: at310(15)},
 			{ID: "it_4", Part: "P4", Role: "part", Status: "verified", Finished: true, Commits: true, Commit: "38548082aa", Committed: at310(30), Created: at310(20), Updated: at310(30)},
 			{ID: "it_5", Part: "P5", Role: "part", Status: "verified", Finished: true, Commits: true, NoChange: true, Created: at310(31), Updated: at310(32)},
@@ -71,28 +69,10 @@ func TestM310DecisionsRule(t *testing.T) {
 	}
 }
 
-func TestM310WhoBuildsRule(t *testing.T) {
-	oneFinding(t, spoiled(), 15, "P1", "T1", "already built", "tk_1")
-	in := spoiled()
-	in.Items = []Item{{ID: "it_2", Part: "P2", Role: "part", Builds: []Build{ // two tasks, each built once by one kind
-		{TS: at310(1), Task: "T1", By: "lead"}, {TS: at310(2), Task: "T1", By: "lead", Done: true}, {TS: at310(3), Task: "T2", By: "builders", Packet: "tk_2"}, {TS: at310(4), Task: "T2", By: "builders", Packet: "tk_3"}}}}
-	if fs := findRule(Diagnose(in), 15); len(fs) != 0 {
-		t.Fatalf("a part of the Lead's and the Builders' tasks is no change: %+v", fs)
-	}
-	// The owner asked for it: it is in their decisions, not a fault.
-	in.Items[0].Builds = append(in.Items[0].Builds, Build{TS: at310(6), Task: "T2", By: "lead"})
-	in.Decisions = []Decision{{TS: at310(5), Item: "it_2", Part: "P2", What: "go-solo"}}
-	if fs := findRule(Diagnose(in), 15); len(fs) != 0 {
-		t.Fatalf("%+v", fs)
-	}
-}
-
 func TestM310SoloNotHonouredRule(t *testing.T) {
 	oneFinding(t, spoiled(), 16, "2 commands", "P1", "go-solo", "this item has no crew")
 	in := spoiled()
-	in.Decisions = []Decision{{TS: at310(5), Item: "it_1", Part: "P1", What: "go-solo"}} // accepted, and a Builder starts at 6
-	oneFinding(t, in, 16, "tk_1", "go-solo")
-	in.Decisions[0].TS = at310(7)
+	in.Decisions = []Decision{{TS: at310(7), Item: "it_1", Part: "P1", What: "go-solo"}}
 	if fs := findRule(Diagnose(in), 16); len(fs) != 0 {
 		t.Fatalf("honoured: %+v", fs)
 	}
@@ -146,7 +126,7 @@ func TestM310CrashRuleEndsOnOddTimes(t *testing.T) {
 // Lost work and the owner's decisions come before slow calls, whatever their numbers.
 func TestM310NewRulesComeFirst(t *testing.T) {
 	in := spoiled()
-	in.Lines = append(in.Lines, Line{Line: trace.Line{TS: at310(2), Kind: "call", Method: "tools/call", Tool: "ship_next", MS: 60000}})
+	in.Lines = append(in.Lines, Line{Line: trace.Line{TS: at310(2), Kind: "call", Method: "tools/call", Tool: "ship_record", MS: 60000}})
 	fs := Diagnose(in)
 	slow, last := -1, -1
 	for i, f := range fs {
@@ -174,43 +154,23 @@ func TestM310PlannedFailingRunsAreNoFinding(t *testing.T) {
 			in.Lines = append(in.Lines, Line{Line: trace.Line{TS: at310(i), Kind: "run", Event: "end", Item: "it_1", RunID: id, Command: "node --test a.test.js", Purpose: purpose, Error: true}})
 			in.Failures = append(in.Failures, Failure{Item: "it_1", RunID: id, Command: "node --test a.test.js", Criterion: "AC1", Purpose: purpose, Exit: 1, TS: at310(i), Tail: "Error: Cannot find module site/js/other.js"})
 		}
-		in.Packets = map[string]Packet{"tk_2": {ID: "tk_2", Item: "it_1", Task: "T2", Attempt: 2, Reason: "retry", Fix: "The first attempt missed its deadline, start it again with the files as they are.", Writes: []string{"site/js/money.js"}, Created: at310(9)}}
 	}
 	runs("red")
-	for _, rule := range []int{4, 7} {
-		if fs := findRule(Diagnose(in), rule); len(fs) != 0 {
-			t.Errorf("rule %d on planned failing runs: %+v", rule, fs)
-		}
+	if fs := findRule(Diagnose(in), 7); len(fs) != 0 {
+		t.Errorf("planned failing runs: %+v", fs)
 	}
 	runs("green")
-	for _, rule := range []int{4, 7} {
-		if fs := findRule(Diagnose(in), rule); len(fs) == 0 {
-			t.Errorf("rule %d must still see checks that should pass", rule)
-		}
+	if fs := findRule(Diagnose(in), 7); len(fs) == 0 {
+		t.Error("checks that should pass must still be seen")
 	}
 }
 
 func TestM310FailedReportsRule(t *testing.T) {
-	git := "committing your worktree failed: fatal: pathspec ':(exclude)source/photos' is beyond a symbolic link"
 	in := &Input{Now: at310(60), To: at310(60), Reports: []Report{
-		{TS: at310(1), Item: "it_3", Part: "P3", Task: "T3", Packet: "tk_3", Role: "builder", Err: git, Ref: "it_3/events.jsonl#9"},
-		{TS: at310(2), Item: "it_3", Part: "P3", Task: "T4", Packet: "tk_4", Role: "builder", Err: git, Later: at310(5)},
-	}}
-	f := oneFinding(t, in, 20, "T3", "T4", "beyond a symbolic link", "it_3/events.jsonl#9", "went through at", "say continue")
-	if !strings.Contains(f.What, "2 reports") || !strings.Contains(f.What, git) {
-		t.Fatalf("%s", f.What)
-	}
-	// The work was refused: the Builder's to fix, and only worth a word if that never happened.
-	in.Reports = []Report{
-		{TS: at310(1), Item: "it_3", Part: "P3", Task: "T3", Packet: "tk_3", Role: "builder", Err: "AC1 has no GREEN", Refused: true, Later: at310(3)},
-		{TS: at310(2), Item: "it_3", Part: "P3", Packet: "rv_1", Role: "reviewer", Err: "finding 1: no quote", Later: at310(4)},
-	}
+		{TS: at310(2), Item: "it_3", Part: "P3", Packet: "pk_1", Err: "finding 1: no quote", Later: at310(4)}}}
 	if fs := findRule(Diagnose(in), 20); len(fs) != 0 {
-		t.Fatalf("put right by the subagent itself: %+v", fs)
+		t.Fatalf("put right by the Reviewer itself: %+v", fs)
 	}
-	in.Reports[0].Later, in.Reports[1].Later = time.Time{}, time.Time{}
-	fs := findRule(Diagnose(in), 20)
-	if len(fs) != 2 || !strings.Contains(fs[0].What+fs[1].What, "finding 1: no quote") || !strings.Contains(fs[0].What+fs[1].What, "AC1 has no GREEN") {
-		t.Fatalf("%+v", fs)
-	}
+	in.Reports[0].Later = time.Time{}
+	oneFinding(t, in, 20, "finding 1: no quote", "P3", "pk_1", "failed once")
 }

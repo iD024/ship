@@ -119,10 +119,7 @@ func (s *Server) tracePanic(tool string, raw json.RawMessage, r any) {
 }
 
 func (s *Server) roleName() string {
-	switch {
-	case s.builder():
-		return "builder"
-	case s.reviewer():
+	if s.reviewer() {
 		return "reviewer"
 	}
 	return "lead"

@@ -232,34 +232,29 @@ func (e *Engine) create(ctx context.Context, in StartInput, root, pid string, cr
 	loaded := ""
 	if in.meta != nil && in.meta.role == "part" {
 		loaded = e.loadPartTasks(ctx, h)
-		if err := h.setBuilder(ctx); err != nil {
+		if err := h.setBuilder(); err != nil {
 			return "", err
 		}
 	}
 	h.writeHandoff()
-	extra := []string{ledgerLine(h.st)}
+	extra := []string{ledgerLine(h.st, h.charter)}
 	if len(created) > 0 {
 		extra = append(extra, fmt.Sprintf("Created %s (first SHIP use in this repo). Tell the user; they may want to commit them and edit done_checks.", strings.Join(created, ", ")))
 	}
-	if line := skillsLine(root, h.st.Skills); line != "" {
+	if line := e.skillsLine(root, h.skills()); line != "" {
 		extra = append(extra, line)
 	}
-	if mapText != "" {
+	if mapText != "" && !h.st.oneBuilder() {
 		extra = append(extra, mapText)
 	}
 	if others := e.recentOpen(ctx, pid, item, in.Request); others != "" {
 		extra = append(extra, others)
 	}
-	if line := reviewOffLine(in.Mode, h.charter); line != "" {
+	if line := reviewOffLine(in.Mode, in.Risk, h.charter); line != "" {
 		extra = append(extra, line)
 	}
 	if pin := e.ReviewerPinNote(root); pin != "" && in.Risk != "routine" {
 		extra = append(extra, pin)
-	}
-	if in.meta != nil && in.meta.role == "part" && loaded == "" {
-		if line := partCrewLine(root, h.charter); line != "" {
-			extra = append(extra, line)
-		}
 	}
 	if in.meta != nil {
 		extra = append(extra, in.meta.extra...)
@@ -271,7 +266,7 @@ func (e *Engine) create(ctx context.Context, in StartInput, root, pid string, cr
 	if loaded != "" {
 		extra = append(extra, loaded)
 	}
-	return e.briefing(h.st, h.charter, snap.ID, extra) + h.warning(), nil
+	return RenderBriefing(h.st, h.charter, snap.ID, extra) + h.warning(), nil
 }
 
 func openLog(dir, item string, e *Engine) (*recordLog, error) {
@@ -296,7 +291,7 @@ func (e *Engine) resume(ctx context.Context, item string, takeover bool) (string
 	}
 	if Terminal(h.st.Status) {
 		h.writeHandoff()
-		return e.briefing(h.st, h.charter, "", []string{"This item is finished (" + h.st.Status + "). Start a new item for new work."}) + h.warning(), nil
+		return RenderBriefing(h.st, h.charter, "", []string{"This item is finished (" + h.st.Status + "). Start a new item for new work."}) + h.warning(), nil
 	}
 	// 0.3.10: what a crash damaged is repaired before anything is compared with it.
 	var extra []string
@@ -317,7 +312,7 @@ func (e *Engine) resume(ctx context.Context, item string, takeover bool) (string
 	} else if said != "" {
 		extra = append(extra, "Tell the owner: "+said)
 	}
-	if said, err := h.takeOldCrew(ctx); err != nil {
+	if said, err := h.takeCrew(ctx); err != nil {
 		return "", err
 	} else if said != "" {
 		extra = append(extra, said)
@@ -366,7 +361,7 @@ func (e *Engine) resume(ctx context.Context, item string, takeover bool) (string
 	if err := h.append("reconciled", snap.ID, rec); err != nil {
 		return "", err
 	}
-	if line := skillsLine(h.st.Root, skillsFor(h.st, h.st.Map)); line != "" {
+	if line := e.skillsLine(h.st.Root, h.skills()); line != "" {
 		extra = append(extra, line)
 	}
 	extra = append(extra, e.specExtras(h.st)...)
@@ -376,7 +371,7 @@ func (e *Engine) resume(ctx context.Context, item string, takeover bool) (string
 	if loaded := e.loadPartTasks(ctx, h); loaded != "" {
 		extra = append(extra, loaded)
 	}
-	return e.briefing(h.st, h.charter, snap.ID, extra) + h.warning(), nil
+	return RenderBriefing(h.st, h.charter, snap.ID, extra) + h.warning(), nil
 }
 
 // ---------- run ----------
@@ -616,7 +611,8 @@ func (h *handle) changedApproachAfter(seq int) bool {
 
 // sameFailureStreak counts trailing attempts of the same command that failed with one
 // signature. Runs of it for different criteria on the same files are one attempt:
-// criteria that share a command each need their own run of it.
+// criteria that share a command each need their own run of it. New work of a Builder starts
+// the count again.
 func sameFailureStreak(s *State, key string) (int, string) {
 	streak, sig := 0, ""
 	var last evidence.Record
@@ -626,7 +622,7 @@ func sameFailureStreak(s *State, key string) (int, string) {
 		if r.CommandKey != key || r.Derived != "" || r.Reused != "" {
 			continue
 		}
-		if r.Verdict == evidence.Pass || r.Signature == "" {
+		if r.Verdict == evidence.Pass || r.Signature == "" || s.RunSeq[r.ID] < s.ReworkSeq {
 			break
 		}
 		if sig == "" {
@@ -703,19 +699,24 @@ func (h *handle) execute(ctx context.Context, cmd, dir, rel string, in RunInput,
 	var startErr error
 	runCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	res := runner.Run(runCtx, runner.Spec{Command: cmd, Dir: dir, Env: env, OutputPath: rawPath, Timeout: timeout, Idle: idle,
-		MaxOutput: int64(b.MaxOutputMB) << 20,
-		OnStart: func(pid, pgid int) {
-			startErr = h.append("run_started", before.ID, OpenRun{RunID: runID, Command: cmd, Purpose: in.Purpose, PID: pid, PGID: pgid, PIDStart: fsx.ProcStart(pid),
-				ServerPID: os.Getpid(), ServerStart: fsx.ProcStart(os.Getpid())})
-			if startErr != nil {
-				cancel()
-				return
-			}
-			if onStart != nil {
-				onStart(runID)
-			}
-		}})
+	started := func(pid, pgid int) {
+		startErr = h.append("run_started", before.ID, OpenRun{RunID: runID, Command: cmd, Purpose: in.Purpose, PID: pid, PGID: pgid, PIDStart: fsx.ProcStart(pid),
+			ServerPID: os.Getpid(), ServerStart: fsx.ProcStart(os.Getpid())})
+		if startErr != nil {
+			cancel()
+			return
+		}
+		if onStart != nil {
+			onStart(runID)
+		}
+	}
+	var res runner.Result
+	if isJourney(cmd) {
+		res = h.runJourney(runCtx, cmd, runID, rawPath, started)
+	} else {
+		res = runner.Run(runCtx, runner.Spec{Command: cmd, Dir: dir, Env: env, OutputPath: rawPath, Timeout: timeout, Idle: idle,
+			MaxOutput: int64(b.MaxOutputMB) << 20, OnStart: started})
+	}
 	if startErr != nil {
 		return nil, fmt.Errorf("run aborted: %w", startErr)
 	}
@@ -729,6 +730,9 @@ func (h *handle) execute(ctx context.Context, cmd, dir, rel string, in RunInput,
 
 	tests := evidence.ParseTests(cmd, text, res.Exit)
 	verdict := evidence.Classify(string(res.Outcome), res.Exit, tests)
+	if isJourney(cmd) && verdict == evidence.Fail && res.Exit == journeyExit {
+		verdict = evidence.Unavailable
+	}
 	after, aerr := h.snapshot(ctx)
 	if storageErr != nil {
 		verdict = evidence.Error
@@ -947,6 +951,9 @@ func (e *Engine) finishLocked(ctx context.Context, h *handle, in FinishInput) (*
 	if _, err := h.ensureBase(ctx); err != nil {
 		return nil, "", err
 	}
+	if err := h.syncJourneys(); err != nil {
+		return nil, "", err
+	}
 	snap, err := h.snapshot(ctx)
 	if err != nil {
 		return h.conclude(FinishResult{Missing: []string{"Snapshot failed: " + err.Error()}}, in.Summary)
@@ -1100,7 +1107,7 @@ func (e *Engine) Status(ctx context.Context, item, project string) (string, erro
 				return w, nil
 			}
 		}
-		return e.briefing(h.st, h.charter, snap.ID, e.specExtras(h.st)), nil
+		return RenderBriefing(h.st, h.charter, snap.ID, e.specExtras(h.st)), nil
 	}
 	_, pid, _, err := e.ensureProject(ctx, project, false)
 	if err != nil {
@@ -1189,12 +1196,7 @@ func (e *Engine) Decide(ctx context.Context, item, action, target, reason string
 	if p := decisionProblem(h.st, h.charter, snap.ID, action, target); p != "" || action == "restart" {
 		return "", errors.New(cmpOr(p, "a part restarts from chat: tell the agent"))
 	}
-	var out string
-	if crewDecision(action) {
-		out, err = h.crewDecide(ctx, action, target, reason)
-	} else {
-		out, err = h.decide(snap, action, target, reason)
-	}
+	out, err := h.decide(snap, action, target, reason)
 	if err != nil {
 		return "", err
 	}
@@ -1295,6 +1297,8 @@ func (h *handle) decide(snap snapshot.Snapshot, action, target, reason string) (
 			return "", err
 		}
 		return "Design approved for snapshot " + snap.ID + ". The agent finishes the design step with ship_finish; any later edit needs a new approval.", nil
+	case "go-solo":
+		return h.goSolo()
 	case "cancel":
 		return "Cancelled.", h.append("status", snap.ID, map[string]string{"status": StCancelled, "summary": "cancelled by user: " + reason})
 	case "close-with-exception":
@@ -1306,25 +1310,7 @@ func (h *handle) decide(snap snapshot.Snapshot, action, target, reason string) (
 		}
 		return "Closed with exception.", h.append("status", snap.ID, map[string]string{"status": StException, "summary": reason})
 	}
-	return "", fmt.Errorf("unknown action %q (review-accept, approve-charter, approve-design, dismiss-finding, waive, lower-risk, extend-budget, unblock, cancel, close-with-exception)", action)
-}
-
-// crewDisclosures: what the Builders' current attempts reported skipping or seeing as risks.
-func crewDisclosures(c *Crew) string {
-	var lines []string
-	if c != nil {
-		for _, a := range c.Attempts {
-			if r := a.Report; r != nil && c.Current(a.Task) == a {
-				if r.Skipped != "" {
-					lines = append(lines, a.Task+" skipped: "+r.Skipped)
-				}
-				if r.Risks != "" {
-					lines = append(lines, a.Task+" risks: "+r.Risks)
-				}
-			}
-		}
-	}
-	return strings.Join(lines, "\n")
+	return "", fmt.Errorf("unknown action %q", action)
 }
 
 // recordDisclosures records the Lead's disclosures when given and new.

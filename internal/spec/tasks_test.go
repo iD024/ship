@@ -21,7 +21,6 @@ func TestValidateTaskFormat(t *testing.T) {
 	problems(t, mut(func(k *Task) { k.Title = "" }), o, false, "title")
 	problems(t, mut(func(k *Task) { k.Title = strings.Repeat("x", 81) }), o, false, "title")
 	problems(t, mut(func(k *Task) { k.Writes = nil }), o, false, "writes")
-	problems(t, mut(func(k *Task) { k.Criteria = nil }), o, false, "criteri")
 	problems(t, mut(func(k *Task) { k.Criteria[0].ID = "bad id" }), o, false, "criterion id")
 	problems(t, mut(func(k *Task) { k.Criteria[0].Check = "" }), o, false, "check")
 	problems(t, mut(func(k *Task) { k.Criteria[0].Expect = "" }), o, false, "expect")

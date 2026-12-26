@@ -1,8 +1,6 @@
 package engine
 
 import (
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -27,126 +25,6 @@ func genTask() obj {
 
 func genPart() []obj {
 	return []obj{{"id": "P1", "title": "Assets", "goal": "Make the images", "sections": []string{"S3"}, "accept": []string{"Items can be added"}, "tasks": []obj{genTask()}}}
-}
-
-// builderAt starts P1 and claims its one task as a Builder.
-func (f *conductFx) builderAt(t *testing.T) (packet, text string) {
-	t.Helper()
-	r := f.next(t, NextInput{})
-	if r.Action != "invoke" || len(r.Invoke) != 1 {
-		t.Fatalf("%+v", r)
-	}
-	packet = reTk.FindString(r.Invoke[0].Message)
-	text, err := f.b.BuilderPacket(ctx, packet)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return packet, text
-}
-
-func (f *conductFx) writeAs(t *testing.T, packet, path, content string) {
-	t.Helper()
-	if _, err := f.b.BuilderWrite(ctx, packet, path, content); err != nil {
-		t.Fatal(err)
-	}
-}
-
-func TestM310BuilderTaskWithAGeneratorNeedsNoHelp(t *testing.T) {
-	t.Parallel()
-	f := newConduct(t, parallelCharter, true, genPart())
-	pk, text := f.builderAt(t)
-	if !strings.Contains(text, "SHIP runs for you") || !strings.Contains(text, "`sh tools/gen.sh`") {
-		t.Fatalf("the packet names the commands:\n%s", text)
-	}
-	f.writeAs(t, pk, "tools/gen.sh", genScript)
-	out, err := f.b.BuilderRun(ctx, BuilderRunInput{Packet: pk, Criterion: "all"})
-	if err != nil || strings.Count(out, "GREEN") != 2 || !strings.Contains(out, "sh tools/gen.sh") {
-		t.Fatalf("%v\n%s", err, out)
-	}
-	if _, err := f.b.BuilderReport(ctx, BuilderReportInput{Packet: pk, Summary: "done"}); err != nil {
-		t.Fatal(err)
-	}
-	d := f.next(t, NextInput{})
-	if d.Action != "done" || !strings.Contains(d.Report, "SPEC VERIFIED") {
-		t.Fatalf("%+v", d)
-	}
-	if got := read(t, f.repo, "public/img/1.png"); got != genPNG {
-		t.Fatalf("image in the checkout: %q", got)
-	}
-	names := strings.Join(treeNames(t, f.repo, "ship/shop"), " ")
-	for _, want := range []string{"public/img/1.png", "public/img/3.png", "data/index.json", "tools/gen.sh"} {
-		if !strings.Contains(names, want) {
-			t.Fatalf("the part commit lacks %s: %s", want, names)
-		}
-	}
-	noWaivers(t, f)
-}
-
-// A Builder that reports straight away, or after another edit, still gets its outputs made
-// from the files as they are now.
-func TestM310ReportRunsTheCommandsOnTheFinalFiles(t *testing.T) {
-	t.Parallel()
-	f := newConduct(t, parallelCharter, true, genPart())
-	pk, _ := f.builderAt(t)
-	f.writeAs(t, pk, "tools/gen.sh", genScript)
-	if out, err := f.b.BuilderRun(ctx, BuilderRunInput{Packet: pk, Criterion: "all"}); err != nil || strings.Count(out, "GREEN") != 2 {
-		t.Fatalf("%v\n%s", err, out)
-	}
-	f.writeAs(t, pk, "tools/gen.sh", strings.Replace(genScript, "\"images\":3", "\"images\":3,\"v\":2", 1))
-	if _, err := f.b.BuilderReport(ctx, BuilderReportInput{Packet: pk, Summary: "done"}); err != nil {
-		t.Fatal(err)
-	}
-	if d := f.next(t, NextInput{}); d.Action != "done" {
-		t.Fatalf("%+v", d)
-	}
-	if got := read(t, f.repo, "data/index.json"); !strings.Contains(got, `"v":2`) {
-		t.Fatalf("stale output: %s", got)
-	}
-}
-
-func TestM310AFailingCommandGoesBackToTheBuilder(t *testing.T) {
-	t.Parallel()
-	f := newConduct(t, parallelCharter, true, genPart())
-	pk, _ := f.builderAt(t)
-	f.writeAs(t, pk, "tools/gen.sh", "echo 'boom: no palette'\nexit 3\n")
-	out, err := f.b.BuilderRun(ctx, BuilderRunInput{Packet: pk, Criterion: "all"})
-	if err != nil || !strings.Contains(out, "boom: no palette") || !strings.Contains(out, "sh tools/gen.sh") || strings.Contains(out, "GREEN") || strings.Contains(out, "AC8 `") {
-		t.Fatalf("%v\n%s", err, out)
-	}
-	if _, err := f.b.BuilderReport(ctx, BuilderReportInput{Packet: pk, Summary: "done"}); err == nil || !strings.Contains(err.Error(), "boom: no palette") {
-		t.Fatalf("report: %v", err)
-	}
-	f.writeAs(t, pk, "tools/gen.sh", genScript)
-	if _, err := f.b.BuilderReport(ctx, BuilderReportInput{Packet: pk, Summary: "done"}); err != nil {
-		t.Fatal(err)
-	}
-	if d := f.next(t, NextInput{}); d.Action != "done" {
-		t.Fatalf("%+v", d)
-	}
-}
-
-func TestM310OutputsOutsideTheTasksFilesArePutBack(t *testing.T) {
-	t.Parallel()
-	f := newConduct(t, parallelCharter, true, genPart())
-	before := read(t, f.repo, "check.sh")
-	pk, _ := f.builderAt(t)
-	f.writeAs(t, pk, "tools/gen.sh", genScript+"mkdir -p cache/x\necho x > cache/x/stray.txt\necho '# changed' >> check.sh\nrm lint.sh\n")
-	out, err := f.b.BuilderRun(ctx, BuilderRunInput{Packet: pk, Criterion: "all"})
-	if err != nil || strings.Count(out, "GREEN") != 2 || !strings.Contains(out, "cache/x/stray.txt") || !strings.Contains(out, "check.sh") || !strings.Contains(out, "lint.sh") {
-		t.Fatalf("the Builder is told what was left out: %v\n%s", err, out)
-	}
-	if _, err := f.b.BuilderReport(ctx, BuilderReportInput{Packet: pk, Summary: "done"}); err != nil {
-		t.Fatal(err)
-	}
-	if d := f.next(t, NextInput{}); d.Action != "done" {
-		t.Fatalf("%+v", d)
-	}
-	if _, err := os.Stat(filepath.Join(f.repo, "cache")); err == nil || read(t, f.repo, "check.sh") != before || read(t, f.repo, "lint.sh") == "" {
-		t.Fatal("files outside the task reached the checkout")
-	}
-	if names := strings.Join(treeNames(t, f.repo, "ship/shop"), " "); strings.Contains(names, "stray") {
-		t.Fatalf("committed: %s", names)
-	}
 }
 
 func TestM310LeadTaskRunsItsCommandsInTheCheckout(t *testing.T) {

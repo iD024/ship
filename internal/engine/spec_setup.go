@@ -16,6 +16,7 @@ import (
 	"github.com/iD024/ship/assets"
 	"github.com/iD024/ship/internal/connect"
 	"github.com/iD024/ship/internal/fsx"
+	"github.com/iD024/ship/internal/journey"
 	"github.com/iD024/ship/internal/policy"
 	"github.com/iD024/ship/internal/secrets"
 	"github.com/iD024/ship/internal/snapshot"
@@ -38,6 +39,7 @@ type SpecSetup struct {
 	NoName   bool   `json:"no_name,omitempty"`   // git has no user name and email
 	Agents   string `json:"agents,omitempty"`    // "install", or the older version to update
 	NoAgents string `json:"no_agents,omitempty"` // why Builders can't be used: the Lead builds
+	Browser  string `json:"browser,omitempty"`   // what the plan's journeys lack (journey.Missing)
 }
 
 // SpecReady is the event spec_ready.
@@ -48,8 +50,8 @@ type SpecReady struct {
 	Agents   bool     `json:"agents,omitempty"`
 	NoAgents string   `json:"no_agents,omitempty"`
 
-	Session string    `json:"-"`
-	TS      time.Time `json:"-"`
+	Browser   bool   `json:"browser,omitempty"`    // the browser for the journeys was downloaded
+	NoBrowser string `json:"no_browser,omitempty"` // why not
 }
 
 // setupStop is a setup step that needs the owner before the build can go on.
@@ -59,7 +61,7 @@ func (e *setupStop) Error() string { return e.Text }
 
 // AgentRoles are the subagent files SHIP writes to a project's .agents/agents.
 func AgentRoles() []connect.Role {
-	return []connect.Role{{Name: "ship-reviewer", Tmpl: assets.Reviewer}, {Name: "ship-builder", Tmpl: assets.Builder}, {Name: "ship-builder-lite", Tmpl: assets.BuilderLite}}
+	return []connect.Role{{Name: "ship-reviewer", Tmpl: assets.Reviewer}, {Name: "ship-builder", Tmpl: assets.Builder}}
 }
 
 // ---------- a folder without git ----------
@@ -182,13 +184,16 @@ func commitIdentity(ctx context.Context, root string) []string {
 // agentFiles says what to do about the Builder and Reviewer files: offer is "install" or the
 // version they have now; why is set when Builders can't be used here at all.
 func (e *Engine) agentFiles(root string) (offer, why string) {
-	_, err := os.Stat(builderRolePath(root))
+	_, err := os.Stat(e.rolePath(root, agentBuilder))
 	have := err == nil
 	no := func(s string) (string, string) {
 		if have {
 			return "", "" // the ones there are used as they are
 		}
 		return "", s
+	}
+	if e.Host == HostClaude { // they come with SHIP's own folder there
+		return no("SHIP's folder for Claude Code is incomplete (the owner can run `ship connect claude`)")
 	}
 	bin := connect.PinnedBinary(e.Home)
 	if bin == "" {
@@ -236,10 +241,10 @@ func writesGitignore(s *State) bool {
 // setupOffer is what the one message to the owner also says: what their yes sets up, and
 // what SHIP can't provide.
 func setupOffer(s *State) string {
-	var out []string
+	out := []string{"\"" + healthLine(s.SpecPlan) + "\""}
 	if w := s.SpecSetup; w != nil {
 		var will []string
-		as, later := "", ""
+		as := ""
 		if w.NoName {
 			as = " (as \"SHIP\", because git has no name and email here)"
 		}
@@ -259,15 +264,27 @@ func setupOffer(s *State) string {
 		case "":
 		case "install":
 			will = append(will, "install its Builder and Reviewer agents in .agents/")
-			later = " The Builders and the Reviewer can start only after that, in a new conversation: at the first step that needs one of them SHIP stops, and you open one and send /ship continue."
 		default:
 			will = append(will, "update its Builder and Reviewer agents in .agents/ from "+w.Agents+" to "+Version)
 		}
+		if d := browserDownload(s); d != "" {
+			will = append(will, d)
+		}
 		if len(will) > 0 {
-			out = append(out, "\"After your yes, SHIP will: "+strings.Join(will, "; ")+"."+later+"\"")
+			out = append(out, "\"After your yes, SHIP will: "+strings.Join(will, "; ")+".\"")
 		}
 		if w.NoAgents != "" {
 			out = append(out, "Builders can't be used here: "+w.NoAgents+". The Lead builds the parts itself.")
+		}
+	}
+	if js := s.SpecPlan.Journeys; len(js) > 0 {
+		var names []string
+		for _, j := range js {
+			names = append(names, j.ID+" "+j.Title)
+		}
+		out = append(out, "\"SHIP opens the app in a hidden browser and clicks through it: "+strings.Join(names, "; ")+".\"")
+		if s.SpecSetup != nil && s.SpecSetup.Browser == journey.NoNode {
+			out = append(out, "That needs Node.js and npm, which aren't installed here. Without them the build goes on, and SHIP lists what only a click-through proves for their eyes.")
 		}
 	}
 	if cs := planCommands(s.SpecPlan); len(cs) > 0 {
@@ -280,18 +297,48 @@ func setupOffer(s *State) string {
 	if m := missingCommands(s.SpecPlan); len(m) > 0 {
 		out = append(out, "The plan runs commands this machine doesn't have: "+strings.Join(m, ", ")+". They need to install those, or its checks will fail.")
 	}
-	if w := s.SpecSetup; w == nil || w.NoAgents == "" {
-		if one := oneAtATime(s); len(one) > 0 {
-			out = append(out, "\""+strings.Join(one, ". ")+".\"")
-		}
-	}
 	if r := reviewPlan(s); r != "" {
 		out = append(out, "\""+r+"\"")
 	}
-	if len(out) == 0 {
+	out = append(out, "\"After your yes, the build starts in a new conversation: you open one and send /ship continue.\"")
+	return " Say this in the same message, once: " + strings.Join(out, " ")
+}
+
+// checkBrowser records what the journeys of plan p lack on this machine, so that the offer
+// before the yes and what is done after it are the same.
+func (h *handle) checkBrowser(p spec.Plan) error {
+	if len(p.Journeys) == 0 {
+		return nil
+	}
+	var w SpecSetup
+	if h.st.SpecSetup != nil {
+		w = *h.st.SpecSetup
+	}
+	lacks := journey.Missing(h.e.Home)
+	if w.Browser == lacks {
+		return nil
+	}
+	w.Browser = lacks
+	return h.append("spec_setup", "", w)
+}
+
+// browserDownload is what the yes to a plan with journeys also downloads, or "".
+func browserDownload(s *State) string {
+	if s.SpecSetup == nil {
 		return ""
 	}
-	return " Say this in the same message, once: " + strings.Join(out, " ")
+	what := ""
+	switch s.SpecSetup.Browser {
+	case journey.NoTool:
+		what = "the tool that drives the browser (about 20 MB)"
+	case journey.NoChromium:
+		what = "a small Chromium (about 300 MB)"
+	case journey.NoBoth:
+		what = "a small Chromium and the tool that drives it (about 300 MB)"
+	default:
+		return ""
+	}
+	return "download " + what + " into SHIP's own folder, once and never into this project"
 }
 
 // ---------- commands the plan runs ----------
@@ -315,6 +362,9 @@ func missingCommands(p spec.Plan) []string {
 	}
 	for _, d := range p.DoneChecks {
 		cmds = append(cmds, d.Command)
+	}
+	if p.App != nil {
+		cmds = append(cmds, p.App.Start)
 	}
 	seen := map[string]bool{}
 	var out []string
@@ -478,7 +528,7 @@ func (e *Engine) makeReady(ctx context.Context, h *handle) error {
 		}
 		if !busy {
 			if err := installAgents(e.Home, st.Root, connect.PinnedBinary(e.Home)); err != nil {
-				if _, serr := os.Stat(builderRolePath(st.Root)); serr != nil {
+				if _, serr := os.Stat(e.rolePath(st.Root, agentBuilder)); serr != nil {
 					did.NoAgents = err.Error()
 				}
 			} else {
@@ -489,6 +539,14 @@ func (e *Engine) makeReady(ctx context.Context, h *handle) error {
 	if first {
 		if did.Commit, did.Left, err = h.firstCommit(ctx); err != nil {
 			return err
+		}
+	}
+	if browserDownload(st) != "" {
+		// Without a browser the build goes on, so a failed download never stops it here.
+		if err := journey.Install(ctx, e.Home); err != nil {
+			did.NoBrowser = err.Error()
+		} else {
+			did.Browser = true
 		}
 	}
 	if err := h.append("spec_ready", "", did); err != nil {
@@ -597,26 +655,17 @@ func readyLine(s *State) string {
 	if r.Agents {
 		did = append(did, "agents installed in .agents/")
 	}
-	if len(did) == 0 {
-		return ""
+	if r.Browser {
+		did = append(did, "a browser for the journeys")
 	}
-	line := "Set up: " + strings.Join(did, "; ") + ".\n"
-	if s.newAgents() {
-		line += "Tell the owner now, once: the Builders and the Reviewer were installed just now, and this conversation can't start them. They can open a new conversation in this folder and send /ship continue; the plan is kept. If they stay here, SHIP stops at the first step that needs one of them.\n"
+	line := ""
+	if len(did) > 0 {
+		line = "Set up: " + strings.Join(did, "; ") + ".\n"
+	}
+	if r.NoBrowser != "" {
+		line += "The browser for the journeys isn't there: " + r.NoBrowser + ". The build goes on without it, and what only a journey proves is listed for the owner's eyes. Tell them.\n"
 	}
 	return line
-}
-
-// newAgents reports whether the yes put the agent files where there were none. The App
-// reads them when a conversation starts, so the one of the yes can't start those agents.
-func (s *State) newAgents() bool {
-	return s.SpecReady != nil && s.SpecReady.Agents && s.SpecSetup != nil && s.SpecSetup.Agents == "install"
-}
-
-// agentsSeen reports whether a Builder or a Reviewer of this item ever fetched its packet.
-func (s *State) agentsSeen() bool {
-	return s.Crew != nil && slices.ContainsFunc(s.Crew.Attempts, func(a *TaskAttempt) bool { return !a.Claimed.IsZero() }) ||
-		slices.ContainsFunc(s.Reviews, func(r ReviewRequest) bool { return r.Fetched > 0 })
 }
 
 // sameConversation reports whether nothing says that a conversation was opened since the
@@ -627,30 +676,33 @@ func (e *Engine) sameConversation(session string, ts time.Time) bool {
 	return session == e.Session && (c == nil || !c.After(ts))
 }
 
-// stopForNewConversation stops the run once, before its first step that needs an agent (who),
-// when that step comes in the conversation of the yes. It returns nil otherwise, and once
-// the owner heard it and went on here.
-func (n *conductor) stopForNewConversation(step, who string) (*NextResult, error) {
-	var ready *SpecReady
+// approvedHere reports whether the owner's yes to the plan st came in this conversation.
+func (e *Engine) approvedHere(st *State) bool {
+	yes := specYes(st)
+	return st.SpecRole == "intake" && yes != nil && e.sameConversation(st.LeaseSession, yes.TS)
+}
+
+// newConversation is what the owner hears after the yes. The planning is the longest part of
+// a run's history, and every step of a conversation sends all of it again; the App also
+// reads new agent files only when a conversation starts.
+const newConversation = "The plan is saved. Open a new conversation in this folder and send /ship continue: the build starts there with a short history, which uses far fewer tokens."
+
+// stopForNewConversation stops the run once, before its first step, when that comes in the
+// conversation of the yes. It returns nil otherwise, and once the owner heard it and stayed.
+func (n *conductor) stopForNewConversation() (*NextResult, error) {
+	here := false
 	for _, st := range n.e.projectStates(n.pid) {
 		if st.run() != n.run {
 			continue
 		}
-		if st.AskedNewConv || st.agentsSeen() {
+		if st.AskedNewConv {
 			return nil, nil
 		}
-		if st.newAgents() {
-			ready = st.SpecReady
-		}
+		here = here || n.e.approvedHere(st)
 	}
-	if ready == nil || !n.e.sameConversation(ready.Session, ready.TS) {
+	if !here {
 		return nil, nil
 	}
-	// The hooks came with the agents: a call they saw is from a conversation that has both.
-	if slices.ContainsFunc(n.e.shipCalls(n.pid), func(c shipCall) bool { return c.TS.After(ready.TS) }) {
-		return nil, nil
-	}
-	return n.emit(step, NextResult{Action: "ask", newConv: true,
-		Ask:  fmt.Sprintf("%s needs %s now, and this conversation can't start them: your yes installed them, and the App reads new agents only when a conversation starts. Open a new conversation in this folder and send /ship continue. Everything so far is kept.", n.part.ID, who),
-		Next: "Tell the owner this and end your turn. Don't start the agents here and don't call ship_next again in this conversation, unless the owner says to go on here."})
+	return n.emit(n.part.ID, NextResult{Action: "ask", newConv: true, Ask: newConversation,
+		Next: "Tell the owner this and end your turn. If they already said they stay here, call ship_next again now."})
 }

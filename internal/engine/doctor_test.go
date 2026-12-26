@@ -18,7 +18,7 @@ func TestDoctorCrewChecks(t *testing.T) {
 	write(t, repo, ".agents/agents/ship-reviewer.md", "command: \"/x/bin/ship-0.3.0-83705af4\"\n")
 	var b strings.Builder
 	e.doctor3(&b, repo)
-	if !strings.Contains(b.String(), "no ship-builder role, so crews are unavailable here") {
+	if !strings.Contains(b.String(), "no ship-builder role, so the Lead builds everything itself here") {
 		t.Errorf("missing builder:\n%s", b.String())
 	}
 	write(t, repo, ".agents/agents/ship-builder.md", "command: \"/x/bin/ship-0.2.9-83705af4\"\n")

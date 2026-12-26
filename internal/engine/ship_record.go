@@ -46,6 +46,10 @@ type RecordInput struct {
 	// judge (kind=spec, Manual).
 	Gaps   json.RawMessage `json:"gaps,omitempty"`
 	Manual []int           `json:"manual,omitempty"`
+	// How to open the app, and the journeys through it (kind=spec).
+	App      json.RawMessage `json:"app,omitempty"`
+	Journeys json.RawMessage `json:"journeys,omitempty"`
+	Extras   json.RawMessage `json:"extras,omitempty"`
 	// M36: a project-relative JSON file holding the payload fields above (see loadRecordFile).
 	File string `json:"file,omitempty"`
 }
@@ -153,6 +157,15 @@ func loadRecordFile(root string, in *RecordInput, intake bool) error {
 	if in.Manual == nil {
 		in.Manual = f.Manual
 	}
+	if len(in.App) == 0 {
+		in.App = f.App
+	}
+	if len(in.Journeys) == 0 {
+		in.Journeys = f.Journeys
+	}
+	if len(in.Extras) == 0 {
+		in.Extras = f.Extras
+	}
 	return nil
 }
 
@@ -225,6 +238,9 @@ func (e *Engine) Record(ctx context.Context, in RecordInput) (string, error) {
 		return "", err
 	}
 	if Terminal(h.st.Status) && !recordsAfterEnd(h.st, in) {
+		if f := h.st.SpecFiles; h.st.SpecRole == "intake" && h.st.Status == StAnswered && f != nil {
+			return "", fmt.Errorf("nothing was recorded: the owner's yes finished this plan. To change a part that has no item yet, ask the owner, then edit the json block at the end of %s. Next: %s", f.Plan.Path, NextAction(h.st, h.charter, ""))
+		}
 		return "", fmt.Errorf("item is %s; start a new item", h.st.Status)
 	}
 	if err := h.loadFile(&in); err != nil {
@@ -247,14 +263,15 @@ func (e *Engine) Record(ctx context.Context, in RecordInput) (string, error) {
 	return "Recorded " + in.Kind + ".\n" + reply + "Next: " + NextAction(h.st, h.charter, "") + h.warning(), nil
 }
 
-// recordsAfterEnd: lessons follow the final report, and a cancelled part can start again
-// (0.3.10).
+// recordsAfterEnd: lessons follow the final report, and a cancelled part can start again,
+// and the owner may say in the chat how a finished spec looks and to take it into their
+// branch.
 func recordsAfterEnd(st *State, in RecordInput) bool {
 	if in.Kind == "lesson" && st.SpecRole == "intake" {
 		return true
 	}
 	d, ok := parseDecision(in.Ref)
-	return ok && in.Kind == "decision" && d.action == "restart"
+	return ok && in.Kind == "decision" && (d.action == "restart" || (d.action == "commit" || d.action == "looks-good") && st.SpecRole == "part")
 }
 
 // loadFile fills in from the file the call names, if it names one.
@@ -289,15 +306,18 @@ func recordCriteriaCall(ctx context.Context, h *handle, in RecordInput, _ string
 	if len(in.Criteria) == 0 {
 		return "", errors.New("criteria: give a list of {id, expect, check, expect_red}")
 	}
+	if err := h.approvedCheck(in.Criteria); err != nil {
+		return "", err
+	}
 	if len(in.Tasks) > 0 && len(in.Steps) > 0 {
 		return "", errors.New("criteria: give tasks or steps, not both (each task becomes a plan step)")
 	}
-	var lay *planResult
+	var tasks []Task
 	if len(in.Tasks) > 0 {
 		// Validate the plan against the criteria as they will stand, before anything
 		// is recorded, so a refused plan records nothing.
 		var err error
-		if lay, err = h.layoutTasks(ctx, in.Tasks, mergeCriteria(h.st.Criteria, in.Criteria)); err != nil {
+		if tasks, err = h.checkPlan(in.Tasks, mergeCriteria(h.st.Criteria, in.Criteria)); err != nil {
 			return "", err
 		}
 	}
@@ -311,17 +331,14 @@ func recordCriteriaCall(ctx context.Context, h *handle, in RecordInput, _ string
 		}
 	}
 	var reply []string
-	if lay != nil {
-		if err := h.recordTasks(lay); err != nil {
+	if len(tasks) > 0 {
+		if err := h.recordTasks(tasks); err != nil {
 			return "", err
 		}
-		if lay.text != "" {
-			reply = append(reply, lay.text)
-		}
+		reply = append(reply, planText(tasks, h.st.Criteria))
 	}
-	// An item built by the Lead alone gets the builder brief once, here, and
-	// nowhere else. A crew's Builders get it in their packets instead.
-	if first && h.charter.BriefOn() && (h.st.Mode == "build" || h.st.Mode == "debug") && (lay == nil || !lay.crew) {
+	// The builder brief comes once, here; a spec part has it in its task file.
+	if first && h.charter.BriefOn() && (h.st.Mode == "build" || h.st.Mode == "debug") && h.st.SpecRole != "part" {
 		reply = append(reply, "Build it yourself with this brief:\n"+strings.TrimRight(string(assets.Brief), "\n"))
 	}
 	return strings.Join(reply, "\n"), nil
@@ -339,12 +356,11 @@ func recordPlanCall(ctx context.Context, h *handle, in RecordInput, text string)
 	case len(in.Tasks) > 0 && len(in.Steps) > 0:
 		return "", errors.New("plan: give tasks or steps, not both (each task becomes a plan step)")
 	case len(in.Tasks) > 0:
-		lay, err := h.layoutTasks(ctx, in.Tasks, h.st.Criteria)
+		tasks, err := h.checkPlan(in.Tasks, h.st.Criteria)
 		if err != nil {
 			return "", err
 		}
-		err = h.recordTasks(lay)
-		return lay.text, err
+		return planText(tasks, h.st.Criteria), h.recordTasks(tasks)
 	case len(in.Steps) == 0:
 		return "", errors.New("plan: give steps [{id, title}] or tasks [{id, title, criteria, writes, depends_on}]")
 	}
@@ -369,7 +385,17 @@ func recordDecision(ctx context.Context, h *handle, in RecordInput, text string)
 	if owned, ok := parseDecision(in.Ref); ok { // performed, not only noted
 		return h.e.decideInChat(ctx, h, owned, src, text)
 	}
+	refs := strings.FieldsFunc(in.Ref, func(r rune) bool { return r == ' ' || r == ',' })
+	isRef := func(r string) bool { return reAnswerRef.MatchString(r) || strings.EqualFold(r, "yes") }
+	if h.st.SpecRole == "intake" && len(refs) > 0 && !slices.ContainsFunc(refs, func(r string) bool { return !isRef(r) }) {
+		return "", h.recordAnswers(refs, src, text)
+	}
 	payload := map[string]string{"text": text, "source": src}
+	if len(refs) == 0 && h.st.SpecRole == "intake" && src == "user_chat" {
+		if err := h.st.extrasProblem(nil); err != nil {
+			return "", err
+		}
+	}
 	if ref := strings.TrimSpace(in.Ref); ref != "" {
 		if err := h.e.checkQuestionRef(h.st, ref, src); err != nil {
 			return "", err
@@ -381,6 +407,37 @@ func recordDecision(ctx context.Context, h *handle, in RecordInput, text string)
 		}
 	}
 	return "", h.append("decision", "", payload)
+}
+
+// recordAnswers records the owner's one reply to the plan: refs are the questions it answers
+// and the extras it picks, and "yes" when it approves the plan as well.
+func (h *handle) recordAnswers(refs []string, src, text string) error {
+	yes := slices.ContainsFunc(refs, func(r string) bool { return strings.EqualFold(r, "yes") })
+	for _, r := range refs {
+		if err := h.e.checkQuestionRef(h.st, r, src); err != nil {
+			return err
+		}
+		if err := h.st.checkExtraRef(r, src); err != nil {
+			return err
+		}
+	}
+	if yes {
+		if err := h.st.extrasProblem(refs); err != nil {
+			return err
+		}
+	}
+	for _, r := range refs {
+		if strings.EqualFold(r, "yes") {
+			continue
+		}
+		if err := h.append("decision", "", map[string]string{"text": text, "source": src, "ref": strings.ToUpper(r)}); err != nil {
+			return err
+		}
+	}
+	if !yes {
+		return nil
+	}
+	return h.append("decision", "", map[string]string{"text": text, "source": src}) // last: it approves what the answers settled
 }
 
 func recordNote(_ context.Context, h *handle, in RecordInput, text string) (string, error) {

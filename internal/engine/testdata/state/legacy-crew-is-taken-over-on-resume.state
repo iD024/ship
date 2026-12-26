@@ -130,7 +130,6 @@
 .Tasks[3].Writes[1] = "e.txt"
 .Tasks[3].DependsOn[0]
 .Tasks[3].DependsOn[0] = "t2"
-.CrewPlanned = "true"
 .Effects[ef_01MAJ7D892CSWEQYTCNR]
 .Effects[ef_01MAJ7D892CSWEQYTCNR].ID = "ef_01MAJ7D892CSWEQYTCNR"
 .Effects[ef_01MAJ7D892CSWEQYTCNR].Op = "base"
@@ -339,31 +338,11 @@
 .Crew.Waves[0].Tasks[0] = "t1"
 .Crew.Waves[0].Tasks[1]
 .Crew.Waves[0].Tasks[1] = "t2"
-.Crew.Waves[0].Plan[0]
-.Crew.Waves[0].Plan[0][0]
-.Crew.Waves[0].Plan[0][0] = "t1"
-.Crew.Waves[0].Plan[0][1]
-.Crew.Waves[0].Plan[0][1] = "t2"
-.Crew.Waves[0].Plan[1]
-.Crew.Waves[0].Plan[1][0]
-.Crew.Waves[0].Plan[1][0] = "t3"
-.Crew.Waves[0].Plan[1][1]
-.Crew.Waves[0].Plan[1][1] = "t4"
-.Crew.Waves[0].Checkout = "e8fdaa84bf4caf1bb8245bba0c527703d6955137"
-.Crew.Waves[0].Started = 2026-12-23T19:52:47.661489066Z
-.Crew.Waves[0].Seq = "7"
-.Crew.Waves[0].Integrated.Wave = "1"
-.Crew.Waves[0].Integrated.Commit = "f6cd2c38565551fb846757a2909c3e5313454fd4"
-.Crew.Waves[0].Integrated.Merged[0]
-.Crew.Waves[0].Integrated.Merged[0] = "t1"
-.Crew.Waves[0].Integrated.Merged[1]
-.Crew.Waves[0].Integrated.Merged[1] = "t2"
-.Crew.Waves[0].Integrated.Checks[0]
-.Crew.Waves[0].Integrated.Checks[0] = "AC1 pass (1/1 tests passed)"
-.Crew.Waves[0].Integrated.Checks[1]
-.Crew.Waves[0].Integrated.Checks[1] = "AC2 pass (1/1 tests passed)"
-.Crew.Waves[0].Integrated.Seq = "30"
-.Crew.Waves[0].Integrated.TS = 2026-12-23T19:52:47.910746555Z
+.Crew.Waves[0].Merged[0]
+.Crew.Waves[0].Merged[0] = "t1"
+.Crew.Waves[0].Merged[1]
+.Crew.Waves[0].Merged[1] = "t2"
+.Crew.Waves[0].Commit = "f6cd2c38565551fb846757a2909c3e5313454fd4"
 .Crew.Waves[1]
 .Crew.Waves[1].N = "2"
 .Crew.Waves[1].Base = "f6cd2c38565551fb846757a2909c3e5313454fd4"
@@ -371,295 +350,38 @@
 .Crew.Waves[1].Tasks[0] = "t3"
 .Crew.Waves[1].Tasks[1]
 .Crew.Waves[1].Tasks[1] = "t4"
-.Crew.Waves[1].Checkout = "e8fdaa84bf4caf1bb8245bba0c527703d6955137"
-.Crew.Waves[1].Started = 2026-12-23T19:52:47.936073712Z
-.Crew.Waves[1].Seq = "35"
 .Crew.Attempts[0]
 .Crew.Attempts[0].Packet = "tk_01MAJ7D89R8BQETYAR4F"
 .Crew.Attempts[0].Task = "t1"
-.Crew.Attempts[0].Attempt = "1"
 .Crew.Attempts[0].Wave = "1"
 .Crew.Attempts[0].From = "7f4dc000b9b987f63bfcb39b59cddb16acfcf14b"
 .Crew.Attempts[0].Worktree = "/tmp/TestLegacyCrewIsTakenOverOnResume75582520/002/wt/pr_26ED3F4E94E3A5C5/it_01MAJ7D888SY63PWJV8Y/t1"
-.Crew.Attempts[0].Branch = "ship/it_01MAJ7D888SY63PWJV8Y/t1"
-.Crew.Attempts[0].Deadline = 2026-12-23T20:12:47.68716439Z
-.Crew.Attempts[0].Digest = "6505bf2ee654efdfbf9318dc27982035484eb67071e6fe46cc79612d23a085cf"
-.Crew.Attempts[0].Seq = "10"
-.Crew.Attempts[0].Created = 2026-12-23T19:52:47.673112046Z
-.Crew.Attempts[0].ClaimSession = "ses_01MAJ7D88SC36EAXNFVC"
-.Crew.Attempts[0].Claimed = 2026-12-23T19:52:47.687301446Z
-.Crew.Attempts[0].LastSide = 2026-12-23T19:52:47.752150522Z
-.Crew.Attempts[0].Writes = "1"
-.Crew.Attempts[0].Runs[0]
-.Crew.Attempts[0].Runs[0].Schema = "ship.evidence/1"
-.Crew.Attempts[0].Runs[0].ID = "ev_01MAJ7D8ARNY4FBBG7TP"
-.Crew.Attempts[0].Runs[0].Item = "it_01MAJ7D888SY63PWJV8Y"
-.Crew.Attempts[0].Runs[0].Command = "./check.sh a.txt alpha"
-.Crew.Attempts[0].Runs[0].CommandKey = "ck_43bf2cbee080eef2"
-.Crew.Attempts[0].Runs[0].Cwd = "."
-.Crew.Attempts[0].Runs[0].Snapshot = "sn_f9247f432e14a6c2d022"
-.Crew.Attempts[0].Runs[0].Tree = "e8fdaa84bf4caf1bb8245bba0c527703d6955137"
-.Crew.Attempts[0].Runs[0].Env = "en_30db4f7353d2efe8d96f"
-.Crew.Attempts[0].Runs[0].Purpose = "red"
-.Crew.Attempts[0].Runs[0].Criterion = "AC1"
-.Crew.Attempts[0].Runs[0].Exit = "1"
-.Crew.Attempts[0].Runs[0].Verdict = "fail"
-.Crew.Attempts[0].Runs[0].Tests.Runner = "node"
-.Crew.Attempts[0].Runs[0].Tests.Parsed = "true"
-.Crew.Attempts[0].Runs[0].Tests.Selected = "1"
-.Crew.Attempts[0].Runs[0].Tests.Failed = "1"
-.Crew.Attempts[0].Runs[0].Tests.Failing[0]
-.Crew.Attempts[0].Runs[0].Tests.Failing[0] = "a.txt"
-.Crew.Attempts[0].Runs[0].Started = 2026-12-23T19:52:47.700742062Z
-.Crew.Attempts[0].Runs[0].DurationMs = "4"
-.Crew.Attempts[0].Runs[0].OutputBlob = "4c6e0136c5a18132ed07db059498472071e213c139b0ac6f2cfa34756f6c1cb3"
-.Crew.Attempts[0].Runs[0].OutputBytes = "61"
-.Crew.Attempts[0].Runs[0].Signature = "fs_8f6999e9f7f0"
-.Crew.Attempts[0].Runs[0].Source = "engine"
-.Crew.Attempts[0].Runs[1]
-.Crew.Attempts[0].Runs[1].Schema = "ship.evidence/1"
-.Crew.Attempts[0].Runs[1].ID = "ev_01MAJ7D8BBV2GNX42FX6"
-.Crew.Attempts[0].Runs[1].Item = "it_01MAJ7D888SY63PWJV8Y"
-.Crew.Attempts[0].Runs[1].Command = "./check.sh a.txt alpha"
-.Crew.Attempts[0].Runs[1].CommandKey = "ck_43bf2cbee080eef2"
-.Crew.Attempts[0].Runs[1].Cwd = "."
-.Crew.Attempts[0].Runs[1].Snapshot = "sn_15169973ef7da5a3acce"
-.Crew.Attempts[0].Runs[1].Tree = "752115671f93d64ff241559289db38387a6cbd10"
-.Crew.Attempts[0].Runs[1].Env = "en_30db4f7353d2efe8d96f"
-.Crew.Attempts[0].Runs[1].Purpose = "green"
-.Crew.Attempts[0].Runs[1].Criterion = "AC1"
-.Crew.Attempts[0].Runs[1].Verdict = "pass"
-.Crew.Attempts[0].Runs[1].Tests.Runner = "node"
-.Crew.Attempts[0].Runs[1].Tests.Parsed = "true"
-.Crew.Attempts[0].Runs[1].Tests.Selected = "1"
-.Crew.Attempts[0].Runs[1].Tests.Passed = "1"
-.Crew.Attempts[0].Runs[1].Started = 2026-12-23T19:52:47.718736121Z
-.Crew.Attempts[0].Runs[1].DurationMs = "4"
-.Crew.Attempts[0].Runs[1].OutputBlob = "f33c37b179d7359d5447e83655a1d559b88a8a27fa318445c0b6cae760602f01"
-.Crew.Attempts[0].Runs[1].OutputBytes = "57"
-.Crew.Attempts[0].Runs[1].Source = "engine"
-.Crew.Attempts[0].Report.Packet = "tk_01MAJ7D89R8BQETYAR4F"
-.Crew.Attempts[0].Report.Summary = "done"
-.Crew.Attempts[0].Report.Commit = "29e62a946e43be7aa574d9475c6b7bf6103cc91b"
-.Crew.Attempts[0].Report.Files[0]
-.Crew.Attempts[0].Report.Files[0] = "a.txt"
-.Crew.Attempts[0].Report.Seq = "18"
-.Crew.Attempts[0].Report.TS = 2026-12-23T19:52:47.752150522Z
+.Crew.Attempts[0].Commit = "29e62a946e43be7aa574d9475c6b7bf6103cc91b"
 .Crew.Attempts[1]
 .Crew.Attempts[1].Packet = "tk_01MAJ7D8A5XEAF81NB7M"
 .Crew.Attempts[1].Task = "t2"
-.Crew.Attempts[1].Attempt = "1"
 .Crew.Attempts[1].Wave = "1"
 .Crew.Attempts[1].From = "7f4dc000b9b987f63bfcb39b59cddb16acfcf14b"
 .Crew.Attempts[1].Worktree = "/tmp/TestLegacyCrewIsTakenOverOnResume75582520/002/wt/pr_26ED3F4E94E3A5C5/it_01MAJ7D888SY63PWJV8Y/t2"
-.Crew.Attempts[1].Branch = "ship/it_01MAJ7D888SY63PWJV8Y/t2"
-.Crew.Attempts[1].Deadline = 2026-12-23T20:12:47.753195811Z
-.Crew.Attempts[1].Digest = "a3135b602af9ae6195b9bbf3fea5ead9dc5eb8c2f9245684e453c4ba2c2ff381"
-.Crew.Attempts[1].Seq = "13"
-.Crew.Attempts[1].Created = 2026-12-23T19:52:47.685590747Z
-.Crew.Attempts[1].ClaimSession = "ses_01MAJ7D88SC36EAXNFVC"
-.Crew.Attempts[1].Claimed = 2026-12-23T19:52:47.753381817Z
-.Crew.Attempts[1].LastSide = 2026-12-23T19:52:47.834367511Z
-.Crew.Attempts[1].Writes = "1"
-.Crew.Attempts[1].Runs[0]
-.Crew.Attempts[1].Runs[0].Schema = "ship.evidence/1"
-.Crew.Attempts[1].Runs[0].ID = "ev_01MAJ7D8CYR0PTPZWJV3"
-.Crew.Attempts[1].Runs[0].Item = "it_01MAJ7D888SY63PWJV8Y"
-.Crew.Attempts[1].Runs[0].Command = "./check.sh b.txt beta"
-.Crew.Attempts[1].Runs[0].CommandKey = "ck_46cf2e7c6ee53d35"
-.Crew.Attempts[1].Runs[0].Cwd = "."
-.Crew.Attempts[1].Runs[0].Snapshot = "sn_f9247f432e14a6c2d022"
-.Crew.Attempts[1].Runs[0].Tree = "e8fdaa84bf4caf1bb8245bba0c527703d6955137"
-.Crew.Attempts[1].Runs[0].Env = "en_e152a1b78ac4ca9990df"
-.Crew.Attempts[1].Runs[0].Purpose = "red"
-.Crew.Attempts[1].Runs[0].Criterion = "AC2"
-.Crew.Attempts[1].Runs[0].Exit = "1"
-.Crew.Attempts[1].Runs[0].Verdict = "fail"
-.Crew.Attempts[1].Runs[0].Tests.Runner = "node"
-.Crew.Attempts[1].Runs[0].Tests.Parsed = "true"
-.Crew.Attempts[1].Runs[0].Tests.Selected = "1"
-.Crew.Attempts[1].Runs[0].Tests.Failed = "1"
-.Crew.Attempts[1].Runs[0].Tests.Failing[0]
-.Crew.Attempts[1].Runs[0].Tests.Failing[0] = "b.txt"
-.Crew.Attempts[1].Runs[0].Started = 2026-12-23T19:52:47.770090159Z
-.Crew.Attempts[1].Runs[0].DurationMs = "4"
-.Crew.Attempts[1].Runs[0].OutputBlob = "07d834a0428faf1ab38adabdde8f1e25ab564425c9f21b947e97ad8752ae05cc"
-.Crew.Attempts[1].Runs[0].OutputBytes = "61"
-.Crew.Attempts[1].Runs[0].Signature = "fs_25e4dec60bda"
-.Crew.Attempts[1].Runs[0].Source = "engine"
-.Crew.Attempts[1].Runs[1]
-.Crew.Attempts[1].Runs[1].Schema = "ship.evidence/1"
-.Crew.Attempts[1].Runs[1].ID = "ev_01MAJ7D8DNNCMSH78RGQ"
-.Crew.Attempts[1].Runs[1].Item = "it_01MAJ7D888SY63PWJV8Y"
-.Crew.Attempts[1].Runs[1].Command = "./check.sh b.txt beta"
-.Crew.Attempts[1].Runs[1].CommandKey = "ck_46cf2e7c6ee53d35"
-.Crew.Attempts[1].Runs[1].Cwd = "."
-.Crew.Attempts[1].Runs[1].Snapshot = "sn_23766b5c9a4662032bfe"
-.Crew.Attempts[1].Runs[1].Tree = "d5b19cac3269e7df58e341c6ca6d7adb28594da3"
-.Crew.Attempts[1].Runs[1].Env = "en_e152a1b78ac4ca9990df"
-.Crew.Attempts[1].Runs[1].Purpose = "green"
-.Crew.Attempts[1].Runs[1].Criterion = "AC2"
-.Crew.Attempts[1].Runs[1].Verdict = "pass"
-.Crew.Attempts[1].Runs[1].Tests.Runner = "node"
-.Crew.Attempts[1].Runs[1].Tests.Parsed = "true"
-.Crew.Attempts[1].Runs[1].Tests.Selected = "1"
-.Crew.Attempts[1].Runs[1].Tests.Passed = "1"
-.Crew.Attempts[1].Runs[1].Started = 2026-12-23T19:52:47.792353587Z
-.Crew.Attempts[1].Runs[1].DurationMs = "4"
-.Crew.Attempts[1].Runs[1].OutputBlob = "2376381fc44b82b5a927ce0e71d07192f5eb9aeb049936be96cd1bffe1043e5f"
-.Crew.Attempts[1].Runs[1].OutputBytes = "57"
-.Crew.Attempts[1].Runs[1].Source = "engine"
-.Crew.Attempts[1].Report.Packet = "tk_01MAJ7D8A5XEAF81NB7M"
-.Crew.Attempts[1].Report.Summary = "done"
-.Crew.Attempts[1].Report.Commit = "1000078e61642f8487774c16f24271c7cad598be"
-.Crew.Attempts[1].Report.Files[0]
-.Crew.Attempts[1].Report.Files[0] = "b.txt"
-.Crew.Attempts[1].Report.Seq = "23"
-.Crew.Attempts[1].Report.TS = 2026-12-23T19:52:47.834367511Z
+.Crew.Attempts[1].Commit = "1000078e61642f8487774c16f24271c7cad598be"
 .Crew.Attempts[2]
 .Crew.Attempts[2].Packet = "tk_01MAJ7D8JDW3W0312Z6R"
 .Crew.Attempts[2].Task = "t3"
-.Crew.Attempts[2].Attempt = "1"
 .Crew.Attempts[2].Wave = "2"
 .Crew.Attempts[2].From = "f6cd2c38565551fb846757a2909c3e5313454fd4"
 .Crew.Attempts[2].Worktree = "/tmp/TestLegacyCrewIsTakenOverOnResume75582520/002/wt/pr_26ED3F4E94E3A5C5/it_01MAJ7D888SY63PWJV8Y/t3"
-.Crew.Attempts[2].Branch = "ship/it_01MAJ7D888SY63PWJV8Y/t3"
-.Crew.Attempts[2].Deadline = 2026-12-23T20:12:47.971998704Z
-.Crew.Attempts[2].Digest = "01a279f3bd3d5493cb04abf8fb508ca0421c6bf0b66a2a933b33441274cf1a86"
-.Crew.Attempts[2].Seq = "38"
-.Crew.Attempts[2].Created = 2026-12-23T19:52:47.950509838Z
-.Crew.Attempts[2].ClaimSession = "ses_01MAJ7D88SC36EAXNFVC"
-.Crew.Attempts[2].Claimed = 2026-12-23T19:52:47.972406987Z
-.Crew.Attempts[2].LastSide = 2026-12-23T19:52:48.041414902Z
-.Crew.Attempts[2].Writes = "1"
-.Crew.Attempts[2].Runs[0]
-.Crew.Attempts[2].Runs[0].Schema = "ship.evidence/1"
-.Crew.Attempts[2].Runs[0].ID = "ev_01MAJ7D8KYBHFTZKAKZR"
-.Crew.Attempts[2].Runs[0].Item = "it_01MAJ7D888SY63PWJV8Y"
-.Crew.Attempts[2].Runs[0].Command = "./check.sh c.txt gamma"
-.Crew.Attempts[2].Runs[0].CommandKey = "ck_ba698ec41c43b7d4"
-.Crew.Attempts[2].Runs[0].Cwd = "."
-.Crew.Attempts[2].Runs[0].Snapshot = "sn_be32fcc5b4259eb0f80e"
-.Crew.Attempts[2].Runs[0].Tree = "5e37cc4128f43235ec23cc2dbee46805d2e27aa0"
-.Crew.Attempts[2].Runs[0].Env = "en_11e2473370f629b999be"
-.Crew.Attempts[2].Runs[0].Purpose = "red"
-.Crew.Attempts[2].Runs[0].Criterion = "AC3"
-.Crew.Attempts[2].Runs[0].Exit = "1"
-.Crew.Attempts[2].Runs[0].Verdict = "fail"
-.Crew.Attempts[2].Runs[0].Tests.Runner = "node"
-.Crew.Attempts[2].Runs[0].Tests.Parsed = "true"
-.Crew.Attempts[2].Runs[0].Tests.Selected = "1"
-.Crew.Attempts[2].Runs[0].Tests.Failed = "1"
-.Crew.Attempts[2].Runs[0].Tests.Failing[0]
-.Crew.Attempts[2].Runs[0].Tests.Failing[0] = "c.txt"
-.Crew.Attempts[2].Runs[0].Started = 2026-12-23T19:52:47.993274193Z
-.Crew.Attempts[2].Runs[0].DurationMs = "5"
-.Crew.Attempts[2].Runs[0].OutputBlob = "e25a6f5eb079f6f88242fc51b6d357b87fd276f5b8bcf0cfcc90fef30cb4f1aa"
-.Crew.Attempts[2].Runs[0].OutputBytes = "61"
-.Crew.Attempts[2].Runs[0].Signature = "fs_82ede42da803"
-.Crew.Attempts[2].Runs[0].Source = "engine"
-.Crew.Attempts[2].Runs[1]
-.Crew.Attempts[2].Runs[1].Schema = "ship.evidence/1"
-.Crew.Attempts[2].Runs[1].ID = "ev_01MAJ7D8MMZTANNR8FZ1"
-.Crew.Attempts[2].Runs[1].Item = "it_01MAJ7D888SY63PWJV8Y"
-.Crew.Attempts[2].Runs[1].Command = "./check.sh c.txt gamma"
-.Crew.Attempts[2].Runs[1].CommandKey = "ck_ba698ec41c43b7d4"
-.Crew.Attempts[2].Runs[1].Cwd = "."
-.Crew.Attempts[2].Runs[1].Snapshot = "sn_d2363a13ce3ada967624"
-.Crew.Attempts[2].Runs[1].Tree = "975484669fd5c7a1d0652195cbd1512e7433c1aa"
-.Crew.Attempts[2].Runs[1].Env = "en_11e2473370f629b999be"
-.Crew.Attempts[2].Runs[1].Purpose = "green"
-.Crew.Attempts[2].Runs[1].Criterion = "AC3"
-.Crew.Attempts[2].Runs[1].Verdict = "pass"
-.Crew.Attempts[2].Runs[1].Tests.Runner = "node"
-.Crew.Attempts[2].Runs[1].Tests.Parsed = "true"
-.Crew.Attempts[2].Runs[1].Tests.Selected = "1"
-.Crew.Attempts[2].Runs[1].Tests.Passed = "1"
-.Crew.Attempts[2].Runs[1].Started = 2026-12-23T19:52:48.017450917Z
-.Crew.Attempts[2].Runs[1].DurationMs = "3"
-.Crew.Attempts[2].Runs[1].OutputBlob = "126466c001069dc85363678a4f1a9ef9dadf498b61b62812d65a9060c857e91f"
-.Crew.Attempts[2].Runs[1].OutputBytes = "57"
-.Crew.Attempts[2].Runs[1].Source = "engine"
-.Crew.Attempts[2].Report.Packet = "tk_01MAJ7D8JDW3W0312Z6R"
-.Crew.Attempts[2].Report.Summary = "done"
-.Crew.Attempts[2].Report.Commit = "e0a9fffaabc642042088847b73fca1a23851536b"
-.Crew.Attempts[2].Report.Files[0]
-.Crew.Attempts[2].Report.Files[0] = "c.txt"
-.Crew.Attempts[2].Report.Seq = "46"
-.Crew.Attempts[2].Report.TS = 2026-12-23T19:52:48.041414902Z
-.Crew.Attempts[2].Saved.Packet = "tk_01MAJ7D8JDW3W0312Z6R"
-.Crew.Attempts[2].Saved.Ref = "refs/ship/saved/it_01MAJ7D888SY63PWJV8Y/t3-1"
-.Crew.Attempts[2].Saved.Commit = "e0a9fffaabc642042088847b73fca1a23851536b"
-.Crew.Attempts[2].Saved.Files[0]
-.Crew.Attempts[2].Saved.Files[0] = "c.txt"
-.Crew.Attempts[2].Saved.Put[0]
-.Crew.Attempts[2].Saved.Put[0] = "c.txt"
-.Crew.Attempts[2].Saved.Done = "true"
+.Crew.Attempts[2].Commit = "e0a9fffaabc642042088847b73fca1a23851536b"
+.Crew.Attempts[2].Placed = "true"
 .Crew.Attempts[3]
 .Crew.Attempts[3].Packet = "tk_01MAJ7D8K096357WKXC9"
 .Crew.Attempts[3].Task = "t4"
-.Crew.Attempts[3].Attempt = "1"
 .Crew.Attempts[3].Wave = "2"
 .Crew.Attempts[3].From = "f6cd2c38565551fb846757a2909c3e5313454fd4"
 .Crew.Attempts[3].Worktree = "/tmp/TestLegacyCrewIsTakenOverOnResume75582520/002/wt/pr_26ED3F4E94E3A5C5/it_01MAJ7D888SY63PWJV8Y/t4"
-.Crew.Attempts[3].Branch = "ship/it_01MAJ7D888SY63PWJV8Y/t4"
-.Crew.Attempts[3].Deadline = 2026-12-23T20:12:48.042236132Z
-.Crew.Attempts[3].Digest = "4b0a9d3d97d1de57a2a0bc3396264b2c33bc62c4af9b5aa3f295e768643cd9ef"
-.Crew.Attempts[3].Seq = "41"
-.Crew.Attempts[3].Created = 2026-12-23T19:52:47.96987646Z
-.Crew.Attempts[3].ClaimSession = "ses_01MAJ7D88SC36EAXNFVC"
-.Crew.Attempts[3].Claimed = 2026-12-23T19:52:48.042499088Z
-.Crew.Attempts[3].LastSide = 2026-12-23T19:52:48.060053665Z
-.Crew.Attempts[3].Writes = "2"
-.Crew.Attempts[3].Runs[0]
-.Crew.Attempts[3].Runs[0].Schema = "ship.evidence/1"
-.Crew.Attempts[3].Runs[0].ID = "ev_01MAJ7D8NS6BB19XBMZQ"
-.Crew.Attempts[3].Runs[0].Item = "it_01MAJ7D888SY63PWJV8Y"
-.Crew.Attempts[3].Runs[0].Command = "./check.sh d.txt delta"
-.Crew.Attempts[3].Runs[0].CommandKey = "ck_d7c17a0f0961ebea"
-.Crew.Attempts[3].Runs[0].Cwd = "."
-.Crew.Attempts[3].Runs[0].Snapshot = "sn_be32fcc5b4259eb0f80e"
-.Crew.Attempts[3].Runs[0].Tree = "5e37cc4128f43235ec23cc2dbee46805d2e27aa0"
-.Crew.Attempts[3].Runs[0].Env = "en_4aa16ce4969dd9ec7144"
-.Crew.Attempts[3].Runs[0].Purpose = "red"
-.Crew.Attempts[3].Runs[0].Criterion = "AC4"
-.Crew.Attempts[3].Runs[0].Exit = "1"
-.Crew.Attempts[3].Runs[0].Verdict = "fail"
-.Crew.Attempts[3].Runs[0].Tests.Runner = "node"
-.Crew.Attempts[3].Runs[0].Tests.Parsed = "true"
-.Crew.Attempts[3].Runs[0].Tests.Selected = "1"
-.Crew.Attempts[3].Runs[0].Tests.Failed = "1"
-.Crew.Attempts[3].Runs[0].Tests.Failing[0]
-.Crew.Attempts[3].Runs[0].Tests.Failing[0] = "d.txt"
-.Crew.Attempts[3].Runs[0].Started = 2026-12-23T19:52:48.054241393Z
-.Crew.Attempts[3].Runs[0].DurationMs = "2"
-.Crew.Attempts[3].Runs[0].OutputBlob = "78e00cc801ca6e9b2b1530771a411b153a58f21475c722aa684a8299d599092b"
-.Crew.Attempts[3].Runs[0].OutputBytes = "61"
-.Crew.Attempts[3].Runs[0].Signature = "fs_f0459b27dfac"
-.Crew.Attempts[3].Runs[0].Source = "engine"
-.Crew.Attempts[3].Superseded = "the Lead went solo"
-.Crew.Attempts[3].Saved.Packet = "tk_01MAJ7D8K096357WKXC9"
-.Crew.Attempts[3].Saved.Ref = "refs/ship/saved/it_01MAJ7D888SY63PWJV8Y/t4-1"
-.Crew.Attempts[3].Saved.Commit = "1db691db833b6a5c852b6e4e5dbfd5184568ca80"
-.Crew.Attempts[3].Saved.Files[0]
-.Crew.Attempts[3].Saved.Files[0] = "d.txt"
-.Crew.Attempts[3].Saved.Files[1]
-.Crew.Attempts[3].Saved.Files[1] = "e.txt"
-.Crew.Attempts[3].Saved.Put[0]
-.Crew.Attempts[3].Saved.Put[0] = "d.txt"
-.Crew.Attempts[3].Saved.Put[1]
-.Crew.Attempts[3].Saved.Put[1] = "e.txt"
-.Crew.Attempts[3].Saved.Done = "true"
-.Crew.Apply.Applied = "true"
-.Crew.Apply.Commit = "f6cd2c38565551fb846757a2909c3e5313454fd4"
-.Crew.Apply.Files[0]
-.Crew.Apply.Files[0] = "a.txt"
-.Crew.Apply.Files[1]
-.Crew.Apply.Files[1] = "b.txt"
-.Crew.Apply.Snapshot = "sn_be32fcc5b4259eb0f80e"
-.Crew.Apply.Seq = "60"
+.Crew.Attempts[3].Commit = "1db691db833b6a5c852b6e4e5dbfd5184568ca80"
+.Crew.Attempts[3].Placed = "true"
+.Crew.Applied = "true"
 .Crew.Solo = "SHIP runs Builders only for a spec's parts"
-.Crew.Keeps = "true"
 .Runs[0]
 .Runs[0].Schema = "ship.evidence/1"
 .Runs[0].ID = "ev_01MAJ7D8ARNY4FBBG7TP"
@@ -911,4 +633,4 @@
 .MapSource = "builtin"
 .Skills[0]
 .Skills[0] = "brainstorming"
-after each of 84 events: 013d72c8fc0d23fc790c86934a2d9ea4c0a8f7c63356f79e8f0bbf76fd4487c9
+after each of 84 events: 465eea5f422d6659416c1a7fc193467df55b1f53b4533a9461b118e98edeb9a1

@@ -1,11 +1,9 @@
 package engine
 
 import (
-	"fmt"
 	"regexp"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/iD024/ship/internal/evidence"
 	"github.com/iD024/ship/internal/policy"
@@ -25,7 +23,7 @@ func sharedByABuilder(t *testing.T) (*conductFx, NextResult) {
 	p["tasks"] = []obj{ptask("T1", "Alpha", []string{"a.txt"}, ac("AC1", c, 1), ac("AC2", c, 2))}
 	f := newConduct(t, parallelCharter, true, []obj{p})
 	r := f.next(t, NextInput{})
-	f.build(t, r.Invoke[0], true, map[string]string{"a.txt": "alpha\n"})
+	f.build(t, r.Invoke[0], map[string]string{"a.txt": "alpha\n"})
 	return f, f.next(t, NextInput{})
 }
 
@@ -34,7 +32,7 @@ func sharedByABuilder(t *testing.T) (*conductFx, NextResult) {
 func TestM310ReportProvesEveryCriterionOfASharedCheck(t *testing.T) {
 	t.Parallel()
 	f, d := sharedByABuilder(t)
-	for _, re := range []string{`SPEC VERIFIED`, `P1 #1 ← AC1 \(run ev_\w+\)`, `P1 #2 ← AC2 \(run ev_\w+\)`} {
+	for _, re := range []string{`SPEC VERIFIED`, `P1 #1 ← AC1: `, `P1 #2 ← AC2: `} {
 		if !regexp.MustCompile(re).MatchString(d.Report) {
 			t.Fatalf("missing %q in:\n%s", re, d.Report)
 		}
@@ -86,7 +84,7 @@ func TestM310ReportNamesTheCriterionThatIsMissing(t *testing.T) {
 	p["tasks"] = []obj{ptask("T1", "Alpha", []string{"a.txt"}, ac("AC1", "./check.sh a.txt alpha", 1), ac("AC2", "./lint.sh", 1))}
 	f := newConduct(t, parallelCharter, true, []obj{p})
 	r := f.next(t, NextInput{})
-	f.build(t, r.Invoke[0], false, map[string]string{"a.txt": "alpha fixed\n"})
+	f.build(t, r.Invoke[0], map[string]string{"a.txt": "alpha fixed\n"})
 	st := stateOf(t, f.e, partItem(t, f, "P1"))
 	v := f.e.specViewOf(st.Project, st.Spec)
 	_, plan, _ := v.planFor(st)
@@ -95,7 +93,7 @@ func TestM310ReportNamesTheCriterionThatIsMissing(t *testing.T) {
 	_, rel, _ := within(s.Root, "")
 	s.Runs = []evidence.Record{{ID: "ev_A", Source: "engine", Criterion: "AC1", Purpose: "green", Snapshot: "sn_x", Verdict: evidence.Pass, CommandKey: evidence.CommandKey("./check.sh a.txt alpha", rel)}}
 	s.RunSeq["ev_A"] = 1 << 30
-	has(t, specAudit(v, plan, policy.Charter{}, "P1", s.LastFinish, nil), "P1 #1 ← AC1 (run ev_A), AC2 NOT PROVEN")
+	has(t, specAudit(v, plan, policy.Charter{}, "P1", s.LastFinish, nil), "P1 #1 ← AC1, AC2 NOT PROVEN: ")
 }
 
 // The plan listed the handover part third and it was built last; the report quoted the
@@ -216,13 +214,11 @@ func TestM310ReviewsTurnedOnBeforeTheYes(t *testing.T) {
 	if r, _, err := e.Finish(ctx, FinishInput{Item: intake, Summary: "planned"}); err != nil || r.Status != StAnswered {
 		t.Fatalf("finish: %v %+v", err, r)
 	}
-	f := &conductFx{e: e, b: New(e.Home, ActorBuilder), repo: repo}
+	inNewConversation(e)
+	f := &conductFx{e: e, repo: repo}
 	r := f.next(t, NextInput{})
-	if r.Action != "do" {
-		t.Fatalf("%+v", r)
-	}
-	write(t, repo, "a.txt", "alpha\n")
-	if r = f.next(t, NextInput{Done: "T1"}); !strings.Contains(r.Ask, "P1 needs the Reviewer now") {
+	f.build(t, r.Invoke[0], map[string]string{"a.txt": "alpha\n"})
+	if r = f.next(t, NextInput{}); r.Action != "invoke" || r.Invoke[0].Agent != "ship-reviewer" {
 		t.Fatalf("the standard part must be reviewed now: %+v", r)
 	}
 	if st := stateOf(t, e, partItem(t, f, "P1")); st.Risk != "standard" || finished(st) {
@@ -247,74 +243,6 @@ func TestM310ReportSaysWhyAPartWasNotReviewed(t *testing.T) {
 		if byDefault := !strings.Contains(charter, `"off"`); byDefault == strings.Contains(proof, `"off"`) {
 			t.Fatalf("%s\n%s", charter, proof)
 		}
-	}
-}
-
-// waveOfTwo starts two Builders at once and returns their packets by task.
-func waveOfTwo(t *testing.T) (*conductFx, map[string]string, NextResult) {
-	t.Helper()
-	p := twoParts()[0]
-	p["accept"] = []string{"Items can be added", "Pay by card"}
-	p["tasks"] = []obj{ptask("T1", "Alpha", []string{"a.txt"}, ac("AC1", "./check.sh a.txt alpha", 1)), ptask("T2", "Beta", []string{"b.txt"}, ac("AC2", "./check.sh b.txt beta", 2))}
-	f := newConduct(t, parallelCharter, true, []obj{p})
-	r := f.next(t, NextInput{})
-	if len(r.Invoke) != 2 {
-		t.Fatalf("%+v", r)
-	}
-	pks := map[string]string{}
-	for _, inv := range r.Invoke {
-		for _, id := range []string{"T1", "T2"} {
-			if strings.Contains(inv.Message, "task "+id) {
-				pks[id] = reTk.FindString(inv.Message)
-			}
-		}
-	}
-	return f, pks, r
-}
-
-// One of two Builders said NO TOOLS after ten seconds and the Lead waited 84 more for the
-// other before it called ship_next.
-func TestM310NoToolsRestartsOnlyThatBuilderAtOnce(t *testing.T) {
-	t.Parallel()
-	f, pks, r := waveOfTwo(t)
-	has(t, r.Next, "NO TOOLS", "at once", "don't wait for the others")
-	f.reinvokeAfter(time.Second)
-	if _, err := f.b.BuilderPacket(ctx, pks["T2"]); err != nil { // T2 is at work, T1 never saw its tools
-		t.Fatal(err)
-	}
-	again := f.next(t, NextInput{})
-	if again.Action != "invoke" || len(again.Invoke) != 1 || reTk.FindString(again.Invoke[0].Message) != pks["T1"] {
-		t.Fatalf("only T1 starts again: %+v", again)
-	}
-	has(t, again.Next, "keep working")
-	st := stateOf(t, f.e, partItem(t, f, "P1"))
-	if a := st.Crew.Current("T2"); a.Packet != pks["T2"] || a.Superseded != "" || len(st.Reinvoked[pks["T2"]]) != 0 {
-		t.Fatalf("T2 must be left alone: %+v", a)
-	}
-	for _, id := range []string{"T2", "T1"} {
-		f.work(t, pks[id])
-		if _, err := f.b.BuilderReport(ctx, BuilderReportInput{Packet: pks[id], Summary: "done"}); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if d := f.next(t, NextInput{}); d.Action != "done" {
-		t.Fatalf("%+v", d)
-	}
-}
-
-// Now that the Lead calls early, a Builder that is only slow to start must not be started
-// twice: as long as several haven't fetched their packets, they get twice the time.
-func TestM310ASlowStarterIsNotStartedTwice(t *testing.T) {
-	t.Parallel()
-	f, pks, _ := waveOfTwo(t)
-	f.reinvokeAfter(1500 * time.Millisecond)
-	go func() {
-		time.Sleep(2200 * time.Millisecond)
-		f.b.BuilderPacket(ctx, pks["T2"])
-	}()
-	r := f.next(t, NextInput{})
-	if r.Action != "invoke" || len(r.Invoke) != 1 || reTk.FindString(r.Invoke[0].Message) != pks["T1"] {
-		t.Fatalf("T2 fetched its packet meanwhile: %+v", r)
 	}
 }
 
@@ -362,11 +290,12 @@ func TestM310ReportListsWhatNeedsTheOwnersEyes(t *testing.T) {
 	if r, _, err := e.Finish(ctx, FinishInput{Item: intake, Summary: "planned"}); err != nil || r.Status != StAnswered {
 		t.Fatalf("finish intake: %v %+v", err, r)
 	}
-	f := &conductFx{e: e, b: New(e.Home, ActorBuilder), repo: repo}
+	inNewConversation(e)
+	f := &conductFx{e: e, repo: repo}
 	r := f.next(t, NextInput{})
-	f.build(t, r.Invoke[0], true, map[string]string{"a.txt": "alpha\n"})
+	f.build(t, r.Invoke[0], map[string]string{"a.txt": "alpha\n"})
 	d := f.next(t, NextInput{})
-	for _, re := range []string{`SPEC VERIFIED`, `P1 #1 ← AC1 \(run ev_\w+\)\n`, `P1 #2 ← needs your eyes; AC1 passed \(run ev_\w+\)\n`, `P1 #3 ← needs your eyes\n`,
+	for _, re := range []string{`SPEC VERIFIED`, `P1 #1 ← AC1: `, `P1 #2 ← needs your eyes; AC1 passed: On a phone the list looks tidy\n`, `P1 #3 ← needs your eyes: The logo is the right one\n`,
 		`Needs your eyes \(a test can't judge these\):\n- P1 #2: On a phone the list looks tidy\n- P1 #3: The logo is the right one\n`} {
 		if !regexp.MustCompile(re).MatchString(d.Report) {
 			t.Fatalf("missing %q in:\n%s", re, d.Report)
@@ -378,51 +307,4 @@ func TestM310ReportListsWhatNeedsTheOwnersEyes(t *testing.T) {
 	has(t, d.Next, "needs their eyes")
 }
 
-// Asking for the report again leased the last part once more, and `ship stats` then counted
-// the hours in between as time spent on it.
-func TestM310AskingAgainDoesNotLengthenThePart(t *testing.T) {
-	t.Parallel()
-	f := newConduct(t, parallelCharter, true, twoParts())
-	conductedTwoParts(t, f)
-	was := map[string]time.Time{}
-	for _, p := range []string{"P1", "P2"} {
-		was[p] = stateOf(t, f.e, partItem(t, f, p)).Updated
-	}
-	time.Sleep(20 * time.Millisecond)
-	if d := f.next(t, NextInput{}); d.Action != "done" {
-		t.Fatalf("%+v", d)
-	}
-	for _, p := range []string{"P1", "P2"} {
-		if st := stateOf(t, f.e, partItem(t, f, p)); !st.Updated.Equal(was[p]) {
-			t.Errorf("%s: %s became %s", p, was[p], st.Updated)
-		}
-	}
-}
-
 // The runs of a part are all of them: a Builder's own were left out of the spec's table.
-func TestM310SpecStatsCountTheBuildersRuns(t *testing.T) {
-	t.Parallel()
-	f := newConduct(t, parallelCharter, true, twoParts()[:1])
-	r := f.next(t, NextInput{})
-	f.build(t, r.Invoke[0], true, map[string]string{"a.txt": "alpha\n"})
-	if d := f.next(t, NextInput{}); d.Action != "done" {
-		t.Fatalf("%+v", d)
-	}
-	st := stateOf(t, f.e, partItem(t, f, "P1"))
-	ids := map[string]bool{}
-	for _, runs := range [][]evidence.Record{st.Runs, st.Crew.Attempts[0].Runs} {
-		for _, r := range runs {
-			if r.Reused == "" {
-				ids[r.ID] = true
-			}
-		}
-	}
-	if len(ids) == st.ran() {
-		t.Fatal("the Builder ran nothing of its own")
-	}
-	for _, l := range strings.Split(f.stats(t), "\n") {
-		if c := strings.Fields(l); len(c) > 3 && c[0] == "P1" && c[3] != fmt.Sprint(len(ids)) {
-			t.Errorf("want %d runs: %s", len(ids), l)
-		}
-	}
-}

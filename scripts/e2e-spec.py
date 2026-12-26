@@ -1,17 +1,17 @@
 #!/usr/bin/env python3
-"""End-to-end check of 0.3.5 spec intake, crews and committing with a built ship binary.
+"""End-to-end check of spec intake, a Builder's part and committing with a built ship binary.
 
     scripts/e2e-spec.py BINARY          e.g. go build -o bin/ship ./cmd/ship && scripts/e2e-spec.py bin/ship
 
 Uses a throwaway SHIP_HOME, HOME and fixture repository (shell checks, no toolchain).
-A scripted Lead (MCP over stdio) and fake Builders do what the agents would with a chained
+A scripted Lead (MCP over stdio) and a scripted Builder do what the agents would with a chained
 3-part fixture spec that has one open [NEEDS CLARIFICATION] marker:
   1. intake: marker becomes Q1; ship_finish is refused until the answer, the design and the
-     one yes exist (the refusal names what is missing); a yes goes stale if the plan is
-     recorded again; then SPEC PLANNED;
+     one yes exist (the refusal names what is missing); the yes ends SPEC PLANNED, and a
+     plan change after it is refused;
   2. the engine writes docs/ship/<spec>-design.md and -plan.md and they match the ledger;
-  3. P1 is built by a crew of 2 in 2 waves (T1, T2 then T3); the Builder packet carries the
-     Global constraints, a design line range and the covered accept line; built by hand, the
+  3. P1 is built by one Builder; its task file carries the Global constraints, the design lines
+     and the covered accept line; built by hand, the
      part finishes with a short resume pointer and says to call ship_next;
   4. P3 breaks P1's test: refused at finish with "Earlier part P1", then finishes after a fix;
   5. after the last part: SPEC CHECKED, NOT REVIEWED with the accept-line map and the commit line;
@@ -44,6 +44,7 @@ def ok(cond, msg, detail=""):
 
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from e2e_builder import builds, work_file
 from e2e_offers import Offers  # every suggested `ship decide` must work as written (0.3.10)
 
 offers = Offers(BIN, env, ok)
@@ -205,7 +206,7 @@ MARKER_LINE = next(i for i, l in enumerate(SPEC.split("\n"), 1) if "NEEDS CLARIF
 lead = MCP(r)
 t, e = lead.call("ship_start", project=r, spec=SPECPATH)
 intake = item_of(t)
-ok(not e and intake and "answer / routine" in t and "S3  ## Alpha" in t, "ship_start(spec) opens an intake with the outline", t)
+ok(not e and intake and "plan a build from a spec" in t and "S3  ## Alpha" in t, "ship_start(spec) opens an intake with the outline", t)
 ok(f"L{MARKER_LINE}:" in t and "NEEDS CLARIFICATION" in t, "the outline lists the marker with its line", t)
 t, e = lead.call("ship_record", item=intake, kind="plan", parts=PARTS, constraints=CONSTRAINTS, context=["S2"],
                  questions=[{"id": "Q1", "text": "Should d.txt end with a newline?", "line": MARKER_LINE, "blocks": ["P2"]}])
@@ -221,16 +222,14 @@ ok(not e, "a gap that does not change the build is recorded (kind=gap)", t)
 t, e = lead.call("ship_finish", item=intake, summary="planned")
 ok(not t.startswith("SPEC PLANNED") and "The one yes is missing" in t and "No design" not in t, "ship_finish is refused and names the missing yes", t)
 t, e = lead.call("ship_record", item=intake, kind="decision", source="user_chat", text="yes, build it")
-ok(not e, "the one yes is recorded", t)
+ok(not e and t.startswith("SPEC PLANNED") and "3 parts" in t, "the one yes is recorded and ends SPEC PLANNED", t)
 changed = dict(PARTS[0], goal=PARTS[0]["goal"] + ", and say so")
 t, e = lead.call("ship_record", item=intake, kind="plan", parts=[changed])  # a plan change after the yes
+ok(e and "docs/ship/spec-plan.md" in t, "a plan change after the yes is refused and points at the plan file", t)
 t, e = lead.call("ship_finish", item=intake, summary="planned")
-ok(not t.startswith("SPEC PLANNED") and "The one yes is missing" in t, "the yes goes stale after the plan is changed", t)
-lead.call("ship_record", item=intake, kind="decision", source="user_chat", text="yes, build it")
-t, e = lead.call("ship_finish", item=intake, summary="planned")
-ok(t.startswith("SPEC PLANNED") and "3 parts" in t, "ship_finish ends SPEC PLANNED after a fresh yes", t)
-ok("Spec health:" in t and "1 gaps (0 asked, 1 assumed)" in t, "SPEC PLANNED carries the health line with the gap counted as assumed", t)
-ok("Next: call ship_next(" in t, "SPEC PLANNED points at ship_next", t)
+ok("SPEC PLANNED" in t, "a ship_finish all the same gives the same answer", t)
+ok(t.startswith("SPEC PLANNED"), "SPEC PLANNED", t)
+ok("/ship continue" in t and "ship_next(project=" in t, "SPEC PLANNED points at ship_next", t)
 
 # ---------------------------------------------------------------- 2. files
 dp, pp = os.path.join(r, "docs/ship/spec-design.md"), os.path.join(r, "docs/ship/spec-plan.md")
@@ -249,54 +248,30 @@ if os.path.exists(dp) and os.path.exists(pp):
     ok("Assumed by SHIP" in open(dp).read() and "what if a word file is empty" in open(dp).read(), "the design file lists the assumed gap under Assumed by SHIP")
     ok("Global Constraints" in ptxt and "Test command: ./check.sh FILE WORD" in ptxt, "the plan file lists the Global Constraints")
 
-# ---------------------------------------------------------------- 3. P1 by a crew in 2 waves
+# ---------------------------------------------------------------- 3. P1 by a Builder
 # The same plan in a repository of its own: ship_next goes straight on to P2, and the parts
 # below are built by hand.
-INVOKE = re.compile(r"SHIP task packet (tk_[0-9A-Z]{20}) for task (\w+)")
-
-
 def nxt(lead, r, **kw):
     t, e = lead.call("ship_next", project=r, spec=SPECPATH, **kw)
+    if "Open a new conversation" in t:  # the one stop after the yes; e2e-fresh.py checks it
+        return nxt(lead, r, **kw)
     return {"action": "error", "raw": t} if e else json.loads(t)
 
 
-def packets(n):
-    return {task: pk for pk, task in INVOKE.findall(" ".join(i["message"] for i in n.get("invoke", [])))}
-
-
-def fake_builder(b, pk, files):
-    packet, e = b.call("ship_packet", packet=pk)
-    b.call("ship_run", packet=pk, criterion="all", purpose="red")
-    for p, c in files.items():
-        b.call("ship_write", packet=pk, path=p, content=c)
-    b.call("ship_run", packet=pk, criterion="all")
-    rep, _ = b.call("ship_report", packet=pk, summary="done")
-    return packet, rep
-
-
-r3 = mkrepo("crew", SPEC.replace(" [NEEDS CLARIFICATION: should d.txt end with a newline?]", ""), role=True, charter='{"schema":"ship.charter/1","team":{"parallel":"on"}}')
-crew = MCP(r3)
-t = plan_simple(crew, r3, PARTS)
+r3 = mkrepo("builder", SPEC.replace(" [NEEDS CLARIFICATION: should d.txt end with a newline?]", ""), role=True, charter='{"schema":"ship.charter/1","team":{"parallel":"on"}}')
+lead3 = MCP(r3)
+t = plan_simple(lead3, r3, PARTS)
 ok(t.startswith("SPEC PLANNED"), "the plan is accepted in a second repository", t)
-n = nxt(crew, r3)
-pk = packets(n)
-ok(set(pk) == {"T1", "T2"}, "wave 1 starts two Builders (T1 and T2)", str(n))
-b = MCP(r3, "--role", "builder")
-packet, rep = fake_builder(b, pk["T1"], {"a.txt": "alpha\n", "a2.txt": "alpha two\n"})
-ok("## Global constraints" in packet and "Test command: ./check.sh FILE WORD" in packet, "the Builder packet carries the Global constraints", packet)
-ok(re.search(r"docs/ship/spec-design\.md:\d+-\d+ \(Data model\)", packet) is not None, "the Builder packet names a design line range", packet)
-ok("a.txt contains the word alpha" in packet, "the Builder packet quotes the covered accept line", packet)
-ok("Report accepted for T1" in rep, "T1 reports", rep)
-fake_builder(b, pk["T2"], {"b.txt": "beta\n", "b2.txt": "beta two\n"})
-n = nxt(crew, r3)
-pk = packets(n)
-ok(set(pk) == {"T3"} and n["step"] == "P1 wave 2", "wave 1 integrates and wave 2 starts T3 (depends on T1)", str(n))
-fake_builder(b, pk["T3"], {"c.txt": "gamma\n", "c2.txt": "gamma two\n"})
-n = nxt(crew, r3)
-ok(open(os.path.join(r3, "a.txt")).read() + open(os.path.join(r3, "c.txt")).read() == "alpha\ngamma\n", "the crew's work is applied", str(n))
-ok(re.search(r"P1 (checked|verified): 6 files, 3 checks, committed to ship/spec", n["say"]) and n["step"].startswith("P2"), "P1 is finished and committed, and P2 is next", str(n))
-b.close()
-crew.close()
+n = nxt(lead3, r3)
+ok(n["action"] == "invoke" and len(n["invoke"]) == 1, "P1 goes to one Builder", n)
+work = work_file(r3, n["invoke"][0])
+ok("Test command: ./check.sh FILE WORD" in work, "its file carries the Global constraints", work)
+ok(re.search(r"docs/ship/spec-design\.md:\d+-\d+ \(Data model\)", work) is not None, "and the design lines a task needs", work)
+ok("a.txt contains the word alpha" in work, "and the accept lines", work)
+builds(r3, n["invoke"][0], {"a.txt": "alpha\n", "a2.txt": "alpha two\n", "b.txt": "beta\n", "b2.txt": "beta two\n", "c.txt": "gamma\n", "c2.txt": "gamma two\n"})
+n = nxt(lead3, r3)
+ok(re.search(r"P1 (checked|verified): 6 files, 3 checks, committed to ship/spec", n.get("say", "")) and n["step"].startswith("P2"), "P1 is finished and committed, and P2 is next", str(n))
+lead3.close()
 
 # ---------------------------------------------------------------- P1 and P2 by hand
 def solo_part(lead, partid, writes, summary):
@@ -315,7 +290,7 @@ def solo_part(lead, partid, writes, summary):
 t, e = lead.call("ship_start", project=r, spec=SPECPATH)
 p1 = item_of(t)
 ok(not e and p1 and p1 != intake and "Spec part P1" in t, "ship_start(spec) starts P1", t)
-ok("ship_next" in t and "AC1" in t and "T3" in t, "P1 starts with its criteria and tasks loaded and Next says ship_next", t)
+ok("ship_next" in t and "3 task(s)" in t, "P1 starts with its tasks loaded and Next says ship_next", t)
 ok(solo_part(lead, "P1", {"a.txt": "alpha\n", "b.txt": "beta\n", "c.txt": "gamma\n"}, "") == p1, "continue=true keeps P1's item")
 t, _ = lead.call("ship_finish", item=p1, summary="first words", disclosures="none")
 ok(t.startswith("CHECKED") or t.startswith("VERIFIED"), "P1 finishes CHECKED (review off) or VERIFIED", t)
@@ -407,7 +382,9 @@ lead.close()
 r9 = mkrepo("next", SPEC8, role=True, charter='{"schema":"ship.charter/1","preset":"none","team":{"parallel":"on"}}')
 lead = MCP(r9)
 t = plan_simple(lead, r9, parts8)
-ok(t.startswith("SPEC PLANNED") and "Spec health:" in t, "a second small spec is planned with its health line", t)
+ok(t.startswith("SPEC PLANNED"), "a second small spec is planned", t)
+t, e = lead.call("ship_next", project=r9, spec=SPECPATH)
+ok(not e and "Open a new conversation" in t, "ship_next stops once for a new conversation", t)
 t, e = lead.call("ship_next", project=r9, spec=SPECPATH)
 try:
     n = json.loads(t)

@@ -76,59 +76,6 @@ func TestM35RunHandsItsSessionToTheCommand(t *testing.T) {
 	}
 }
 
-// A Builder whose check writes tool output (.dart_tool/, build/) and a
-// lockfile is accepted: the output is ignored, and the lockfile belongs to the task
-// that writes its manifest. Another task's stray lockfile is still refused.
-func TestM35BuilderReportIgnoresToolOutput(t *testing.T) {
-	t.Parallel()
-	repo, home := crewRepo(t), t.TempDir()
-	e := newEngine(t, home)
-	item := start(t, e, repo, "build", "standard")
-	tasks := []Task{
-		{ID: "t1", Title: "Scaffold", Criteria: []string{"AC1"}, Writes: []string{"a.txt", "pubspec.yaml"}},
-		{ID: "t2", Title: "Beta", Criteria: []string{"AC2"}, Writes: []string{"b.txt"}},
-	}
-	if _, err := e.Record(ctx, RecordInput{Item: item, Kind: "criteria", Criteria: crewCriteria(), Tasks: tasks}); err != nil {
-		t.Fatal(err)
-	}
-	pk := issuePackets(t, e, item)
-	b := New(home, ActorBuilder)
-	tool := func(wt string) { // what `flutter test` leaves behind
-		for f, s := range map[string]string{".dart_tool/package_config.json": "{}", "build/unit_test_assets/x": "gen", "pubspec.lock": "packages: {}\n"} {
-			write(t, wt, f, s)
-		}
-	}
-	p := pk["t1"]
-	wt := TW(e, repo, item, "t1")
-	b.BuilderPacket(ctx, p)
-	b.BuilderRun(ctx, BuilderRunInput{Packet: p, Criterion: "AC1", Purpose: "red"})
-	b.BuilderWrite(ctx, p, "pubspec.yaml", "name: app\n")
-	b.BuilderWrite(ctx, p, "a.txt", "alpha\n")
-	tool(wt)
-	b.BuilderRun(ctx, BuilderRunInput{Packet: p, Criterion: "AC1"})
-	write(t, wt, ".dart_tool/package_config.json", `{"changed":true}`) // the cache moves on after the run
-	out, err := b.BuilderReport(ctx, BuilderReportInput{Packet: p, Summary: "scaffold"})
-	if err != nil || !strings.Contains(out, "Report accepted for t1") {
-		t.Fatalf("t1: %s %v", out, err)
-	}
-	h, _ := e.open(item, false, false)
-	if got := strings.Join(h.st.Crew.Current("t1").Report.Files, ","); got != "a.txt,pubspec.lock,pubspec.yaml" {
-		t.Fatalf("t1 files %s", got)
-	}
-
-	p = pk["t2"]
-	wt = TW(e, repo, item, "t2")
-	b.BuilderPacket(ctx, p)
-	b.BuilderRun(ctx, BuilderRunInput{Packet: p, Criterion: "AC2", Purpose: "red"})
-	b.BuilderWrite(ctx, p, "b.txt", "beta\n")
-	write(t, wt, ".dart_tool/package_config.json", "{}")
-	write(t, wt, "pubspec.lock", "packages: {}\n")
-	b.BuilderRun(ctx, BuilderRunInput{Packet: p, Criterion: "AC2"})
-	if _, err := b.BuilderReport(ctx, BuilderReportInput{Packet: p, Summary: "beta"}); err == nil || !strings.Contains(err.Error(), "Files outside this task: pubspec.lock") || strings.Contains(err.Error(), ".dart_tool") {
-		t.Fatalf("t2: %v", err)
-	}
-}
-
 // On ship-bench, ship_start(spec) said "3/3 parts done, verified" after a
 // commit had deleted the app, and the Lead told the user it was built. A complete spec
 // whose files are gone from the checkout says so and names the commit that removed them.
@@ -219,7 +166,7 @@ func TestM35IntakeAsksWithTheProposedDesign(t *testing.T) {
 		t.Fatal(err)
 	}
 	next := intakeNext(intakeState(t, e, item))
-	for _, want := range []string{"proposed design and plan", "docs/ship/shop-design.md", "docs/ship/shop-plan.md", "Q1", "just build it", "no ref"} {
+	for _, want := range []string{"proposed design and plan", "Q1", "just build it", `ref="Q1 yes"`} {
 		if !strings.Contains(next, want) {
 			t.Fatalf("missing %q in:\n%s", want, next)
 		}
@@ -330,22 +277,21 @@ func TestM35ReplanAfterDeletedCodeStartsFresh(t *testing.T) {
 // wrapper jar, no executable bit). The Builder's RED was a "command not found", and the
 // Lead dropped the crew. ship_next now asks before it starts them until the checks' scripts exist
 // and are executable, and says how to make them.
-func TestM35WaveNeedsTheChecksScripts(t *testing.T) {
+func TestM35PartNeedsTheChecksScripts(t *testing.T) {
 	t.Parallel()
-	repo := crewRepoWithRole(t)
-	crit := []Criterion{{ID: "AC1", Expect: "a.txt says alpha", Check: "./gradlew :app:testDebugUnitTest --tests A", ExpectRed: true}, crewCriteria()[1]}
-	tasks := []Task{{ID: "t1", Title: "Alpha", Criteria: []string{"AC1"}, Writes: []string{"a.txt", "gradlew"}}, crewTasks()[1]}
-	f := newCrew(t, repo, crit, tasks)
+	parts := twoParts()[:1]
+	parts[0]["tasks"] = []obj{ptask("T1", "Alpha", []string{"a.txt"}, ac("AC1", "./gradlew :app:testDebugUnitTest --tests A", 1))}
+	f := newConduct(t, parallelCharter, true, parts)
 	if r := f.next(t, NextInput{}); r.Action != "ask" || !strings.Contains(r.Ask, "./gradlew") || !strings.Contains(r.Ask, "gradle wrapper") {
 		t.Fatalf("want an ask naming ./gradlew: %+v", r)
 	}
-	write(t, repo, "gradlew", "#!/bin/sh\nexec ./check.sh a.txt alpha\n") // not executable yet
+	write(t, f.repo, "gradlew", "#!/bin/sh\nexec ./check.sh a.txt alpha\n") // not executable yet
 	if r := f.next(t, NextInput{}); r.Action != "ask" || !strings.Contains(r.Ask, "not executable") {
 		t.Fatalf("non-executable script: %+v", r)
 	}
-	sh(t, repo, "chmod +x gradlew")
-	if pk := invoked(t, f.next(t, NextInput{})); len(pk) != 2 {
-		t.Fatalf("%v", pk)
+	sh(t, f.repo, "chmod +x gradlew")
+	if r := f.next(t, NextInput{}); r.Action != "invoke" {
+		t.Fatalf("%+v", r)
 	}
 }
 

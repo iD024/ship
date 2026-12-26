@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/iD024/ship/internal/journey"
 	"github.com/iD024/ship/internal/spec"
 )
 
@@ -26,6 +27,9 @@ const (
 	exPart     = `{"id":"P1","title":"Cart","goal":"Add items to a cart","sections":["S3"],"accept":["Items can be added"],"tasks":[{"id":"T1","title":"Cart model","writes":["src/cart.ts"],"criteria":[{"id":"AC1","expect":"items can be added","check":"npm test -- cart","covers":[1]}]}]}`
 	exQuestion = `{"id":"Q1","text":"Max items?","line":8,"assume":"10","blocks":["P1"]}`
 	exGap      = `{"id":"G1","line":3,"kind":"data","text":"what happens to saved items","recommended":"keep them","changes_build":false}`
+	exApp      = `{"start":"npm start","url":"http://localhost:$PORT"}`
+	exJourney  = `{"id":"J1","title":"Fill a basket","after":"P1","covers":["P1:1"],"steps":["open /","in \"Aloe Vera\" click \"Add\"","see \"1 item\""]}`
+	exExtra    = `{"id":"E1","text":"what it adds, and what for"}`
 	exDone     = `{"name":"test","command":"npm test"}`
 )
 
@@ -80,7 +84,7 @@ func gapKindFor(k string) (kind, note string, mapped bool) {
 		return norm, "", norm != k
 	}
 	for _, a := range spec.GapKinds {
-		if a != "other" && (strings.HasPrefix(norm, a+"_") || strings.HasPrefix(norm, a)) && norm != "" {
+		if a != "other" && norm != "" && (strings.HasPrefix(norm, a) || strings.HasPrefix(a, norm)) {
 			return a, fmt.Sprintf("kind %q is not allowed; recorded as %q", k, a), true
 		}
 	}
@@ -218,6 +222,34 @@ func (e *Engine) mergeIntake(h *handle, in RecordInput, gapsOnly bool) (intakeOu
 		case in.Manual != nil: // an empty list takes every mark back
 			try(spec.Plan{Manual: in.Manual}, "manual", `[3,7]`, nil)
 		}
+		if len(bytes.TrimSpace(in.App)) > 0 {
+			var a journey.App
+			if err := decodeStrict(in.App, &a); err != nil {
+				reject("app", exApp, []string{err.Error()})
+			} else {
+				try(spec.Plan{App: &a}, "app", exApp, nil)
+			}
+		}
+		decode("journeys", in.Journeys, exJourney, func(_ int, el json.RawMessage, label string) {
+			var j journey.Journey
+			if err := decodeStrict(el, &j); err != nil {
+				reject(label, exJourney, []string{err.Error()})
+				return
+			}
+			try(spec.Plan{Journeys: []journey.Journey{j}}, label, exJourney, nil)
+		})
+		decode("extras", in.Extras, exExtra, func(_ int, el json.RawMessage, label string) {
+			var x spec.Extra
+			if err := decodeStrict(el, &x); err != nil {
+				reject(label, exExtra, []string{err.Error()})
+				return
+			}
+			if why := st.offeredFirst(&x); why != "" {
+				reject(label, exExtra, []string{why})
+				return
+			}
+			try(spec.Plan{Extras: []spec.Extra{x}}, label, exExtra, nil)
+		})
 	}
 	decode("gaps", in.Gaps, exGap, func(_ int, el json.RawMessage, label string) {
 		var g spec.Gap
@@ -249,13 +281,16 @@ func (e *Engine) mergeIntake(h *handle, in RecordInput, gapsOnly bool) (intakeOu
 		if err := h.append("spec", "", cur); err != nil {
 			return out, err
 		}
+		if err := h.checkBrowser(cur); err != nil {
+			return out, err
+		}
 	}
 	out.merged = cur
 	return out, nil
 }
 
 // intakeWritablePath reports whether rel (repo-relative) is a plan file an intake may
-// write: docs/ship/<name>.json, one level deep.
+// write: docs/ship/<name>.json, one level deep, or the design draft.
 func intakeWritablePath(root, path string) bool {
 	if path == "" {
 		return false
@@ -266,6 +301,9 @@ func intakeWritablePath(root, path string) bool {
 	rel, err := filepath.Rel(canonical(root), canonical(path))
 	if err != nil {
 		return false
+	}
+	if filepath.ToSlash(rel) == designDraftPath {
+		return true
 	}
 	dir, name := filepath.Split(rel)
 	return filepath.ToSlash(dir) == "docs/ship/" && strings.HasSuffix(name, ".json") && len(name) > len(".json")

@@ -72,7 +72,7 @@ func (e *Engine) DebugInput(sc DebugScope) (*diagnose.Input, error) {
 	if len(all) == 0 {
 		return nil, errors.New("no items recorded for this project yet")
 	}
-	in := &diagnose.Input{Now: now, Root: root, Project: pid, Packets: map[string]diagnose.Packet{}}
+	in := &diagnose.Input{Now: now, Root: root, Project: pid}
 	sel := selectItems(all, sc, now, in)
 	if len(sel) == 0 {
 		return nil, errors.New("nothing in that scope: " + in.Scope)
@@ -180,9 +180,8 @@ func (e *Engine) DebugInput(sc DebugScope) (*diagnose.Input, error) {
 	in.HostNotes = append(in.HostNotes, notes...)
 	sort.SliceStable(in.Lines, func(i, j int) bool { return in.Lines[i].TS.Before(in.Lines[j].TS) })
 
-	// Packets, failures, done checks.
+	// Failures and done checks.
 	for _, d := range sel {
-		e.collectPackets(pid, d, in.Packets)
 		in.Failures = append(in.Failures, e.failures(pid, d, 60)...)
 		if d.st.SpecRole == "intake" {
 			for _, c := range d.st.SpecPlan.DoneChecks {
@@ -334,12 +333,11 @@ func selectItems(all []*debugItem, sc DebugScope, now time.Time, in *diagnose.In
 
 func debugItemInfo(st *State) diagnose.Item {
 	return diagnose.Item{ID: st.Item, Request: clip(st.Request, 120), Mode: st.Mode, Status: st.Status, Spec: st.Spec, Role: st.SpecRole,
-		Part: st.SpecPart, Run: st.run(), Created: st.Created, Updated: st.Updated, Open: !Terminal(st.Status), Crew: st.Crew != nil || st.CrewPlanned}
+		Part: st.SpecPart, Run: st.run(), Created: st.Created, Updated: st.Updated, Open: !Terminal(st.Status)}
 }
 
 // synthEvents rebuilds trace lines from an item's event log (the same mapping the live
-// trace uses), plus the Builder events (claims, reports, rejections) the live trace
-// gets as call lines.
+// trace uses).
 func synthEvents(e *Engine, pid string, d *debugItem) []diagnose.Line {
 	h := &handle{e: e, pid: pid, st: d.st}
 	var out []diagnose.Line
@@ -347,48 +345,6 @@ func synthEvents(e *Engine, pid string, d *debugItem) []diagnose.Line {
 		payload, ok := decodePayload(ev.Kind, ev.Payload)
 		var l trace.Line
 		switch {
-		case ev.Kind == "task_packet":
-			var a TaskAttempt
-			_ = json.Unmarshal(ev.Payload, &a)
-			l = h.traceLine(trace.KindConduct, "packet")
-			l.Packet, l.Task, l.Attempt, l.Reason = a.Packet, a.Task, a.Attempt, a.Reason
-			if p, _, err := e.readTaskPacket(a.Packet); err == nil {
-				l.Count, l.Args = len(p.Writes), trace.Clip("writes="+strings.Join(p.Writes, ","), 300)
-				if a.Reason == "fix" || p.Fix != "" {
-					l.Text = trace.Text("fix: " + p.Fix)
-				}
-			}
-		case ev.Kind == "task_claimed" || ev.Kind == "task_reported" || ev.Kind == "task_rejected" || ev.Kind == "task_report_failed" || ev.Kind == "task_write" || ev.Kind == "task_run":
-			var m map[string]any
-			_ = json.Unmarshal(ev.Payload, &m)
-			l = h.traceLine(trace.KindCall, ev.Kind)
-			l.Role = "builder"
-			l.Packet, _ = m["packet"].(string)
-			if ev.Kind == "task_run" {
-				if evd, ok := m["evidence"].(map[string]any); ok {
-					if evd["reused"] != nil {
-						continue // the run it comes from has its line
-					}
-					c, _ := evd["command"].(string)
-					v, _ := evd["verdict"].(string)
-					l.Command, l.Text = trace.Clip(c, 200), v
-					l.Error = v != evidence.Pass
-				}
-			} else if ev.Kind == "task_write" {
-				p, _ := m["path"].(string)
-				l.Text = trace.Clip(p, 200)
-			} else {
-				t, _ := m["text"].(string)
-				if ev.Kind == "task_report_failed" {
-					t, _ = m["error"].(string)
-					l.Error = true
-				}
-				if t == "" {
-					t, _ = m["summary"].(string)
-				}
-				l.Text = trace.Text(t)
-			}
-			l.Tool = map[string]string{"task_claimed": "ship_packet", "task_reported": "ship_report", "task_rejected": "ship_report", "task_report_failed": "ship_report", "task_write": "ship_write", "task_run": "ship_run"}[ev.Kind]
 		case ok:
 			var shown bool
 			if l, shown = eventLine(h, ev.Kind, payload); !shown {
@@ -456,7 +412,7 @@ func decodePayload(kind string, raw json.RawMessage) (any, bool) {
 			out["evidence"] = *m.Evidence
 		}
 		return out, true
-	case "run_refused", "builder_reinvoke", "crew_solo", "status":
+	case "run_refused", "crew_solo", "status":
 		m := map[string]string{}
 		var loose map[string]any
 		if json.Unmarshal(raw, &loose) != nil {
@@ -577,38 +533,12 @@ func synthMeter(e *Engine, pid string) []diagnose.Line {
 	return out
 }
 
-func (e *Engine) collectPackets(pid string, d *debugItem, into map[string]diagnose.Packet) {
-	claimed := map[string]bool{}
-	for _, ev := range d.evs {
-		if ev.Kind == "task_claimed" {
-			var m struct{ Packet string }
-			_ = json.Unmarshal(ev.Payload, &m)
-			claimed[m.Packet] = true
-		}
-	}
-	for _, ev := range d.evs {
-		if ev.Kind != "task_packet" {
-			continue
-		}
-		var a TaskAttempt
-		if json.Unmarshal(ev.Payload, &a) != nil {
-			continue
-		}
-		p := diagnose.Packet{ID: a.Packet, Item: d.st.Item, Task: a.Task, Attempt: a.Attempt, Reason: a.Reason, Created: ev.TS, Claimed: claimed[a.Packet],
-			ByLead: a.Wave == 0} // a Builder's task is always part of a wave
-		if tp, _, err := e.readTaskPacket(a.Packet); err == nil {
-			p.Fix, p.Writes = tp.Fix, tp.Writes
-		}
-		into[a.Packet] = p
-	}
-}
-
-// failures lists an item's failed check runs (engine runs and Builder runs) with the
+// failures lists an item's failed check runs with the
 // last n lines of their output.
 func (e *Engine) failures(pid string, d *debugItem, n int) []diagnose.Failure {
 	var out []diagnose.Failure
 	for _, ev := range d.evs {
-		if ev.Kind != "run_finished" && ev.Kind != "task_run" {
+		if ev.Kind != "run_finished" {
 			continue
 		}
 		var m struct {
@@ -624,10 +554,11 @@ func (e *Engine) failures(pid string, d *debugItem, n int) []diagnose.Failure {
 		}
 		f := diagnose.Failure{Item: d.st.Item, RunID: m.RunID, Command: r.Command, Criterion: r.Criterion, Purpose: r.Purpose, Verdict: r.Verdict, Exit: r.Exit,
 			TS: ev.TS, Ref: fmt.Sprintf("%s/events.jsonl#%d", d.st.Item, ev.Seq)}
-		if r.OutputBlob != "" && filepath.Base(r.OutputBlob) == r.OutputBlob {
-			if b, err := os.ReadFile(filepath.Join(e.projectDir(pid), "blobs", r.OutputBlob)); err == nil {
-				f.Tail = tailLines(secrets.Redact(string(b)), n)
-			}
+		if out := e.output(pid, *r); out != "" {
+			f.Tail = tailLines(secrets.Redact(out), n)
+		}
+		if isJourney(r.Command) && filepath.Base(m.RunID) == m.RunID {
+			f.Shots, _ = filepath.Glob(filepath.Join(e.shotsDir(pid, m.RunID), "*.jpg"))
 		}
 		out = append(out, f)
 	}
@@ -638,8 +569,7 @@ func (e *Engine) failures(pid string, d *debugItem, n int) []diagnose.Failure {
 // line l (same item, kind, event, tool, run and packet) within 2 s.
 func hasRealTwin(real []diagnose.Line, l diagnose.Line) bool {
 	for _, r := range real {
-		sameEvent := r.Event == l.Event || l.Kind == trace.KindCall // a rebuilt Builder call (task_claimed …) vs its live call line
-		if r.Item == l.Item && r.Kind == l.Kind && sameEvent && r.Tool == l.Tool && r.RunID == l.RunID &&
+		if r.Item == l.Item && r.Kind == l.Kind && r.Event == l.Event && r.Tool == l.Tool && r.RunID == l.RunID &&
 			(r.Packet == l.Packet || r.Packet == "" || l.Packet == "") {
 			if d := r.TS.Sub(l.TS); d > -2*time.Second && d < 2*time.Second {
 				return true

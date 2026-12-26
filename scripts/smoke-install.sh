@@ -36,15 +36,23 @@ case "$pinned" in "$home/.local/share/ship/bin/ship-${version#v}-"*) ;; *) fail 
 grep -q -- '--role' "$role" || fail "reviewer role lacks --role reviewer"
 [ "$("$pinned" version)" = "$want" ] || fail "pinned reviewer binary reports $("$pinned" version)"
 builder="$repo/.agents/agents/ship-builder.md"
-if [ -f "$builder" ]; then # 0.3.0 and later install the Builder beside the Reviewer
-  bpinned="$(grep -m1 'command:' "$builder" | sed 's/.*command: *"\{0,1\}\([^"]*\)"\{0,1\}/\1/')"
-  [ "$bpinned" = "$pinned" ] || fail "builder command '$bpinned' differs from the reviewer's '$pinned'"
-  grep -q -- '- builder' "$builder" || fail "builder role lacks --role builder"
-  grep -q '^tools: \[read_file\]$' "$builder" || fail "builder role names tools other than read_file"
-  HOME="$home" "$home/.local/bin/ship" connect antigravity --project "$repo" --undo >/dev/null 2>&1 || fail "connect --project --undo failed"
-  [ ! -e "$builder" ] || fail "--project --undo left the builder role"
-fi
+[ -f "$builder" ] || fail "no builder role beside the reviewer's"
+grep -qF "$pinned" "$builder" || fail "the builder role isn't the pinned version's"
+grep -q '^tools: \[read_file, write_file, edit_file\]$' "$builder" || fail "the builder role names other tools"
+HOME="$home" "$home/.local/bin/ship" connect antigravity --project "$repo" --undo >/dev/null 2>&1 || fail "connect --project --undo failed"
+[ ! -e "$builder" ] || fail "--project --undo left the builder role"
 
 HOME="$home" "$home/.local/bin/ship" connect antigravity --undo >/dev/null 2>&1 || fail "connect --undo failed"
 [ ! -e "$skill" ] || fail "--undo left the skill in place"
+home="$tmp/home-claude"; mkdir -p "$home"
+HOME="$home" SHIP_HOME= SHIP_HOST=claude SHIP_VERSION="$version" SHIP_BASE_URL="http://127.0.0.1:$port" sh "$here/install.sh" >"$tmp/claude.log" 2>&1 ||
+  { cat "$tmp/claude.log"; fail "install.sh for Claude Code failed"; }
+plugin="$home/.claude/skills/ship"
+for f in .claude-plugin/plugin.json .mcp.json hooks/hooks.json skills/ship/SKILL.md agents/ship-builder.md agents/ship-reviewer.md; do
+  [ -f "$plugin/$f" ] || fail "Claude Code's folder lacks $f"
+done
+[ ! -e "$home/.gemini" ] || fail "an install for Claude Code wrote Antigravity's configuration"
+HOME="$home" "$home/.local/bin/ship" connect claude --undo >/dev/null 2>&1 || fail "connect claude --undo failed"
+[ ! -e "$plugin" ] && [ ! -e "$home/.local/bin/ship" ] || fail "connect claude --undo left something behind"
+
 echo "smoke: install, reviewer and builder pins, and undo OK for $version"

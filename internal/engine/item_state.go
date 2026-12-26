@@ -1,6 +1,8 @@
 package engine
 
 import (
+	"slices"
+
 	"github.com/iD024/ship/internal/evidence"
 	"github.com/iD024/ship/internal/policy"
 	"github.com/iD024/ship/internal/record"
@@ -64,7 +66,9 @@ func foldRisk(s *State, e record.Event) {
 func foldCriteria(s *State, e record.Event) {
 	p, _ := decoded[struct {
 		Criteria []Criterion `json:"criteria"`
+		Dropped  []string    `json:"dropped"`
 	}](e)
+	s.Criteria = slices.DeleteFunc(s.Criteria, func(c Criterion) bool { return slices.Contains(p.Dropped, c.ID) })
 	for _, c := range p.Criteria {
 		s.upsertCriterion(c, e.Seq)
 	}
@@ -88,12 +92,10 @@ func (s *State) upsertCriterion(c Criterion, seq int) {
 
 func foldPlan(s *State, e record.Event) {
 	p, _ := decoded[struct {
-		Steps   []Step `json:"steps"`
-		Tasks   []Task `json:"tasks"`
-		Crew    bool   `json:"crew"`
-		CrewWhy string `json:"crew_why"`
+		Steps []Step `json:"steps"`
+		Tasks []Task `json:"tasks"`
 	}](e)
-	s.Plan, s.Tasks, s.CrewPlanned, s.CrewWhy = p.Steps, p.Tasks, p.Crew, p.CrewWhy
+	s.Plan, s.Tasks = p.Steps, p.Tasks
 }
 
 func foldStep(s *State, e record.Event) {

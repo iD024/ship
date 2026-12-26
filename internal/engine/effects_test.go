@@ -16,39 +16,23 @@ func TestInterruptedEffectsAreInspected(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r := h.repo()
-	head, _ := r.RefCommit(ctx, "HEAD")
-	wt := TW(e, repo, "it_x", "t1")
-	// A completed effect.
-	res, err := h.effect("add", map[string]string{"path": wt, "branch": taskBranch(item, "t1")}, func() (map[string]string, error) {
-		return nil, r.Add(ctx, wt, taskBranch(item, "t1"), head, nil)
-	})
-	if err != nil || res != nil {
-		t.Fatal(err)
+	head, _ := h.repo().RefCommit(ctx, "HEAD")
+	if res, err := h.effect("setup", nil, func() (map[string]string, error) { return nil, nil }); err != nil || res != nil || len(h.st.PendingEffects()) != 0 {
+		t.Fatalf("a finished effect isn't pending: %v %v", res, err)
 	}
-	if len(h.st.PendingEffects()) != 0 {
-		t.Fatal("a finished effect isn't pending")
+	// The Lead died after a commit that was made, and in a setup command.
+	for _, ef := range []Effect{{ID: "ef_A", Op: "owner_commit", Args: map[string]string{"from": head}}, {ID: "ef_B", Op: "setup"}} {
+		if err := h.append("effect_intent", "", ef); err != nil {
+			t.Fatal(err)
+		}
 	}
-	// The Lead died after an add took effect, and after a commit intent that didn't.
-	wt2 := TW(e, repo, "it_x", "t2")
-	if err := h.append("effect_intent", "", Effect{ID: "ef_A", Op: "add", Args: map[string]string{"path": wt2}}); err != nil {
-		t.Fatal(err)
-	}
-	if err := r.Add(ctx, wt2, taskBranch(item, "t2"), head, nil); err != nil {
-		t.Fatal(err)
-	}
-	if err := h.append("effect_intent", "", Effect{ID: "ef_B", Op: "commit", Args: map[string]string{"branch": taskBranch(item, "t2"), "from": head}}); err != nil {
-		t.Fatal(err)
-	}
+	sh(t, repo, "git commit -q --allow-empty -m x")
 	if p := h.st.PendingEffects(); len(p) != 2 || p[0].ID != "ef_A" {
 		t.Fatalf("pending %+v", p)
 	}
 	notes, err := h.recoverEffects(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(notes) != 2 || !strings.Contains(notes[0], "had completed") || !strings.Contains(notes[1], "runs again") {
-		t.Fatalf("notes %v", notes)
+	if err != nil || len(notes) != 2 || !strings.Contains(notes[0], "had completed") || !strings.Contains(notes[1], "runs again") {
+		t.Fatalf("notes %v %v", notes, err)
 	}
 	if len(h.st.PendingEffects()) != 0 {
 		t.Fatal("recovery closes every intent")

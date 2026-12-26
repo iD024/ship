@@ -103,6 +103,7 @@ func TestM310EmptyFolderReachesP1AfterOneYes(t *testing.T) {
 	if out := RenderFinish(r, handoff); !strings.Contains(out, "notes.txt") || !strings.Contains(out, "first commit") {
 		t.Fatalf("the result names the commit and what stays untracked:\n%s", out)
 	}
+	inNewConversation(e)
 	n, err := e.Next(ctx, NextInput{Project: repo})
 	if err != nil {
 		t.Fatal(err)
@@ -111,7 +112,7 @@ func TestM310EmptyFolderReachesP1AfterOneYes(t *testing.T) {
 		t.Fatalf("P1 did not start: %+v", n)
 	}
 	got := treeNames(t, repo, "HEAD")
-	want := []string{".agents/agents/ship-builder-lite.md", ".agents/agents/ship-builder.md", ".agents/agents/ship-reviewer.md", ".agents/hooks.json",
+	want := []string{".agents/agents/ship-builder.md", ".agents/agents/ship-reviewer.md", ".agents/hooks.json",
 		".gitignore", ".ship/charter.json", ".ship/project.json", "docs/ship/shop-design.md", "docs/ship/shop-plan.md", "docs/shop.md"}
 	if !slices.Equal(got, want) {
 		t.Fatalf("first commit holds\n%v, want\n%v", got, want)
@@ -214,6 +215,7 @@ func TestM310SecretStopsTheFirstCommit(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "docs/shop.md:") || !strings.Contains(err.Error(), "aws-access-key") || strings.Contains(err.Error(), "ABCDEFGHIJKLMNOP") {
 		t.Fatalf("finish: %v", err)
 	}
+	inNewConversation(e)
 	n, err := e.Next(ctx, NextInput{Project: repo})
 	if err != nil || n.Action != "ask" || !strings.Contains(n.Ask, "docs/shop.md:") {
 		t.Fatalf("next: %v %+v", err, n)
@@ -300,6 +302,7 @@ func TestM310UnusableAgentsAreToldOnceUpFront(t *testing.T) {
 			}
 			yes(t, e, intake)
 			finish(t, e, intake)
+			inNewConversation(e)
 			n, err := e.Next(ctx, NextInput{Project: repo})
 			if err != nil || n.Action != "do" {
 				t.Fatalf("the Lead builds: %v %+v", err, n)
@@ -360,7 +363,7 @@ func TestM310UnbornRepoKeepsWhatIsStaged(t *testing.T) {
 	}
 }
 
-// A project that has everything hears nothing.
+// A project that has everything hears nothing about setup.
 func TestM310NothingMissingSaysNothing(t *testing.T) {
 	t.Parallel()
 	repo := partsRepo(t, parallelCharter, true)
@@ -369,7 +372,7 @@ func TestM310NothingMissingSaysNothing(t *testing.T) {
 	if _, err := e.Record(ctx, RecordInput{Item: intake, Kind: "design", Text: testDesign}); err != nil {
 		t.Fatal(err)
 	}
-	if ask := intakeNext(stateOf(t, e, intake)); strings.Contains(ask, "After your yes") {
+	if ask := intakeNext(stateOf(t, e, intake)); strings.Contains(ask, "After your yes, SHIP will") {
 		t.Fatalf("offer:\n%s", ask)
 	}
 	if stateOf(t, e, intake).SpecSetup != nil {
@@ -399,5 +402,88 @@ func TestM310OtherWorkStillNeedsGit(t *testing.T) {
 	}
 	if m, _ := filepath.Glob(filepath.Join(e.Home, "nogit", "*")); len(m) != 0 {
 		t.Fatalf("left behind: %v", m)
+	}
+}
+
+// The review and the end of a run cost most when they come on top of the planning: in one
+// conversation each of their steps sent the whole history again.
+func TestM40OneNewConversationRightAfterTheYes(t *testing.T) {
+	t.Parallel()
+	for name, run := range map[string]func(*testing.T) (*conductFx, string){
+		"agents installed by the yes": func(t *testing.T) (*conductFx, string) {
+			f, offer, planned := installedRun(t, crewPart())
+			has(t, offer, "new conversation", "/ship continue")
+			return f, planned
+		},
+		"agents there before": func(t *testing.T) (*conductFx, string) {
+			repo := partsRepo(t, autoCharter, true)
+			e := fastConduct(newEngine(t, t.TempDir()))
+			intake := intakeWith(t, e, repo, []obj{crewPart()})
+			designAndYes(t, e, intake)
+			_, planned := finishText(t, e, intake)
+			return &conductFx{e: e, repo: repo}, planned
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f, planned := run(t)
+			has(t, planned, "/ship continue", "end your turn")
+			if strings.Count(planned, "new conversation") != 1 {
+				t.Fatalf("say it once:\n%s", planned)
+			}
+			r := f.next(t, NextInput{})
+			if r.Action != "ask" || len(r.Invoke) != 0 {
+				t.Fatalf("the first step, in the conversation of the yes: %+v", r)
+			}
+			has(t, r.Ask, "new conversation", "/ship continue")
+			// The new one has the same SHIP server, and starts with /ship continue.
+			if _, err := f.e.Start(ctx, StartInput{Project: f.repo, Continue: true}); err != nil {
+				t.Fatal(err)
+			}
+			if r = f.next(t, NextInput{}); r.Action != "invoke" {
+				t.Fatalf("in the new conversation: %+v", r)
+			}
+		})
+	}
+}
+
+// An owner who opened the new conversation when the plan was finished isn't stopped again.
+func TestM310NoStopInAConversationOpenedAfterTheYes(t *testing.T) {
+	t.Parallel()
+	for name, open := range map[string]func(*testing.T, *conductFx){
+		"continue": func(t *testing.T, f *conductFx) {
+			if _, err := f.e.Start(ctx, StartInput{Project: f.repo, Continue: true}); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"another server": func(_ *testing.T, f *conductFx) { f.e.Session = New(f.e.Home, "lead").Session },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f, _, _ := installedRun(t, crewPart())
+			open(t, f)
+			if r := f.next(t, NextInput{}); r.Action != "invoke" {
+				t.Fatalf("%+v", r)
+			}
+		})
+	}
+}
+
+// Who stays in the conversation is asked once, and not again before the review.
+func TestM40StayingInTheConversationIsAskedOnce(t *testing.T) {
+	t.Parallel()
+	p := barePart("grep -q alpha a.txt")
+	p["risk"] = "sensitive"
+	f, _, _ := installedRun(t, p)
+	r := f.next(t, NextInput{})
+	if r.Action != "ask" || !strings.Contains(r.Ask, "new conversation") || !strings.Contains(r.Next, "stay here") {
+		t.Fatalf("%+v", r)
+	}
+	if r = f.next(t, NextInput{}); r.Action != "invoke" || r.Step != "P1 builder" {
+		t.Fatalf("%+v", r)
+	}
+	f.build(t, r.Invoke[0], map[string]string{"a.txt": "alpha\n"})
+	if r = f.next(t, NextInput{Disclosures: "none"}); r.Action != "invoke" || r.Invoke[0].Agent != "ship-reviewer" {
+		t.Fatalf("%+v", r)
 	}
 }

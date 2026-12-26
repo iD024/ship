@@ -6,7 +6,6 @@ import (
 	"regexp"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/iD024/ship/internal/connect"
 )
@@ -53,90 +52,6 @@ func (f *conductFx) say(t *testing.T, item, ref, words string) string {
 		t.Fatalf("%s: %v", ref, err)
 	}
 	return out
-}
-
-func (f *conductFx) ahead(d time.Duration) {
-	f.e.Now = func() time.Time { return time.Now().Add(d) }
-	f.b.Now = f.e.Now
-}
-
-// A Builder that is overdue twice left ship_next waiting for ever, and the owner's grant
-// changed nothing.
-func TestM310OverdueBuilderAsksAndTheChatReplyRetries(t *testing.T) {
-	t.Parallel()
-	f := newConduct(t, parallelCharter, true, twoParts()[:1])
-	r := f.next(t, NextInput{})
-	f.b.BuilderPacket(ctx, reTk.FindString(r.Invoke[0].Message))
-	f.ahead(3 * time.Hour)
-	if r = f.next(t, NextInput{}); r.Action != "invoke" {
-		t.Fatalf("the automatic retry: %+v", r)
-	}
-	f.b.BuilderPacket(ctx, reTk.FindString(r.Invoke[0].Message))
-	f.ahead(6 * time.Hour)
-	r = f.next(t, NextInput{})
-	item := partItem(t, f, "P1")
-	if r.Action != "ask" || !strings.Contains(r.Ask, `ref="retry T1"`) || !strings.Contains(r.Ask, `ref="go-solo"`) || !strings.Contains(r.Ask, "item="+item) {
-		t.Fatalf("an overdue Builder without retries: %+v", r)
-	}
-	if again := f.next(t, NextInput{}); again.Action != "ask" || f.attempts(t) != 2 {
-		t.Fatalf("nothing starts without the owner: %+v", again)
-	}
-	f.say(t, item, "retry T1", "give it one more go")
-	r = f.next(t, NextInput{})
-	if r.Action != "invoke" || f.attempts(t) != 3 {
-		t.Fatalf("after the owner's reply: %+v (%d attempts)", r, f.attempts(t))
-	}
-	f.build(t, r.Invoke[0], true, map[string]string{"a.txt": "alpha\n"})
-	d := f.next(t, NextInput{})
-	if d.Action != "done" || !strings.Contains(d.Report, "SPEC VERIFIED") || !strings.Contains(d.Report, "give it one more go") || !strings.Contains(d.Report, "retry T1") {
-		t.Fatalf("the final report lists the owner's decision: %+v", d)
-	}
-}
-
-// The same grant from the terminal, after the checks failed on the merged code.
-func TestM310GrantAfterIntegrationFailureIsHonoured(t *testing.T) {
-	t.Parallel()
-	charter := `{"schema":"ship.charter/1","preset":"none","done_checks":[],"team":{"parallel":"on"},"conduct":{"fix_attempts":0}}`
-	f := newConduct(t, charter, true, pairPart())
-	r := f.next(t, NextInput{})
-	f.build(t, r.Invoke[0], true, map[string]string{"a.txt": "alpha\n"})
-	f.build(t, r.Invoke[1], true, map[string]string{"b.txt": "beta\n"})
-	r = f.next(t, NextInput{})
-	item := partItem(t, f, "P1")
-	if r.Action != "ask" || !strings.Contains(r.Ask, `ref="retry T2"`) || strings.Contains(r.Ask, "TASK") {
-		t.Fatalf("%+v", r)
-	}
-	if _, err := owner(f.e).Decide(ctx, item, "retry-task", "T2", "once more"); err != nil {
-		t.Fatal(err)
-	}
-	r = f.next(t, NextInput{})
-	if r.Action != "invoke" || len(r.Invoke) != 1 || !strings.Contains(r.Invoke[0].Message, "task T2") {
-		t.Fatalf("the grant is ignored: %+v", r)
-	}
-	f.build(t, r.Invoke[0], false, map[string]string{"b.txt": "beta-with-alpha\n"})
-	if d := f.next(t, NextInput{}); d.Action != "done" {
-		t.Fatalf("%+v", d)
-	}
-}
-
-// An overdue fix of the part's finish waited for ever too.
-func TestM310OverdueFinishFixAsks(t *testing.T) {
-	t.Parallel()
-	charter := `{"schema":"ship.charter/1","preset":"none","team":{"parallel":"on"},"done_checks":[{"name":"lint","command":"./lint.sh"}]}`
-	f := newConduct(t, charter, true, twoParts()[:1])
-	r := f.next(t, NextInput{})
-	f.build(t, r.Invoke[0], true, map[string]string{"a.txt": "alpha\n"})
-	if r = f.next(t, NextInput{}); r.Step != "P1 finish fix" {
-		t.Fatalf("%+v", r)
-	}
-	f.b.BuilderPacket(ctx, reTk.FindString(r.Invoke[0].Message))
-	f.ahead(3 * time.Hour)
-	if r = f.next(t, NextInput{}); r.Action != "ask" || !strings.Contains(r.Next, "ship_next(fix=") {
-		t.Fatalf("an overdue fix: %+v", r)
-	}
-	if r = f.next(t, NextInput{Fix: "try again"}); r.Action != "invoke" || r.Step != "P1 finish fix" {
-		t.Fatalf("the owner's fix: %+v", r)
-	}
 }
 
 func TestM310ChatGoSolo(t *testing.T) {
@@ -260,7 +175,7 @@ func TestM310TerminalOnlyDecisions(t *testing.T) {
 	if r := finish(t, e, item); r.Status != StReadyForReview {
 		t.Fatalf("%+v", r)
 	}
-	for _, ref := range []string{"review-accept", "waive review", "waive secrets", "lower-risk routine", "approve-charter", "dismiss-finding F1", "extend-budget", "close-with-exception", "approve-design", "apply-integration", "commit"} {
+	for _, ref := range []string{"review-accept", "waive review", "waive secrets", "lower-risk routine", "approve-charter", "dismiss-finding F1", "extend-budget", "close-with-exception", "approve-design", "commit"} {
 		out, err := e.Record(ctx, RecordInput{Item: item, Kind: "decision", Source: "user_chat", Ref: ref, Text: "yes, do it"})
 		if err == nil || !strings.Contains(err.Error(), "terminal") {
 			t.Fatalf("%s: %v %s", ref, err, out)

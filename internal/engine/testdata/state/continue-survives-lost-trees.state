@@ -69,7 +69,6 @@
 .Tasks[0].Criteria[0] = "AC1"
 .Tasks[0].Writes[0]
 .Tasks[0].Writes[0] = "a.txt"
-.CrewWhy = "Builders can't be used here"
 .Runs[0]
 .Runs[0].Schema = "ship.evidence/1"
 .Runs[0].ID = "ev_01MAJ98B40PYK1Z7Y9DD"
@@ -124,8 +123,6 @@
 .PartBuilder.Waves[0]
 .PartBuilder.Waves[0].Tasks[0]
 .PartBuilder.Waves[0].Tasks[0] = "T1"
-.PartBuilder.Waves[0].By = "lead"
-.PartBuilder.Waves[0].Why = "Builders can't be used here"
 .PartBuilder.Session = "ses_01MAJ98B124G1RHF4P12"
 .PartBuilder.TS = 2026-12-23T20:25:03.843858272Z
-after each of 10 events: 7df3a1aa6d92c5bf7e5fddbe94a28ad36f74d0b4cd1b8e7b28dc8b1750c60dbe
+after each of 10 events: e27e2b216819080492453f954e60d30bfcaead597cd8ea89cd8caf2bdad6a66c

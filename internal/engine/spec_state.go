@@ -54,7 +54,6 @@ func foldSpecSetup(s *State, e record.Event) {
 
 func foldSpecReady(s *State, e record.Event) {
 	if p, ok := decoded[SpecReady](e); ok {
-		p.Session, p.TS = e.Session, e.TS
 		s.SpecReady = &p
 	}
 }

@@ -100,16 +100,16 @@ func nextAction(s *State, c policy.Charter, snap string) string {
 		}
 		return "If a design choice is open, show one short proposal in chat and end your turn; don't call ship_status while you wait. When the user agrees, record their exact words with ship_record(kind=decision, source=user_chat, text=…), then the criteria. If the request is already specific (or the user said \"just build it\"), state your assumptions and " + strings.ToLower(record[:1]) + record[1:]
 	}
-	// A part the Conductor drives (it has conduct steps) moves on only through
-	// ship_next, never a hand-made finish: after an ask the owner's words go there too.
-	if s.SpecRole == "part" && s.LastStep != nil {
+	// A planned part moves on only through ship_next, never a hand-made finish: after an
+	// ask the owner's words go there too.
+	if s.SpecRole == "part" && len(s.Tasks) > 0 {
 		n := "Call ship_next(project=" + s.Root + ", spec=" + s.Spec + "): the engine runs the part's checks, fixes and commit."
-		if s.LastStep.Action == "ask" {
+		if s.LastStep != nil && s.LastStep.Action == "ask" && !s.LastStep.NewConv {
 			n += " It last asked the owner: pass their answer (after a failed fix, their \"fix it\" goes in ship_next(fix=…)). Don't edit product files yourself."
 		}
 		return n
 	}
-	if n := crewNext(s, c, snap); n != "" {
+	if n := s.crewOut(); n != "" {
 		return n
 	}
 	step := ""
@@ -243,6 +243,8 @@ func critLine(s *State, c policy.Charter, cr Criterion, snap string) string {
 				green = "GREEN ✓ in the attempt under review (" + s.LastFinish.EvidenceIDs[i] + ")"
 			}
 		}
+	case unseen(st.current):
+		green = notSeen
 	case st.current != nil:
 		green = "GREEN ✓ current (" + st.current.ID + ")"
 	case st.stale != nil && st.last != nil && st.last.Snapshot == snap && !evidence.IsPass(*st.last):
@@ -281,16 +283,24 @@ func RenderBriefing(s *State, c policy.Charter, snap string, extra []string) str
 	}
 	var b strings.Builder
 	// Stable lines first (repo, guard, charter, skills), then the item's state.
-	fmt.Fprintf(&b, "SHIP item %s — %s / %s — %s\n", s.Item, s.Mode, s.Risk, displayedStatus(s, c, snap))
+	kind := s.Mode + " / " + s.Risk
+	if s.SpecRole == "intake" {
+		kind = "plan a build from a spec, read-only"
+	}
+	fmt.Fprintf(&b, "SHIP item %s — %s — %s\n", s.Item, kind, displayedStatus(s, c, snap))
 	fmt.Fprintf(&b, "Repo: %s\n", s.Root)
 	b.WriteString(guardText(s) + "\n")
 	fmt.Fprintf(&b, "Adapters: %s\n", adapters())
-	if !readOnly(s.Mode) {
-		if len(c.DoneChecks) > 0 {
-			var names []string
-			for _, d := range c.DoneChecks {
-				names = append(names, "`"+d.Command+"`")
-			}
+	brief := s.oneBuilder() && !Terminal(s.Status) // its task file has the rest
+	if !readOnly(s.Mode) && !brief {
+		var names []string
+		for _, d := range c.DoneChecks {
+			names = append(names, "`"+d.Command+"`")
+		}
+		for _, d := range s.RunChecks { // the plan's
+			names = appendNew(names, "`"+d.Command+"`")
+		}
+		if len(names) > 0 {
 			fmt.Fprintf(&b, "Done checks (run fresh by ship_finish): %s\n", strings.Join(names, ", "))
 		} else {
 			b.WriteString("Done checks: none in .ship/charter.json (only criteria will be checked).\n")
@@ -306,12 +316,14 @@ func RenderBriefing(s *State, c policy.Charter, snap string, extra []string) str
 	}
 	extra = volatile
 	fmt.Fprintf(&b, "Request: %s\n", clip(s.Request, 400))
-	fmt.Fprintf(&b, "Why this mode and risk: %s\n", clip(s.Reason, 200))
+	if s.SpecRole == "" {
+		fmt.Fprintf(&b, "Why this mode and risk: %s\n", clip(s.Reason, 200))
+	}
 	for _, r := range s.RiskRaises {
 		fmt.Fprintf(&b, "Risk change: %s\n", clip(r, 200))
 	}
 	fmt.Fprintf(&b, "Snapshot now: %s\n", snap)
-	if line := reviewLine(s, snap); line != "" {
+	if line := reviewLine(s, snap); line != "" && (len(s.Reviews) > 0 || reviewOffLine(s.Mode, s.Risk, c) == "") {
 		b.WriteString(line + "\n")
 	}
 	if r := s.LastReconcile; r != nil && r.Seq == s.lastReconcileSeq() {
@@ -331,15 +343,13 @@ func RenderBriefing(s *State, c policy.Charter, snap string, extra []string) str
 			fmt.Fprintf(&b, "Resume: stopped %d command(s) left running by a previous session.\n", len(r.KilledOrphans))
 		}
 	}
-	if !readOnly(s.Mode) {
-		if len(s.Criteria) > 0 {
-			b.WriteString("Criteria:\n")
-			for _, cr := range s.Criteria {
-				b.WriteString(critLine(s, c, cr, snap) + "\n")
-			}
+	if !readOnly(s.Mode) && !brief && len(s.Criteria) > 0 {
+		b.WriteString("Criteria:\n")
+		for _, cr := range s.Criteria {
+			b.WriteString(critLine(s, c, cr, snap) + "\n")
 		}
 	}
-	if len(s.Plan) > 0 {
+	if len(s.Plan) > 0 && !brief {
 		var ps []string
 		for _, p := range s.Plan {
 			if s.PlanTracked {
@@ -452,7 +462,9 @@ func renderHandoffAt(s *State, c policy.Charter, snap, tree string) string {
 	if who := s.builtBy(); who != "" {
 		fmt.Fprintf(&b, "Built by: %s.\n", who)
 	}
-	b.WriteString(crewBlock(s))
+	if o := s.lastHandout(); s.builderOut() {
+		fmt.Fprintf(&b, "Builder: has %s since %s.\n", o.File, o.TS.Local().Format("15:04"))
+	}
 
 	b.WriteString("\n## 4. What changed, and what is not saved\n")
 	if s.SpecReady != nil && s.SpecReady.Git { // planned before the folder had git
@@ -572,115 +584,4 @@ func guardText(s *State) string {
 		return s.Guard
 	}
 	return "Guard: OFF (checked mode: the engine enforces its gates through ship_* tools). Run every build/test command with ship_run, never in the terminal."
-}
-
-// crewNext is the next action while a crew's work isn't in the checkout yet, or right after
-// it landed; "" when the ordinary rules apply (no crew, solo, or proven).
-func crewNext(s *State, c policy.Charter, snap string) string {
-	cr := s.Crew
-	if s.oldCrewOut() {
-		return "The Builders' work isn't in your checkout yet: " + takeOverCall(s) + "."
-	}
-	if s.leadBuilds() || cr != nil && cr.Solo != "" || s.SpecRole != "part" && cr == nil || !s.CrewPlanned {
-		return ""
-	}
-	held := cr != nil && cr.Apply != nil && !cr.Apply.Applied
-	if s.mixed() && !held {
-		if n, _ := s.turn(); n > 0 {
-			return "Call ship_next(project): the engine hands out each wave, to Builders or to you, and runs the checks and the commit itself."
-		}
-	}
-	if held {
-		return fmt.Sprintf("The crew's work is held on branch %s (%s). Tell the user: they merge it themselves, or put those files back and run %s.", cr.Apply.Branch, cr.Apply.Reason, offer(s, c, snap, "apply-integration", ""))
-	}
-	if cr != nil && cr.Apply != nil {
-		for _, k := range s.Criteria {
-			if st := statusOf(s, k, snap, c.EnvKeys); st.current == nil && !st.needsRed(s, k) {
-				return "The crew's work is applied to your checkout: prove it there with ship_run(criterion=all, purpose=green), then fix anything that fails in your checkout."
-			}
-		}
-		return ""
-	}
-	own := map[string]bool{}
-	for _, t := range s.Tasks {
-		for _, id := range t.Criteria {
-			own[id] = !t.LeadFirst // the Lead proves a lead-first task's in the checkout
-		}
-	}
-	for _, k := range s.Criteria {
-		if own[k.ID] {
-			continue
-		}
-		if st := statusOf(s, k, snap, c.EnvKeys); st.needsRed(s, k) {
-			return fmt.Sprintf("Before the crew starts, write the failing test for %s (%s) in your checkout and run `%s` with ship_run(purpose=red, criterion=%s).", k.ID, k.Expect, k.Check, k.ID)
-		}
-	}
-	return "Call ship_next(project): the engine runs setup, the Builders' waves, the checks and the commit itself."
-}
-
-// crewBlock is the handoff's view of a crew: where it stands and each task's state.
-func crewBlock(s *State) string {
-	if len(s.Tasks) == 0 {
-		return ""
-	}
-	var b strings.Builder
-	c := s.Crew
-	switch {
-	case (s.leadBuilds() || s.SpecRole != "part") && (c == nil || len(c.Waves) == 0):
-		return "" // the Lead builds it: a part's "Built by" line says so
-	case s.mixed():
-		if n, by := s.turn(); n > 0 && (c == nil || c.Apply == nil || c.Apply.Applied) {
-			fmt.Fprintf(&b, "Waves: %d of %d is next or running, by %s.\n", n, len(s.PartBuilder.Waves), map[string]string{byLead: "the Lead", byBuilders: "Builders"}[by])
-			break
-		}
-		if c != nil && c.Apply != nil && !c.Apply.Applied {
-			fmt.Fprintf(&b, "Crew: work held on branch %s (%s).\n", c.Apply.Branch, c.Apply.Reason)
-			break
-		}
-		b.WriteString("Waves: all built; their work is in the checkout.\n")
-	case !s.CrewPlanned:
-		fmt.Fprintf(&b, "Crew: not used (%s); the Lead builds the tasks in order.\n", orUnknown(s.CrewWhy))
-		return b.String()
-	case c == nil || len(c.Waves) == 0:
-		b.WriteString("Crew: planned, not started.\n")
-		return b.String()
-	case c.Solo != "":
-		fmt.Fprintf(&b, "Crew: stopped (%s); the Lead builds what's left.\n", c.Solo)
-	case c.Apply != nil && c.Apply.Applied:
-		fmt.Fprintf(&b, "Crew: done; work applied to the checkout from %s (branches kept until `ship clean %s`).\n", shortID(c.Apply.Commit), s.Item)
-	case c.Apply != nil:
-		fmt.Fprintf(&b, "Crew: work held on branch %s (%s).\n", c.Apply.Branch, c.Apply.Reason)
-	default:
-		plan := len(c.wavePlan())
-		fmt.Fprintf(&b, "Crew: wave %d of %d running.\n", len(c.Waves), plan)
-	}
-	for _, t := range s.Tasks {
-		var a *TaskAttempt
-		if c != nil {
-			a = c.Latest(t.ID)
-		}
-		state := "not started"
-		switch {
-		case s.leadTask(t.ID) && (a == nil || a.Wave == 0):
-			state = "the Lead's"
-			if s.Issued["done:"+t.ID] {
-				state += ", done"
-			}
-		case t.LeadFirst:
-			state = "lead-first (the Lead's)"
-		case a == nil:
-		case a.Report != nil:
-			state = fmt.Sprintf("reported, attempt %d (%s)", a.Attempt, listFiles(a.Report.Files, 6))
-		case a.Superseded != "":
-			state = fmt.Sprintf("attempt %d stopped (%s)", a.Attempt, a.Superseded)
-		case a.HandIn != nil:
-			state = fmt.Sprintf("attempt %d is built, but SHIP couldn't take its files: %s", a.Attempt, clip(a.HandIn.Error, 300))
-		case a.Claimed.IsZero():
-			state = fmt.Sprintf("attempt %d open (%s, not started yet)", a.Attempt, a.Packet)
-		default:
-			state = fmt.Sprintf("attempt %d open (%s, due %s)", a.Attempt, a.Packet, a.Deadline.Local().Format("15:04"))
-		}
-		fmt.Fprintf(&b, "- %s %s: %s\n", t.ID, t.Title, state)
-	}
-	return b.String()
 }

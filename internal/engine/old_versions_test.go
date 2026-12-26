@@ -40,7 +40,7 @@ func have(p string) bool { _, err := os.Stat(p); return err == nil }
 
 func TestCleanOldVersionsIsForThePerson(t *testing.T) {
 	e, _, bin := versionStore(t)
-	for _, actor := range []string{"lead", ActorBuilder, ActorReviewer} {
+	for _, actor := range []string{"lead", ActorReviewer} {
 		e.Actor = actor
 		for _, dry := range []bool{true, false} {
 			if out, err := e.CleanOldVersions(dry); err == nil || !strings.Contains(err.Error(), "run by the user") {

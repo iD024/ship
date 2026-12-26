@@ -14,7 +14,9 @@ import (
 	"time"
 
 	"github.com/iD024/ship/internal/fsx"
+	"github.com/iD024/ship/internal/host"
 	"github.com/iD024/ship/internal/policy"
+	"github.com/iD024/ship/internal/trace"
 )
 
 // Accept in chat. The owner may close a reviewed item with a chat reply instead of
@@ -128,13 +130,6 @@ func (h *handle) askReview(ctx context.Context) (show, reply string, err error) 
 	}
 	b.WriteString(".\n")
 	caveats := slices.Clone(f.Caveats)
-	if r.Report != nil {
-		for _, m := range r.Report.Acceptance {
-			if m.Status != "met" {
-				caveats = append(caveats, fmt.Sprintf("the Reviewer marked %s %s: %s", m.Criterion, m.Status, orUnknown(clip(m.Note, 160))))
-			}
-		}
-	}
 	if len(caveats) == 0 {
 		b.WriteString("Caveats: none.\n")
 	} else {
@@ -163,7 +158,7 @@ func statement(s string) string { return strings.ReplaceAll(s, "?", ".") }
 func (e *Engine) acceptInChat(ctx context.Context, h *handle, d ownerDecision, words string) (string, error) {
 	s := h.st
 	switch {
-	case e.Actor == ActorBuilder || e.Actor == ActorReviewer:
+	case e.Actor == ActorReviewer:
 		return "", errors.New("decision: only the Lead passes on the owner's reply")
 	case e.CLI:
 		return "", fmt.Errorf("decision: in the terminal the owner accepts a review with `ship decide %s review-accept`; a chat reply is recorded with the Lead's ship_record tool", s.Item)
@@ -202,6 +197,34 @@ func (e *Engine) acceptInChat(ctx context.Context, h *handle, d ownerDecision, w
 	return out, nil
 }
 
+// landInChat takes a finished spec into the owner's branch after their yes in the chat. It
+// only moves the branch to commits that are there; anything else is for ship commit.
+func (e *Engine) landInChat(ctx context.Context, h *handle, words string) (string, error) {
+	s := h.st
+	own := "they run `ship commit --spec " + s.Spec + "` in their own terminal"
+	switch {
+	case e.Actor == ActorReviewer:
+		return "", errors.New("decision: only the Lead passes on the owner's reply")
+	case e.CLI:
+		return "", errors.New("decision: in the terminal " + own)
+	case s.LastStep == nil || s.LastStep.Action != "done":
+		return "", errors.New("decision: call ship_next first and show the owner its report")
+	}
+	if _, err := e.proveWords(ctx, s, words, s.Updated); err != nil {
+		return "", fmt.Errorf("decision: %w. Nothing was moved. Ask the owner again, or %s", err, own)
+	}
+	landed, note, err := e.landBranch(ctx, s.Root, e.specViewOf(s.Project, s.Spec), false)
+	if err != nil {
+		return "", err
+	}
+	if landed == "" {
+		why, _, _ := strings.Cut(note, ", so ")
+		return "", fmt.Errorf("decision: %s. Nothing was moved. To commit the parts anew, %s", cmpOr(strings.TrimSuffix(why, "."), "the run has no branch"), own)
+	}
+	e.TraceCall("", s.Root, trace.Line{Kind: trace.KindGit, Event: "landed", Spec: s.Spec, Text: trace.Text(landed)})
+	return landed, h.append("decision", "", map[string]string{"text": words, "source": "user_chat", "ref": "commit"})
+}
+
 // closeAccepted keeps what the owner accepted, and commits a part.
 func (h *handle) closeAccepted(ctx context.Context) string {
 	h.keepTree(ctx, "finish", h.st.LastFinish.Tree)
@@ -225,8 +248,8 @@ func (e *Engine) acceptSeenPath(item string) string {
 	return filepath.Join(e.hooksDir(), "accept", item+".json")
 }
 
-// noteAccept keeps what the hook knows about a review-accept call, for the call itself. It
-// reports whether the call is one, and comes from a subagent's conversation.
+// noteAccept keeps what the hook knows about a review-accept or commit call, for the call
+// itself. It reports whether the call is one, and comes from a subagent's conversation.
 func (e *Engine) noteAccept(in *hookInput) (subagent bool) {
 	var args struct {
 		ToolName  string
@@ -236,7 +259,7 @@ func (e *Engine) noteAccept(in *hookInput) (subagent bool) {
 		return false
 	}
 	a := args.Arguments
-	if d, ok := parseDecision(a.Ref); !ok || d.action != "review-accept" || reItemID.FindString(a.Item) != a.Item || a.Item == "" {
+	if d, ok := parseDecision(a.Ref); !ok || d.action != "review-accept" && d.action != "commit" || reItemID.FindString(a.Item) != a.Item || a.Item == "" {
 		return false
 	}
 	seen := acceptSeen{TS: e.Now().UTC(), Conversation: in.ConversationID, Root: in.RootConversationID, Words: a.Text, Last: in.LastUserInput, Transcript: in.TranscriptPath}
@@ -289,7 +312,7 @@ func (e *Engine) proveWords(ctx context.Context, s *State, words string, asked t
 			}
 			switch {
 			case earlier:
-				return "", errors.New("the user wrote that before READY FOR REVIEW was shown for these files")
+				return "", errors.New("the user wrote that before SHIP showed what it is about")
 			case !inLast:
 				return "", errors.New("the conversation has no such message of the user")
 			case wait < 4:
@@ -359,26 +382,34 @@ func userWords(content string) string {
 	return content
 }
 
-type userMessage struct {
+// message is what the user typed, or (Agent) what the agent wrote to them.
+type message struct {
 	At    time.Time
 	Words string
+	Agent bool
 }
 
-// userMessages reads the user's messages from the host's transcript (one JSON object per
-// line). The full transcript is preferred: the short one cuts long messages.
-func userMessages(path string) ([]userMessage, error) {
+// userMessages reads the user's messages from the host's transcript.
+func userMessages(path string) ([]message, error) {
+	msgs, err := conversation(path)
+	return slices.DeleteFunc(msgs, func(m message) bool { return m.Agent }), err
+}
+
+// conversation reads the host's transcript (one JSON object per line). The full transcript
+// is preferred: the short one cuts long messages.
+func conversation(path string) ([]message, error) {
 	if !filepath.IsAbs(path) {
 		return nil, errors.New("no transcript")
 	}
 	if full := filepath.Join(filepath.Dir(path), "transcript_full.jsonl"); full != path {
-		if msgs, err := readMessages(full); err == nil && len(msgs) > 0 {
+		if msgs, err := readMessages(full); err == nil && slices.ContainsFunc(msgs, func(m message) bool { return !m.Agent }) {
 			return msgs, nil
 		}
 	}
 	return readMessages(path)
 }
 
-func readMessages(path string) ([]userMessage, error) {
+func readMessages(path string) ([]message, error) {
 	fi, err := os.Stat(path)
 	if err != nil || !fi.Mode().IsRegular() || fi.Size() > maxTranscript {
 		return nil, errors.New("the transcript can't be read")
@@ -387,19 +418,28 @@ func readMessages(path string) ([]userMessage, error) {
 	if err != nil {
 		return nil, err
 	}
-	var out []userMessage
+	var out []message
 	sc := bufio.NewScanner(bytes.NewReader(data))
 	sc.Buffer(nil, maxTranscript)
 	for sc.Scan() {
-		if !bytes.Contains(sc.Bytes(), []byte("USER_INPUT")) {
+		if !bytes.Contains(sc.Bytes(), []byte("USER_INPUT")) && !bytes.Contains(sc.Bytes(), []byte("PLANNER_RESPONSE")) {
+			if s, ok := host.ClaudeSaid(sc.Bytes()); ok {
+				out = append(out, message(s))
+			}
 			continue
 		}
 		var l struct {
 			Source, Type, Content string
 			CreatedAt             time.Time `json:"created_at"`
 		}
-		if json.Unmarshal(sc.Bytes(), &l) == nil && l.Source == "USER_EXPLICIT" && l.Type == "USER_INPUT" && !l.CreatedAt.IsZero() {
-			out = append(out, userMessage{l.CreatedAt, userWords(l.Content)})
+		if json.Unmarshal(sc.Bytes(), &l) != nil || l.CreatedAt.IsZero() {
+			continue
+		}
+		switch {
+		case l.Source == "USER_EXPLICIT" && l.Type == "USER_INPUT":
+			out = append(out, message{At: l.CreatedAt, Words: userWords(l.Content)})
+		case l.Source == "MODEL" && l.Type == "PLANNER_RESPONSE" && strings.TrimSpace(l.Content) != "":
+			out = append(out, message{At: l.CreatedAt, Words: l.Content, Agent: true})
 		}
 	}
 	return out, sc.Err()

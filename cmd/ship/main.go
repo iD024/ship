@@ -29,12 +29,12 @@ You use the CLI:
                                              item here, one item, or one line per item
   ship stats --spec PATH [--project DIR]     per part of a spec run: quota, Builders, fixes, takeovers, minutes
   ship meter quota N [--project DIR]         record the quota percentage the App shows (0-100) for the current part
-  ship stats ITEM --compare OTHER            ITEM's figures beside OTHER's (a crew run vs a solo run)
+  ship stats ITEM --compare OTHER            ITEM's figures beside OTHER's
   ship decide ITEM ACTION [TARGET] --reason "…"
         actions: review-accept | approve-charter | approve-design | dismiss-finding ID
                  | waive secrets|review|red:AC1 | lower-risk routine|standard
                  | extend-budget | unblock | cancel | close-with-exception
-                 | retry-task TASK | go-solo | apply-integration   (a crew item)
+                 | go-solo   (a part of a spec: the Lead builds what is left of it)
         review-accept    accept the last successful finish attempt (same files, charter, evidence
                          and independent review)
         approve-design   approve the current design (sensitive designs; standard designs may be
@@ -45,15 +45,16 @@ You use the CLI:
         approve-charter  accept the current .ship/charter.json after it weakened the approved rules;
                          it also becomes the project's baseline for new items
         waive secrets    covers the current snapshot only; waive red:AC1 covers AC1 as now defined
-        retry-task       one more Builder attempt at TASK; go-solo stops the crew; apply-integration
-                         applies held crew work once your overlapping edits are put back
-  ship clean ITEM [--project DIR]            remove an item's crew worktrees, ship/ITEM/ branches
+  ship clean ITEM [--project DIR]            remove an item's worktrees, ship/ITEM/ branches
                                              and base ref (refused while its work isn't applied)
   ship clean --old-versions [--dry-run]      remove the SHIP binaries nothing uses any more; says what it
                                              keeps and why. Yours to run
   ship commit ITEM [--message TEXT] [--dry-run]   commit a finished item's files (yours to run; never pushes)
   ship commit --spec PATH [--dry-run]        commit every finished part of a spec, in order, one commit each
   ship spec PATH [--project DIR]             a spec's parts, their status and open questions
+  ship journey PLAN.json [J1 …] [--shots DIR] [--project DIR]
+                                             open the app a plan names in a hidden browser and do its journeys;
+                                             exit code 1 = one failed, 3 = there is no browser to check with
   ship doctor                                environment checks
   ship timeline [ITEM|--spec PATH|--last|--since 2h] [--json|--html FILE] [--project DIR]
                                              what happened, in order: one plain line per call, run, hook and
@@ -74,8 +75,12 @@ You use the CLI:
   ship connect antigravity --project DIR [--dry-run|--undo]
                                              opt a repository in: workspace hooks (guard) and the
                                              ship-reviewer and ship-builder subagents in DIR/.agents
-  ship hook EVENT                            answer an Antigravity hook event (stdin JSON); used by
-                                             the workspace hooks, always exits 0
+  ship connect claude [--dry-run|--undo] [--short] [--allow-mcp]
+                                             put SHIP in Claude Code: one folder, ~/.claude/skills/ship. Start it
+                                             with /ship:ship. --short turns Claude Code's own /ship off, so /ship
+                                             starts SHIP; --allow-mcp lets SHIP's tools run commands without asking
+  ship hook EVENT                            answer a hook event of the host (stdin JSON); used by the hooks SHIP
+                                             installs, always exits 0
 
 CLI fallback for agents without MCP (same engine, same rules):
   ship start --project DIR --mode M --risk R --reason "…" [--base REF] "request"
@@ -96,23 +101,25 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 	defer stop()
 	cmd, args := os.Args[1], os.Args[2:]
-	actor, home := "user", ""
+	actor, home, host := "user", "", ""
 	if cmd == "mcp" {
 		actor = "lead"
 		mf := flag.NewFlagSet("mcp", flag.ContinueOnError)
-		role := mf.String("role", "lead", "lead; reviewer: a server for the ship-reviewer subagent (ship_packet, ship_search, ship_report); builder: a server for ship-builder subagents (ship_packet, ship_write, ship_edit, ship_run, ship_report)")
+		role := mf.String("role", "lead", "lead; reviewer: a server for the ship-reviewer subagent (ship_packet, ship_search, ship_report)")
 		mf.StringVar(&home, "home", "", "SHIP store (default: $SHIP_HOME or ~/.local/share/ship)")
-		if err := mf.Parse(args); err != nil || (*role != "lead" && *role != engine.ActorReviewer && *role != engine.ActorBuilder) {
-			fmt.Fprintln(os.Stderr, "usage: ship mcp [--role lead|reviewer|builder] [--home DIR]")
+		mf.StringVar(&host, "host", "", "claude: the server runs in Claude Code")
+		if err := mf.Parse(args); err != nil || (*role != "lead" && *role != engine.ActorReviewer) {
+			fmt.Fprintln(os.Stderr, "usage: ship mcp [--role lead|reviewer] [--home DIR]")
 			os.Exit(2)
 		}
-		if *role == engine.ActorReviewer || *role == engine.ActorBuilder {
+		if *role == engine.ActorReviewer {
 			actor = *role
 		}
-	} else if os.Getenv("SHIP_RUN") == "1" || os.Getenv("ANTIGRAVITY_AGENT") != "" {
+	} else if os.Getenv("SHIP_RUN") == "1" || os.Getenv("ANTIGRAVITY_AGENT") != "" || os.Getenv("CLAUDECODE") != "" {
 		actor = "lead" // invoked from an agent's terminal or from inside ship_run
 	}
 	e := engine.New(home, actor)
+	e.Host = host
 	e.CLI = cmd != "mcp" || os.Getenv("SHIP_RUN") == "1"
 	if s := sessionFromEnv(os.Getenv); s != "" && cmd != "mcp" {
 		e.Session = s
@@ -123,6 +130,10 @@ func main() {
 			fmt.Fprintln(os.Stderr, "ship:", err, "(use --takeover to take it)")
 		} else {
 			fmt.Fprintln(os.Stderr, "ship:", err)
+		}
+		var code exitCode
+		if errors.As(err, &code) {
+			os.Exit(int(code))
 		}
 		os.Exit(1)
 	}
@@ -237,7 +248,7 @@ func reorder(args []string) []string {
 
 func isBoolFlag(a string) bool {
 	switch strings.TrimLeft(a, "-") {
-	case "dry-run", "undo", "takeover", "no-run", "allow-mcp", "all", "last", "json", "full", "deep", "old-versions":
+	case "dry-run", "undo", "takeover", "no-run", "allow-mcp", "all", "last", "json", "full", "deep", "old-versions", "short":
 		return true
 	}
 	return false
@@ -295,4 +306,14 @@ func hook(ctx context.Context, e *engine.Engine, event string) (out []byte) {
 		}
 	}()
 	return e.Hook(ctx, event, os.Stdin)
+}
+
+// hookClaude is hook for Claude Code, where no answer leaves a call to its own permissions.
+func hookClaude(ctx context.Context, e *engine.Engine, event string, allowRun bool) (out []byte) {
+	defer func() {
+		if recover() != nil {
+			out = []byte("{}\n")
+		}
+	}()
+	return e.HookClaude(ctx, event, os.Stdin, allowRun)
 }

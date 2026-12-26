@@ -9,17 +9,17 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/iD024/ship/assets"
 	"github.com/iD024/ship/internal/policy"
 	"github.com/iD024/ship/internal/snapshot"
 	"github.com/iD024/ship/internal/spec"
 )
 
 // 0.3.9 shared assets. A spec often leans on folders git doesn't hold: notes, source PDFs,
-// raw images. A Builder's worktree is a clean checkout, so without help it can't see them.
-// At intake the engine finds the untracked or ignored folders the spec or plan names and
-// puts them in the plan as assets. Worktrees of that run link them in like share_dirs
-// (read-only: a Builder write through the link is refused and commits leave them out), and
-// a changed asset voids proof through the snapshot's extras. SHIP never edits the charter.
+// raw images. At intake the engine finds the untracked or ignored folders the spec or plan
+// names and puts them in the plan as assets. The worktrees SHIP runs tests in link them in
+// like share_dirs, commits leave them out, and a changed asset voids proof through the
+// snapshot's extras. SHIP never edits the charter.
 
 const maxAssets = 8
 
@@ -160,7 +160,7 @@ func assetLine(assets []string) string {
 	for _, a := range assets {
 		ds = append(ds, a+"/")
 	}
-	return "Builders will see " + joinAnd(ds) + " read-only (linked into their worktrees; your yes approves it; SHIP never edits the charter, and a change to them voids earlier proof).\n"
+	return "The build reads " + joinAnd(ds) + ", which git doesn't track: a change there voids earlier proof.\n"
 }
 
 func joinAnd(xs []string) string {
@@ -173,7 +173,7 @@ func joinAnd(xs []string) string {
 	return strings.Join(xs[:len(xs)-1], ", ") + " and " + xs[len(xs)-1]
 }
 
-// sharedDirs are the folders linked into this run's Builder worktrees: the charter's
+// sharedDirs are the folders linked into the worktrees of this run's test runs: the charter's
 // share_dirs and the plan's assets.
 func sharedDirs(c policy.Charter, assets []string) []string {
 	out := slices.Clone(c.Team.Shared())
@@ -183,16 +183,6 @@ func sharedDirs(c policy.Charter, assets []string) []string {
 		}
 	}
 	return out
-}
-
-// inWorktree is the charter as snapshots of a Builder's worktree read it: as withAssets,
-// and without the links SHIP made there. So the same files give the same tree in the
-// worktree and in the checkout.
-func inWorktree(ctx context.Context, c policy.Charter, wt string, assets []string) policy.Charter {
-	links := sharedDirs(c, assets)
-	c = withAssets(ctx, c, wt, assets)
-	c.Scratch = slices.Concat(c.Scratch, links) // untracked paths only; tracked folders count
-	return c
 }
 
 func (h *handle) shared() []string { return sharedDirs(h.charter, h.st.RunAssets) }
@@ -239,4 +229,13 @@ func (e *Engine) runAssets(ctx context.Context, root string, planned *State, p s
 	}
 	c, _, _ := policy.Load(root)
 	return planAssets(ctx, root, text, p, c.Team.Shared())
+}
+
+// buildSteps are the steps of a Build or Debug item. ship_next leads the parts of a spec, so
+// they have none.
+func buildSteps(st *State) string {
+	if st.SpecRole != "" || st.Mode != "build" && st.Mode != "debug" {
+		return ""
+	}
+	return strings.TrimRight(string(assets.Steps), "\n")
 }

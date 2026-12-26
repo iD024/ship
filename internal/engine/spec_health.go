@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -15,43 +16,10 @@ import (
 	"github.com/iD024/ship/internal/spec"
 )
 
-// A floor under the spec. A line check (a hint for the Lead and a
-// number for the owner), gaps the Lead finds (asked or assumed), and stack presets.
+// A floor under the spec: which lines only a person can judge, gaps the Lead finds (asked
+// or assumed), and stack presets.
 
-// The line check's word lists: an acceptance line is testable when it names a trigger
-// and an observable result, and a criterion with a command covers it.
 var reFloorID = regexp.MustCompile(`^[A-Z]-[a-z]+$`)
-
-var (
-	lineTrigger = regexp.MustCompile(`(?i)\b(when|if|after|before|given|on|once|while)\b`)
-	resultVerbs = []string{"shows", "displays", "returns", "saves", "stores", "creates", "sends", "opens", "exits", "prints", "writes", "rejects", "navigates", "contains", "is", "are", "has"}
-	lineResult  = regexp.MustCompile(`(?i)\b(` + strings.Join(resultVerbs, "|") + `)\b`)
-)
-
-// acceptLine is one acceptance line of the plan, numbered 1.. across the parts in plan
-// order (the numbers Plan.Manual and Gap.Line use).
-type acceptLine struct {
-	N        int
-	Part     string
-	Text     string
-	Testable bool
-}
-
-func acceptLines(p spec.Plan) []acceptLine {
-	var out []acceptLine
-	for _, x := range p.Parts {
-		for i, a := range x.Accept {
-			covered := false
-			for _, t := range x.Tasks {
-				for _, c := range t.Criteria {
-					covered = covered || (slices.Contains(c.Covers, i+1) && strings.TrimSpace(c.Check) != "")
-				}
-			}
-			out = append(out, acceptLine{len(out) + 1, x.ID, a, lineTrigger.MatchString(a) && lineResult.MatchString(a) && covered})
-		}
-	}
-	return out
-}
 
 // Words for how something looks or feels. Without one a line counts as measurable: a line
 // that is missed is better than a real check that is waved through.
@@ -92,7 +60,7 @@ func manualLines(p spec.Plan) []string {
 	for _, x := range p.Parts {
 		for i, a := range x.Accept {
 			if eyes[x.ID][i+1] {
-				out = append(out, fmt.Sprintf("%s #%d: %s", x.ID, i+1, clip(a, 200)))
+				out = append(out, fmt.Sprintf("%s #%d: %s", x.ID, i+1, clip(a, 300)))
 			}
 		}
 	}
@@ -178,33 +146,57 @@ func assumptionLines(p spec.Plan) []string {
 	return out
 }
 
-// rewriteLines show a gap's recommended rewrite next to an untestable acceptance line.
-func rewriteLines(p spec.Plan) []string {
+// answerLines are the plan's questions with what was decided: the pick the owner agreed to,
+// or their own words.
+func (v *specView) answerLines(p spec.Plan) []string {
 	var out []string
-	lines := acceptLines(p)
-	for _, g := range p.Gaps {
-		if g.Kind == "other" && g.Line >= 1 && g.Line <= len(lines) && !lines[g.Line-1].Testable && g.Recommended != "" {
-			out = append(out, fmt.Sprintf("L%d %q: not testable as written; suggested rewrite: %s", g.Line, clip(lines[g.Line-1].Text, 80), clip(g.Recommended, 200)))
+	for _, q := range p.Questions {
+		said := strings.TrimSpace(q.Assume)
+		if n := v.answer(q.ID); n != nil {
+			said = strings.TrimSpace(said + " (the owner: \"" + clip(n.Text, 160) + "\")")
+		}
+		if said != "" {
+			out = append(out, q.ID+": "+clip(q.Text, 160)+" -> "+said)
 		}
 	}
 	return out
 }
 
-// healthLine is the owner's number in the SPEC PLANNED summary.
-func healthLine(p spec.Plan) string {
-	lines := acceptLines(p)
-	n := 0
-	for _, l := range lines {
-		if l.Testable {
-			n++
+// settledLines returns what marks an accept line that quotes a line of the spec which a
+// question asked about: the answer counts, not the words of the spec.
+func (v *specView) settledLines(p spec.Plan) func(accept string) string {
+	b, _ := os.ReadFile(filepath.Join(v.root, filepath.FromSlash(v.path)))
+	lines := strings.Split(string(b), "\n")
+	return func(accept string) string {
+		accept = normSpace(accept)
+		for _, q := range p.Questions {
+			if q.Line < 1 || q.Line > len(lines) {
+				continue
+			}
+			l := normSpace(strings.TrimLeft(lines[q.Line-1], " \t-*+>0123456789.)"))
+			if len(l) >= 20 && (strings.Contains(accept, l) || strings.Contains(l, strings.TrimRight(accept, "."))) {
+				return " (as decided in " + q.ID + ")"
+			}
 		}
+		return ""
 	}
-	asked, assumed := gapCounts(p)
-	preset := "none"
-	if pr := presetByName(p.Preset); len(pr.Floor) > 0 {
-		preset = fmt.Sprintf("%s (%d floor checks)", pr.Name, len(pr.Floor))
+}
+
+// healthLine tells the owner, before their yes, how the plan proves the spec's lines.
+func healthLine(p spec.Plan) string {
+	lines := 0
+	for _, x := range p.Parts {
+		lines += len(x.Accept)
 	}
-	return fmt.Sprintf("Spec health: %d of %d lines testable · %d gaps (%d asked, %d assumed) · preset %s", n, len(lines), len(p.Gaps), asked, assumed, preset)
+	eyes, by := manualLines(p), "a check"
+	if len(p.Journeys) > 0 {
+		by += " or a click-through"
+	}
+	out := fmt.Sprintf("%d of %d acceptance lines are proven by %s", lines-len(eyes), lines, by)
+	if len(eyes) > 0 {
+		out += "; for your eyes: " + strings.Join(firstN(eyes, 5), "; ")
+	}
+	return strings.TrimRight(out, ".") + "."
 }
 
 // gapChecklist is the fixed list of what to look for, at most 6 lines. The last names the
@@ -214,7 +206,7 @@ func gapChecklist(p spec.Plan) string {
 	if u := uncoveredFloor(p); len(u) > 0 {
 		last = "preset floor items not covered (cover with a criterion's floor:[id], or the owner skips): " + strings.Join(u, "; ")
 	}
-	return "Gaps to look for (put them in the plan file's gaps, or a later one alone in docs/ship/gaps.json: ship_record(kind=gap, file=\"docs/ship/gaps.json\"); changes_build true = asked in the batch, false = assumed):\n" +
+	return "Gaps to look for (plan file, or later kind=gap with file=; changes_build true = asked in the batch, false = assumed):\n" +
 		"1. error paths per user story: empty, invalid, offline, slow, permission denied\n" +
 		"2. screen states: empty, loading, error\n" +
 		"3. data and storage\n" +
@@ -312,7 +304,7 @@ func presetText(p Preset) string {
 	for _, f := range p.Floor {
 		fl = append(fl, f.ID+": "+f.Text)
 	}
-	return fmt.Sprintf("Preset %s. Floor, each covered by a criterion with floor:[id] or skipped by the owner: %s.", p.Name, strings.Join(fl, "; "))
+	return fmt.Sprintf("Preset %s. Floor, each covered by a criterion or a journey with floor:[id], or skipped by the owner: %s.", p.Name, strings.Join(fl, "; "))
 }
 
 // presetChecks are the preset's done checks that apply to the repo at root.
@@ -361,19 +353,28 @@ func applyPreset(root, key string, p *spec.Plan) error {
 	return nil
 }
 
-// uncoveredFloor lists "id: text" of the preset's floor items no criterion covers.
+// floorOwner is what proves the preset's floor item id: a task ("P1/T1"), a journey, or "".
+func floorOwner(p spec.Plan, id string) string {
+	for _, x := range p.Parts {
+		for _, t := range x.Tasks {
+			if slices.ContainsFunc(t.Criteria, func(c spec.TaskCriterion) bool { return slices.Contains(c.Floor, id) }) {
+				return x.ID + "/" + t.ID
+			}
+		}
+	}
+	for _, j := range p.Journeys {
+		if slices.Contains(j.Floor, id) {
+			return j.ID
+		}
+	}
+	return ""
+}
+
+// uncoveredFloor lists "id: text" of the preset's floor items nothing proves.
 func uncoveredFloor(p spec.Plan) []string {
 	var out []string
 	for _, f := range presetByName(p.Preset).Floor {
-		covered := false
-		for _, x := range p.Parts {
-			for _, t := range x.Tasks {
-				for _, c := range t.Criteria {
-					covered = covered || slices.Contains(c.Floor, f.ID)
-				}
-			}
-		}
-		if !covered {
+		if floorOwner(p, f.ID) == "" {
 			out = append(out, f.ID+": "+f.Text)
 		}
 	}
@@ -390,7 +391,7 @@ func floorProblems(p spec.Plan, notes []Note) []string {
 			return n.Kind == "decision" && n.Source == "user_chat" && n.Ref == id && strings.HasPrefix(strings.ToLower(strings.TrimSpace(n.Text)), "skip")
 		})
 		if !skipped {
-			out = append(out, fmt.Sprintf("preset %s floor %s (%s) is covered by no criterion: add floor:[%q] to the criterion that proves it, or ask the owner and record their \"skip\" with ship_record(kind=decision, source=user_chat, ref=%s)", p.Preset, id, text, id, id))
+			out = append(out, fmt.Sprintf("preset %s floor %s (%s) is covered by nothing: add floor:[%q] to the criterion or journey that proves it, or ask the owner and record their \"skip\" with ship_record(kind=decision, source=user_chat, ref=%s)", p.Preset, id, text, id, id))
 		}
 	}
 	return out
@@ -417,24 +418,11 @@ func interfaceOwners(p spec.Plan) []string {
 	return out
 }
 
-// floorSummary lists each preset floor id with the task covering it, or "skipped by owner".
+// floorSummary lists each preset floor id with what proves it, or "skipped by owner".
 func floorSummary(p spec.Plan) string {
 	var out []string
 	for _, f := range presetByName(p.Preset).Floor {
-		who := ""
-		for _, x := range p.Parts {
-			for _, t := range x.Tasks {
-				for _, c := range t.Criteria {
-					if who == "" && slices.Contains(c.Floor, f.ID) {
-						who = x.ID + "/" + t.ID
-					}
-				}
-			}
-		}
-		if who == "" {
-			who = "skipped by owner"
-		}
-		out = append(out, f.ID+" ("+f.Text+"): "+who)
+		out = append(out, f.ID+" ("+f.Text+"): "+cmp.Or(floorOwner(p, f.ID), "skipped by owner"))
 	}
 	return strings.Join(out, "; ")
 }

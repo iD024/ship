@@ -146,7 +146,7 @@ func eventLine(h *handle, kind string, payload any) (trace.Line, bool) {
 		return l, true
 	case Takeover:
 		l := h.traceLine(trace.KindConduct, "takeover")
-		l.Task, l.Count, l.Text = p.Task, len(p.Files), trace.Text(p.Reason+" "+strings.Join(p.Files, ", "))
+		l.Text = trace.Text(p.Reason)
 		return l, true
 	case FixGrant:
 		l := h.traceLine(trace.KindConduct, "fix_grant")
@@ -178,18 +178,11 @@ func eventLine(h *handle, kind string, payload any) (trace.Line, bool) {
 		l := h.traceLine(trace.KindRun, "refused")
 		l.Command, l.Reason, l.Text = trace.Clip(m["command"], 200), m["class"], trace.Text(m["why"])
 		return l, true
-	case "builder_reinvoke":
-		m, _ := payload.(map[string]string)
-		l := h.traceLine(trace.KindConduct, "no_tools_retry")
-		l.Packet, l.Task = m["packet"], m["task"]
-		return l, true
 	case "crew_solo":
 		m, _ := payload.(map[string]string)
 		l := h.traceLine(trace.KindConduct, "solo")
 		l.Text = trace.Text(m["reason"])
 		return l, true
-	case "integration_held":
-		return h.traceLine(trace.KindConduct, "integration_held"), true
 	case "effect_done":
 		l := h.traceLine(trace.KindGit, "effect")
 		l.Text = trace.Text(compactJSON(payload))
@@ -202,8 +195,7 @@ func eventLine(h *handle, kind string, payload any) (trace.Line, bool) {
 		l.Text = trace.Text(m["status"] + ": " + m["summary"])
 		return l, true
 	case "spec_run", "part_summary", "run_checks", "waiver", "review_accepted", "design_approved", "charter_approved",
-		"budget_hit", "blocker", "unblocked", "quota_reading", "wave_started", "wave_integrated", "crew_grant", "task_superseded",
-		"integration_applied", "risk_raised", "risk_lowered":
+		"budget_hit", "blocker", "unblocked", "quota_reading", "crew_taken", "risk_raised", "risk_lowered":
 		l := h.traceLine(trace.KindEvent, kind)
 		l.Text = trace.Text(compactJSON(payload))
 		return l, true
@@ -268,20 +260,6 @@ func compactJSON(v any) string {
 	return string(b)
 }
 
-// tracePacket writes the line for a task packet just handed out: its task, attempt, why
-// it exists (a fix packet's fix text, clipped) and the files it may write.
-func (h *handle) tracePacket(p *TaskPacket, reason string) {
-	defer func() { _ = recover() }()
-	l := h.traceLine(trace.KindConduct, "packet")
-	l.Packet, l.Task, l.Attempt, l.Reason = p.ID, p.Task, p.Attempt, reason
-	l.Count = len(p.Writes)
-	l.Args = trace.Clip("writes="+strings.Join(p.Writes, ","), 300)
-	if reason == "fix" || p.Fix != "" {
-		l.Text = trace.Text("fix: " + p.Fix)
-	}
-	h.trace(l)
-}
-
 // TraceCall writes the line for one MCP tool call: under the item's project when the
 // call names an item, else under the project the call names (a checkout path), else in
 // the store root.
@@ -339,6 +317,9 @@ func (e *Engine) traceHook(root, event string, in *hookInput, out []byte, herr e
 		}
 	}
 	decision, code := hookOutcome(event, out)
+	if event == "Stop" && decision == "stop" && asksOwner(in) {
+		code = "asks_owner"
+	}
 	l := trace.Line{Kind: trace.KindHook, Event: event, Role: hookRole(in), Decision: decision, Reason: code, MS: d.Milliseconds(),
 		Conversation: clip(in.ConversationID, 64), Tool: clip(in.ToolCall.Name, 64)}
 	if in.ToolCall.Name == "call_mcp_tool" {

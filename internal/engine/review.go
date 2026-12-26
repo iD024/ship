@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/iD024/ship/internal/trace"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -16,6 +15,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/iD024/ship/internal/trace"
 
 	"github.com/iD024/ship/internal/codemap"
 	"github.com/iD024/ship/internal/fsx"
@@ -51,9 +52,9 @@ const ActorReviewer = "reviewer"
 
 // ReviewerInstalled reports whether root has SHIP's reviewer role file that runs its
 // own reviewer server (M2 opt-in).
-func ReviewerInstalled(root string) bool {
-	b, err := os.ReadFile(filepath.Join(root, ".agents", "agents", "ship-reviewer.md"))
-	return err == nil && strings.Contains(string(b), "--role") && strings.Contains(string(b), "ship_review")
+func (e *Engine) ReviewerInstalled(root string) bool {
+	b, err := os.ReadFile(e.rolePath(root, "ship-reviewer"))
+	return err == nil && (e.Host == HostClaude || strings.Contains(string(b), "--role")) && strings.Contains(string(b), "ship_review")
 }
 
 const (
@@ -134,11 +135,11 @@ type ReviewReport struct {
 	Findings   []Finding `json:"findings"`
 	Correction bool      `json:"correction,omitempty"`
 	// The Reviewer's optional per-criterion marks.
-	Acceptance []AcceptanceMark `json:"acceptance,omitempty"`
-	Session    string           `json:"session"`
-	Provenance string           `json:"provenance,omitempty"`
-	Seq        int              `json:"-"`
-	Actor      string           `json:"-"`
+
+	Session    string `json:"session"`
+	Provenance string `json:"provenance,omitempty"`
+	Seq        int    `json:"-"`
+	Actor      string `json:"-"`
 }
 
 // reviewState is the review requirement as seen at one snapshot.
@@ -464,8 +465,6 @@ type Packet struct {
 	Disclosures  string   `json:"disclosures,omitempty"`
 	TestsChanged []string `json:"tests_changed_after_red,omitempty"`
 	TestsDiff    string   `json:"tests_changed_diff,omitempty"`
-	// M3
-	Tasks []PacketTask `json:"tasks,omitempty"`
 }
 
 // PacketCriterion is a criterion with its proof status at request time.
@@ -474,28 +473,6 @@ type PacketCriterion struct {
 	Expect string `json:"expect"`
 	Check  string `json:"check"`
 	Proof  string `json:"proof"`
-	Task   string `json:"task,omitempty"` // the crew task that owns it
-}
-
-// PacketTask is one crew task as the Reviewer sees it: who changed what, from
-// which branch, and the Builder's own account, which is a claim to check.
-type PacketTask struct {
-	ID      string   `json:"id"`
-	Title   string   `json:"title"`
-	Files   []string `json:"files,omitempty"`
-	Branch  string   `json:"branch"`
-	Summary string   `json:"summary,omitempty"`
-	Skipped string   `json:"skipped,omitempty"`
-	Risks   string   `json:"risks,omitempty"`
-}
-
-// AcceptanceMark is the Reviewer's judgement of one criterion (M3, optional). partial or
-// unmet with a cited finding works like that finding; without one it is a note for the
-// owner and never blocks.
-type AcceptanceMark struct {
-	Criterion string `json:"criterion"`
-	Status    string `json:"status"` // met | partial | unmet
-	Note      string `json:"note,omitempty"`
 }
 
 func (e *Engine) packetPath(pid, packet string) string {
@@ -662,7 +639,7 @@ func (e *Engine) requestReview(ctx context.Context, in ReviewRequestInput) (stri
 		return "", err
 	}
 	sum := sha256.Sum256(b)
-	req := ReviewRequest{Scope: h.st.scopeDigest(), Dedicated: ReviewerInstalled(h.st.Root), Packet: p.ID, Target: target, Round: p.Round, Snapshot: snap.ID, Tree: snap.Tree, BaseTree: p.BaseTree, Deadline: p.Deadline, Digest: hex.EncodeToString(sum[:])}
+	req := ReviewRequest{Scope: h.st.scopeDigest(), Dedicated: h.e.ReviewerInstalled(h.st.Root), Packet: p.ID, Target: target, Round: p.Round, Snapshot: snap.ID, Tree: snap.Tree, BaseTree: p.BaseTree, Deadline: p.Deadline, Digest: hex.EncodeToString(sum[:])}
 	if p.DeltaFrom != "" {
 		req.Delta, req.DeltaWide = true, p.deltaWide
 	}
@@ -693,6 +670,8 @@ func (h *handle) buildPacket(ctx context.Context, snap snapshot.Snapshot, target
 		proof := "no current proof"
 		st := statusOf(s, cr, snap.ID, h.charter.EnvKeys)
 		switch {
+		case unseen(st.current):
+			proof = notSeen + ", so nothing proves it"
 		case st.current != nil:
 			proof = "passes on the reviewed snapshot (" + st.current.ID + ", " + testCount(st.current.Tests) + ")"
 		case st.stale != nil:
@@ -707,9 +686,8 @@ func (h *handle) buildPacket(ctx context.Context, snap snapshot.Snapshot, target
 		} else if n := proofNote(s, cr, st); n != "" {
 			proof += "; " + n
 		}
-		p.Criteria = append(p.Criteria, PacketCriterion{ID: cr.ID, Expect: cr.Expect, Check: cr.Check, Proof: proof, Task: h.owned()[cr.ID]})
+		p.Criteria = append(p.Criteria, PacketCriterion{ID: cr.ID, Expect: cr.Expect, Check: cr.Check, Proof: proof})
 	}
-	p.Tasks = packetTasks(s)
 	var err error
 	if p.Changed, err = snapshot.ChangedFiles(ctx, s.Root, p.BaseTree, snap.Tree); err != nil {
 		return nil, fmt.Errorf("review packet: %w", err)
@@ -1112,33 +1090,9 @@ func RenderPacket(p *Packet) string {
 	if len(p.Criteria) > 0 {
 		b.WriteString("## Acceptance criteria and their recorded proof\n")
 		for _, c := range p.Criteria {
-			owner := ""
-			if c.Task != "" {
-				owner = " [task " + c.Task + "]"
-			}
-			fmt.Fprintf(&b, "- %s%s: %s (check `%s`): %s\n", c.ID, owner, c.Expect, c.Check, c.Proof)
-		}
-		if len(p.Tasks) > 0 {
-			b.WriteString("Mark each criterion met, partial or unmet in acceptance=[{criterion, status, note}] when you report; partial or unmet needs a cited finding to block.\n")
+			fmt.Fprintf(&b, "- %s: %s (check `%s`): %s\n", c.ID, c.Expect, c.Check, c.Proof)
 		}
 		b.WriteString("\n")
-	}
-	if len(p.Tasks) > 0 {
-		b.WriteString("## Tasks (built by separate Builders and merged; their accounts are claims to check)\n")
-		for _, t := range p.Tasks {
-			fmt.Fprintf(&b, "- %s %s: %s (branch %s)", t.ID, t.Title, listFiles(t.Files, 10), t.Branch)
-			if t.Summary != "" {
-				fmt.Fprintf(&b, ". Says: %s", t.Summary)
-			}
-			if t.Skipped != "" {
-				fmt.Fprintf(&b, " Skipped: %s", t.Skipped)
-			}
-			if t.Risks != "" {
-				fmt.Fprintf(&b, " Risks: %s", t.Risks)
-			}
-			b.WriteString("\n")
-		}
-		b.WriteString("Check that the merged parts fit: a caller in one task using what another task changed.\n\n")
 	}
 	if len(p.Plan) > 0 {
 		b.WriteString("## Plan\n")
@@ -1378,12 +1332,11 @@ func frozenLines(ctx context.Context, root, tree, path string, r LineRange) (str
 
 // ReportInput is a Reviewer's report.
 type ReportInput struct {
-	Packet     string           `json:"packet"`
-	Verdict    string           `json:"verdict"`
-	Summary    string           `json:"summary"`
-	Findings   []Finding        `json:"findings"`
-	Correction bool             `json:"correction,omitempty"`
-	Acceptance []AcceptanceMark `json:"acceptance,omitempty"` // M3, optional
+	Packet     string    `json:"packet"`
+	Verdict    string    `json:"verdict"`
+	Summary    string    `json:"summary"`
+	Findings   []Finding `json:"findings"`
+	Correction bool      `json:"correction,omitempty"`
 }
 
 // Report validates and records a Reviewer's report. A refused report is recorded as
@@ -1420,7 +1373,7 @@ func (e *Engine) Report(ctx context.Context, in ReportInput) (string, error) {
 		return reject(fmt.Sprintf("the deadline (%s) passed; a late report is no verdict. The Lead may request a new review", req.Deadline.Local().Format("15:04")))
 	case !h.st.scopeMatches(req.Scope):
 		return reject("requirements changed since the packet was made; request a new review")
-	case e.Actor != ActorReviewer && (req.Dedicated || ReviewerInstalled(h.st.Root)):
+	case e.Actor != ActorReviewer && (req.Dedicated || e.ReviewerInstalled(h.st.Root)):
 		return reject("this repository has the ship-reviewer subagent, which reports through its own SHIP server (ship_review); a report from the Lead's server doesn't count. Invoke ship-reviewer with the packet message instead")
 	}
 	if prev := h.st.reportFor(p.ID); prev != nil {
@@ -1470,17 +1423,6 @@ func (e *Engine) Report(ctx context.Context, in ReportInput) (string, error) {
 	for _, c := range p.Criteria {
 		known[c.ID] = true
 	}
-	for i := range in.Acceptance {
-		m := &in.Acceptance[i]
-		m.Criterion, m.Status = strings.TrimSpace(m.Criterion), strings.ToLower(strings.TrimSpace(m.Status))
-		if !known[m.Criterion] {
-			return reject(fmt.Sprintf("acceptance %d: %q isn't a criterion in the packet", i+1, m.Criterion))
-		}
-		if m.Status != "met" && m.Status != "partial" && m.Status != "unmet" {
-			return reject(fmt.Sprintf("acceptance %d: status must be met, partial or unmet", i+1))
-		}
-		m.Note = clip(strings.TrimSpace(m.Note), 400)
-	}
 	var notes []string
 	for i := range in.Findings {
 		f := &in.Findings[i]
@@ -1505,7 +1447,7 @@ func (e *Engine) Report(ctx context.Context, in ReportInput) (string, error) {
 			notes = append(notes, fmt.Sprintf("%s %s: citation %s (%s)", f.ID, f.Severity, f.Citation, f.CitationNote))
 		}
 	}
-	rep := ReviewReport{Packet: p.ID, Verdict: in.Verdict, Summary: strings.TrimSpace(in.Summary), Findings: in.Findings, Correction: in.Correction, Acceptance: in.Acceptance, Session: e.Session, Provenance: e.reportProvenance(h.pid, p.ID, strings.HasPrefix(h.guard, "Guard: ON"))}
+	rep := ReviewReport{Packet: p.ID, Verdict: in.Verdict, Summary: strings.TrimSpace(in.Summary), Findings: in.Findings, Correction: in.Correction, Session: e.Session, Provenance: e.reportProvenance(h.pid, p.ID, strings.HasPrefix(h.guard, "Guard: ON"))}
 	if e.Actor == ActorReviewer {
 		rep.Provenance = "the ship-reviewer's own SHIP server (role reviewer, session " + e.Session + ")"
 	}
@@ -1518,7 +1460,11 @@ func (e *Engine) Report(ctx context.Context, in ReportInput) (string, error) {
 	h.writeHandoff()
 	r := reviewAt(h.st, req.Target, p.Snapshot, e.Now())
 	var b strings.Builder
-	fmt.Fprintf(&b, "Report recorded for %s: %s.\n", p.ID, r.Status)
+	result := r.Status
+	if result == "pass" {
+		result = in.Verdict // "pass_with_caveats" passes too; say back what was sent
+	}
+	fmt.Fprintf(&b, "Report recorded for %s: %s.\n", p.ID, result)
 	if cosmetic {
 		b.WriteString("Files changed after the packet only in blank lines, trailing whitespace or line endings; the report stands.\n")
 	}
@@ -1579,13 +1525,6 @@ func (h *handle) reviewGate(snap string, res *FinishResult) {
 		res.Status = StReadyForReview
 		res.Proof = append(res.Proof, capitalize(r.describe())+fmt.Sprintf(". The owner decides each one: dismiss it (%s), accept the work (`ship decide %s review-accept`), or ask for a fix.", dismissOffer(s, r), s.Item))
 		return
-	}
-	if r.Report != nil {
-		for _, m := range r.Report.Acceptance {
-			if m.Status != "met" {
-				res.Proof = append(res.Proof, fmt.Sprintf("The Reviewer marked %s %s (a note for the owner; only a cited finding blocks): %s", m.Criterion, m.Status, orUnknown(m.Note)))
-			}
-		}
 	}
 	if r.Status == "pass" {
 		res.ReviewPacket = r.Request.Packet
@@ -1683,25 +1622,4 @@ func listFiles(files []string, n int) string {
 		return strings.Join(files, ", ")
 	}
 	return strings.Join(files[:n], ", ") + fmt.Sprintf(" and %d more", len(files)-n)
-}
-
-// packetTasks lists the crew's reported tasks for the review packet.
-func packetTasks(s *State) []PacketTask {
-	if s.Crew == nil || len(s.Crew.Waves) == 0 {
-		return nil
-	}
-	var out []PacketTask
-	for _, t := range s.Tasks {
-		var rep *TaskReport
-		for _, a := range s.Crew.Attempts {
-			if a.Task == t.ID && a.Report != nil {
-				rep = a.Report
-			}
-		}
-		if rep == nil {
-			continue
-		}
-		out = append(out, PacketTask{ID: t.ID, Title: t.Title, Files: rep.Files, Branch: taskBranch(s.Item, t.ID), Summary: clip(rep.Summary, 400), Skipped: clip(rep.Skipped, 300), Risks: clip(rep.Risks, 300)})
-	}
-	return out
 }

@@ -387,7 +387,7 @@ func TestHandEditedPlanFileIsRevalidatedOnStart(t *testing.T) {
 	// A valid json block with a plan that no longer validates (a task without criteria).
 	os.WriteFile(planPath, orig, 0o644)
 	tamper(t, repo, func(p *spec.Plan) { p.Parts[2].Tasks[0].Criteria = nil })
-	if _, err = e.Start(ctx, StartInput{Project: repo, Spec: "docs/shop.md", Part: "P3"}); err == nil || !strings.Contains(err.Error(), "criterion") {
+	if _, err = e.Start(ctx, StartInput{Project: repo, Spec: "docs/shop.md", Part: "P3"}); err == nil || !strings.Contains(err.Error(), "needs criteria") {
 		t.Fatalf("an invalid plan: %v", err)
 	}
 	// A change to a part that already has an item is refused.

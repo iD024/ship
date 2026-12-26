@@ -2,8 +2,8 @@ package policy
 
 import "testing"
 
-// Raising the crew's limits or sharing more directories is a relaxation that needs
-// approve-charter; lowering them, or turning parallel off, is not.
+// Sharing more directories is a relaxation that needs approve-charter; turning Builders off
+// is not.
 func TestTeamRelaxation(t *testing.T) {
 	base := Charter{}
 	cases := []struct {
@@ -13,12 +13,6 @@ func TestTeamRelaxation(t *testing.T) {
 	}{
 		{"defaults", Team{}, false},
 		{"parallel off", Team{Parallel: "off"}, false},
-		{"one builder", Team{MaxBuilders: 1}, false},
-		{"three builders", Team{MaxBuilders: 3}, true},
-		{"above the ceiling counts as three", Team{MaxBuilders: 9}, true},
-		{"longer deadline", Team{BuilderDeadlineMin: 30}, true},
-		{"shorter deadline", Team{BuilderDeadlineMin: 10}, false},
-		{"slower stall check", Team{HeartbeatMin: 15}, true},
 		{"fewer shared dirs", Team{ShareDirs: []string{"node_modules"}}, false},
 		{"a new shared dir", Team{ShareDirs: []string{"node_modules", "src"}}, true},
 	}
@@ -27,7 +21,8 @@ func TestTeamRelaxation(t *testing.T) {
 			t.Errorf("%s: relaxation %v, want %v", c.name, got, c.relax)
 		}
 	}
-	if (Team{MaxBuilders: 9}).Builders() != CeilingMaxBuilders {
-		t.Error("max_builders is capped at the ceiling")
+	// Keys of older versions are read past.
+	if _, err := Parse([]byte(`{"schema":"ship.charter/1","team":{"builder_model":"flash","max_builders":9,"heartbeat_min":15,"builder_deadline_min":30},"conduct":{"max_parallel":2}}`)); err != nil {
+		t.Error(err)
 	}
 }

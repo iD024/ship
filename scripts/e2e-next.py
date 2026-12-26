@@ -4,12 +4,11 @@
     scripts/e2e-next.py BINARY       e.g. go build -o bin/ship ./cmd/ship && scripts/e2e-next.py bin/ship
 
 Uses a throwaway SHIP_HOME, HOME and fixture repository (shell checks, no toolchain). A scripted
-Lead only calls ship_next; scripted Builders (MCP --role builder) do what the agents would.
+Lead only calls ship_next; a scripted Builder does what the agent would.
 A 3-part fixture spec:
   P1  one setup command and one task with a pre command (its file reaches the checkout);
-  P2  a clean split (two tasks, four files, at once) with one seeded failing check:
-      the two halves pass alone and fail merged, so the engine issues exactly one fix step;
-  P3  a coupled part (T2 depends on T1: one Builder at a time).
+  P2  two tasks, four files, with one seeded failing check: SHIP hands out exactly one fix;
+  P3  a coupled part (T2 depends on T1): still one Builder and one file.
 Checks: ship_next is idempotent, each part is one commit on ship/spec, HEAD, the index and the
 owner's edits are untouched, the final report says SPEC VERIFIED, and a call after done commits
 nothing more. Exit 0 when every check passes.
@@ -35,6 +34,7 @@ def ok(cond, msg, detail=""):
 
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from e2e_builder import builds, work_file
 from e2e_offers import Offers  # every suggested `ship decide` must work as written (0.3.10)
 
 offers = Offers(BIN, env, ok)
@@ -58,8 +58,7 @@ CHECK = """#!/bin/sh
 if grep -q "$2" "$1" 2>/dev/null; then printf 'ok 1 - %s\\n# tests 1\\n# pass 1\\n# fail 0\\n# duration_ms 1\\n' "$1"; exit 0; fi
 printf 'not ok 1 - %s\\n# tests 1\\n# pass 0\\n# fail 1\\n# duration_ms 1\\n' "$1"; exit 1
 """
-# pair.sh: c.txt says gamma, and once b.txt exists it must say gamma-after-beta. Each half passes
-# alone in its own worktree; merged, the check fails until c.txt is fixed.
+# pair.sh: c.txt says gamma, and once b.txt exists it must say gamma-after-beta.
 PAIR = """#!/bin/sh
 if grep -q gamma c.txt 2>/dev/null && { [ ! -f b.txt ] || grep -q gamma-after-beta c.txt; }; then
   printf 'ok 1 - pair\\n# tests 1\\n# pass 1\\n# fail 0\\n# duration_ms 1\\n'; exit 0; fi
@@ -180,36 +179,23 @@ def item_of(t):
     return m.group(0) if m else ""
 
 
-TK = re.compile(r"tk_[0-9A-Z]{20}")
 SPECPATH = "docs/spec.md"
 
 
 def nxt(lead, r, **kw):
     t, e = lead.call("ship_next", project=r, spec=SPECPATH, **kw)
+    if "Open a new conversation" in t:  # the one stop after the yes; e2e-fresh.py checks it
+        return nxt(lead, r, **kw)
     try:
         return json.loads(t), e
     except ValueError:
         return {"action": "?", "raw": t}, True
 
 
-def build(b, inv, files, red=True):
-    """A scripted Builder: packet, RED, write, GREEN, report."""
-    pk = TK.search(inv["message"]).group(0)
-    b.call("ship_packet", packet=pk)
-    if red:
-        b.call("ship_run", packet=pk, criterion="all", purpose="red")
-    for p, c in files.items():
-        b.call("ship_write", packet=pk, path=p, content=c)
-    g, _ = b.call("ship_run", packet=pk, criterion="all")
-    rep, _ = b.call("ship_report", packet=pk, summary="done")
-    return g, rep
-
-
 r = mkrepo("repo")
 write(r, "README.md", "readme\nowner edit\n")  # an unrelated, uncommitted owner edit
 head0 = git(r, "rev-parse", "HEAD").strip()
 lead = MCP(r)
-b = MCP(r, "--role", "builder")
 
 # ---------------------------------------------------------------- planning
 t, e = lead.call("ship_start", project=r, spec=SPECPATH)
@@ -218,44 +204,38 @@ lead.call("ship_record", item=intake, kind="plan", parts=PARTS, constraints=CONS
 lead.call("ship_record", item=intake, kind="design", text=DESIGN)
 lead.call("ship_record", item=intake, kind="decision", source="user_chat", text="yes, build it")
 t, e = lead.call("ship_finish", item=intake, summary="planned")
-ok(t.startswith("SPEC PLANNED") and "Spec health:" in t and "ship_next" in t, "the spec is planned and points at ship_next", t)
+ok(t.startswith("SPEC PLANNED") and "ship_next" in t, "the spec is planned and points at ship_next", t)
 
 # ---------------------------------------------------------------- P1: setup, pre, one Builder
 n, e = nxt(lead, r)
-ok(n.get("action") == "invoke" and len(n["invoke"]) == 1 and n["invoke"][0]["agent"].startswith("ship-builder") and n["step"].startswith("P1"), "ship_next starts P1: one Builder invocation", n)
-ok(os.path.exists(os.path.join(r, "env.txt")), "the part's setup command ran before the Builder started (env.txt)")
+ok(n.get("action") == "invoke" and len(n["invoke"]) == 1 and n["invoke"][0]["agent"] == "ship-builder" and n["step"].startswith("P1"), "ship_next starts P1: one Builder", n)
+ok(os.path.exists(os.path.join(r, "env.txt")) and os.path.exists(os.path.join(r, "pre.txt")), "the part's setup command and the task's pre command ran before the Builder started")
 w, _ = nxt(lead, r, wait_s=1)
 ok(w.get("action") == "wait" and not w.get("invoke"), "the same call again waits and starts nothing", w)
-w, _ = nxt(lead, r, wait_s=30)
-ok(w.get("action") == "invoke" and w["invoke"] == n["invoke"], "a packet no Builder fetched in 15 s is handed out again (NO TOOLS)", w)
-build(b, n["invoke"][0], {"a.txt": "alpha\n"})
+builds(r, n["invoke"][0], {"a.txt": "alpha\n"})
 n, e = nxt(lead, r)
-ok(os.path.exists(os.path.join(r, "pre.txt")) and open(os.path.join(r, "a.txt")).read() == "alpha\n", "the task's pre file and the Builder's file reached the checkout")
 ok(n.get("action") == "invoke" and n["step"].startswith("P2") and "committed to ship/spec" in n.get("say", ""), "P1 is finished and committed by the engine; P2 is handed out", n)
-ok(len(n.get("invoke", [])) == 2, "P2 is a clean split: two Builders at the same time", n)
+work = work_file(r, n["invoke"][0]) if n.get("invoke") else ""
+ok(len(n.get("invoke", [])) == 1 and all(f in work for f in ("b.txt", "b2.txt", "c.txt", "c2.txt")), "one Builder gets both tasks of P2 in one file", work)
 
-# ---------------------------------------------------------------- P2: parallel, seeded failure, one fix
-inv = {re.search(r"task (T\d)", i["message"]).group(1): i for i in n["invoke"]}
-build(b, inv["T1"], {"b.txt": "beta\n", "b2.txt": "beta two\n"})
-build(b, inv["T2"], {"c.txt": "gamma\n", "c2.txt": "gamma two\n"})
+# ---------------------------------------------------------------- P2: a seeded failure, one fix
+builds(r, n["invoke"][0], {"b.txt": "beta\n", "b2.txt": "beta two\n", "c.txt": "gamma\n", "c2.txt": "gamma two\n"})
 n, e = nxt(lead, r)
-ok(n.get("action") == "invoke" and len(n["invoke"]) == 1 and "task T2" in n["invoke"][0]["message"], "merged, the pair check fails: exactly one fix invocation, for T2", n)
+fix = work_file(r, n["invoke"][0]) if n.get("invoke") else ""
+ok(n.get("action") == "invoke" and n["step"] == "P2 fix" and "./pair.sh" in fix, "the pair check fails: one fix, which names it", n)
 w, _ = nxt(lead, r, wait_s=1)
 ok(w.get("action") == "wait" and not w.get("invoke"), "the fix is out: ship_next waits", w)
-build(b, n["invoke"][0], {"c.txt": "gamma-after-beta\n"}, red=False)
+builds(r, n["invoke"][0], {"c.txt": "gamma-after-beta\n"})
 n, e = nxt(lead, r)
-ok(n.get("action") == "invoke" and n["step"].startswith("P3") and len(n["invoke"]) == 1, "after the fix P2 is committed and P3 starts with one Builder (coupled part)", n)
-ok("task T1" in n["invoke"][0]["message"], "the coupled part starts with T1", n)
+ok(n.get("action") == "invoke" and n["step"].startswith("P3") and len(n["invoke"]) == 1, "after the fix P2 is committed and P3 starts", n)
 
-# ---------------------------------------------------------------- P3: one at a time
-build(b, n["invoke"][0], {"d.txt": "delta\n"})
-n, e = nxt(lead, r)
-ok(n.get("action") == "invoke" and len(n["invoke"]) == 1 and "task T2" in n["invoke"][0]["message"], "T2 starts only after T1 is in", n)
-build(b, n["invoke"][0], {"e.txt": "epsilon\n"})
+# ---------------------------------------------------------------- P3: tasks that depend on each other
+work = work_file(r, n["invoke"][0])
+ok(0 < work.find("Delta file") < work.find("Epsilon file"), "its one file has T1 before T2, which needs it", work)
+builds(r, n["invoke"][0], {"d.txt": "delta\n", "e.txt": "epsilon\n"})
 n, e = nxt(lead, r)
 ok(n.get("action") == "done" and "SPEC VERIFIED" in n.get("report", ""), "the last call ends with SPEC VERIFIED", n)
 ok("ship commit --spec docs/spec.md" in n.get("report", "") and "git merge" not in n.get("report", ""), "the report gives the ship commit --spec command for ship/spec", n)
-b.close()
 
 # ---------------------------------------------------------------- commits and the owner's checkout
 log = git(r, "rev-list", "--reverse", f"{head0}..ship/spec").split()

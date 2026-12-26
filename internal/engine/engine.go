@@ -18,19 +18,21 @@ import (
 	"github.com/iD024/ship/internal/fsx"
 	"github.com/iD024/ship/internal/host"
 	"github.com/iD024/ship/internal/ids"
+	"github.com/iD024/ship/internal/journey"
 	"github.com/iD024/ship/internal/policy"
 	"github.com/iD024/ship/internal/record"
 	"github.com/iD024/ship/internal/snapshot"
 )
 
 // Version of the engine.
-const Version = "0.3.12"
+const Version = "0.4.0"
 
 // Engine holds the store location and this process's session identity.
 type Engine struct {
 	Home     string // ~/.local/share/ship
 	Session  string // one per process (MCP server or CLI invocation)
 	Actor    string // "lead" (MCP), "user" (CLI) or "reviewer" (`ship mcp --role reviewer`)
+	Host     string // HostClaude, or "" for Antigravity
 	PID      int
 	LeaseTTL time.Duration
 	Now      func() time.Time
@@ -98,6 +100,9 @@ type projectFile struct {
 func localProjectID(root string) string {
 	return "pr_" + strings.ToUpper(rootKey(root))
 }
+
+// HostClaude is Engine.Host in Claude Code. Without a host SHIP works in Antigravity.
+const HostClaude = "claude"
 
 func readOnly(mode string) bool { return mode == "answer" || mode == "review" }
 
@@ -417,6 +422,9 @@ type ItemSummary struct {
 	Holder  string    `json:"lease_holder,omitempty"`
 	// "intake" for a spec intake, which may write its plan file under docs/ship/.
 	SpecRole string `json:"spec_role,omitempty"`
+
+	asks  bool // its last step told the Lead to ask the owner and end the turn
+	waits bool // its Builder or Reviewer is at work: the answer wakes the Lead
 }
 
 // ListItems returns the project's items, newest first.
@@ -433,7 +441,9 @@ func (e *Engine) ListItems(pid string) ([]ItemSummary, error) {
 			continue
 		}
 		st := Project(evs)
-		row := ItemSummary{Item: st.Item, Status: st.Status, Mode: st.Mode, Risk: st.Risk, Request: clip(st.Request, 100), Updated: st.Updated, SpecRole: st.SpecRole}
+		row := ItemSummary{Item: st.Item, Status: st.Status, Mode: st.Mode, Risk: st.Risk, Request: clip(st.Request, 100), Updated: st.Updated, SpecRole: st.SpecRole,
+			asks:  st.SpecRole == "intake" || st.LastStep != nil && st.LastStep.Action == "ask",
+			waits: builderAtWork(st) || reviewerAtWork(st)}
 		if le, _ := lg.CurrentLease(); le != nil && le.Live(e.Now()) {
 			row.Holder = le.Session
 		}
@@ -453,17 +463,18 @@ func clip(s string, n int) string {
 
 // knobs are per-engine test settings. Zero values mean the production defaults.
 type knobs struct {
-	reinvokeAfter *time.Duration // see reinvokeAfter
+	reinvokeAfter *time.Duration // how long an invoked Reviewer may go without fetching its packet (default 15 s)
 	nextPollEvery time.Duration  // see nextPollEvery
 	nextWait      time.Duration  // ship_next budget when wait_s is 0 (default 60 s)
 	hostConv      func(root string, from, to time.Time) ([]host.Conversation, string)
+	journey       func(ctx context.Context, root string, a journey.App, j journey.Journey, shots string) (journey.Result, error)
 }
 
 func (e *Engine) reinvokeAfter() time.Duration {
 	if e.knobs.reinvokeAfter != nil {
 		return *e.knobs.reinvokeAfter
 	}
-	return reinvokeAfter
+	return 15 * time.Second
 }
 
 func (e *Engine) nextPollEvery() time.Duration {

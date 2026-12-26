@@ -72,7 +72,7 @@ func TestM36FinalReportAsksForLessons(t *testing.T) {
 	f.next(t, NextInput{})
 	write(t, f.repo, "a.txt", "alpha\n")
 	d := f.next(t, NextInput{Done: "T1"})
-	if d.Action != "done" || !strings.Contains(d.Next, "kind=lesson") || !strings.Contains(d.Next, "at most 3") || !strings.Contains(d.Next, "cue:") {
+	if d.Action != "done" || !strings.Contains(d.Next, "kind=lesson") || !strings.Contains(d.Next, "3 at most") || !strings.Contains(d.Next, "cue:") {
 		t.Fatalf("done: %+v", d)
 	}
 }

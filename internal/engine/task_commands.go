@@ -11,16 +11,12 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/iD024/ship/internal/evidence"
 	"github.com/iD024/ship/internal/policy"
-	"github.com/iD024/ship/internal/snapshot"
 	"github.com/iD024/ship/internal/spec"
-	"github.com/iD024/ship/internal/worktree"
 )
 
 // A task's run commands. The plan lists them, the owner's yes approves them,
-// and the engine runs them once the task's files are written and before its checks: in the
-// Builder's worktree, or in the checkout for a task the Lead builds.
+// and the engine runs them once the task's files are written and before its checks.
 
 // commandProblem says why a run command is refused, or "".
 func commandProblem(root string, c spec.SetupCmd) string {
@@ -28,12 +24,54 @@ func commandProblem(root string, c spec.SetupCmd) string {
 		return why
 	}
 	if reInstaller.MatchString(c.Command) {
-		return "an install belongs in the part's setup, not in run"
+		return "an install belongs in the part's setup, not in run; SHIP installs again when the part writes the package list"
 	}
 	if class, why := policy.ClassifyCommand(c.Command); class != policy.Allowed {
 		return "not allowed here: it " + why
 	}
 	return ""
+}
+
+// folderTest refuses `node --test tests/`: since Node 22 that is a file to run, and it fails
+// whatever the code does. writes are the files the plan makes.
+func folderTest(check string, writes []string) string {
+	f := strings.Fields(check)
+	if len(f) < 3 || f[0] != "node" || !slices.Contains(f, "--test") {
+		return ""
+	}
+	for _, a := range f[1:] {
+		dir := strings.TrimSuffix(strings.Trim(a, `"'`), "/") + "/"
+		if !strings.HasPrefix(a, "-") && (strings.HasSuffix(a, "/") || slices.ContainsFunc(writes, func(w string) bool { return strings.HasPrefix(w, strings.TrimPrefix(dir, "./")) })) {
+			return fmt.Sprintf("check %q names the folder %s, which Node takes for a file, so it always fails: `node --test` alone finds the tests, or give a pattern such as \"%s*.test.js\"", clip(check, 80), a, dir)
+		}
+	}
+	return ""
+}
+
+// checkCommandProblems are the checks of the plan that can't work as written.
+func checkCommandProblems(p spec.Plan) []string {
+	var writes, out []string
+	for _, x := range p.Parts {
+		for _, t := range x.Tasks {
+			writes = append(writes, t.Writes...)
+		}
+	}
+	add := func(where, check string) {
+		if why := folderTest(check, writes); why != "" {
+			out = append(out, where+": "+why)
+		}
+	}
+	for _, x := range p.Parts {
+		for _, t := range x.Tasks {
+			for _, c := range t.Criteria {
+				add("part "+x.ID+" "+c.ID, c.Check)
+			}
+		}
+	}
+	for _, d := range p.DoneChecks {
+		add("done check "+d.Name, d.Command)
+	}
+	return out
 }
 
 // planCommands are the commands a build of the plan runs besides its checks, each with the
@@ -52,6 +90,9 @@ func planCommands(p spec.Plan) []string {
 			add(x.ID+"/"+t.ID, t.Run)
 		}
 	}
+	if p.App != nil && p.App.Start != "" {
+		add("opens the app for the journeys", []spec.SetupCmd{{Command: p.App.Start}})
+	}
 	return out
 }
 
@@ -67,148 +108,6 @@ func commandList(cs []spec.SetupCmd) string {
 	return strings.Join(out, ", ")
 }
 
-// ---------- in a Builder's worktree ----------
-
-// runsUsed counts the attempt's checks and the run commands that failed; a command that
-// passes is free.
-func (b *builderCtx) runsUsed() int {
-	n := 0
-	for _, r := range b.a.Runs {
-		if r.Reused == "" && (r.Criterion != "" || !evidence.IsPass(r)) {
-			n++
-		}
-	}
-	return n
-}
-
-func (b *builderCtx) tree(ctx context.Context) (string, error) {
-	wc := inWorktree(ctx, b.charter, b.a.Worktree, b.st.RunAssets)
-	s, err := snapshot.Compute(ctx, b.a.Worktree, wc.ExtraInputs, wc.Scratch, b.e.tmpDir())
-	return s.Tree, err
-}
-
-// runCommands runs the task's run commands in the worktree, unless its files are as the
-// last run left them. What a command changed outside the task's files is put back. The
-// text says what ran; ok is false when a command failed.
-func (b *builderCtx) runCommands(ctx context.Context) (text string, ok bool, err error) {
-	if len(b.task.Run) == 0 {
-		return "", true, nil
-	}
-	wt, r := b.a.Worktree, worktree.Repo{Root: b.st.Root}
-	shared := sharedDirs(b.charter, b.st.RunAssets)
-	var lines []string
-	for i, c := range b.task.Run {
-		rec, tail, err := runCommandIn(ctx, b.e, inWorktree(ctx, b.charter, wt, b.st.RunAssets), b.pid, wt, b.st.Item, c.Command, c.Cwd, "", "run", c.TimeoutS)
-		if err != nil {
-			return "", false, err
-		}
-		after, err := b.tree(ctx)
-		if err != nil {
-			return "", false, err
-		}
-		changed, err := r.ChangedPaths(ctx, rec.Tree, after)
-		if err != nil {
-			return "", false, err
-		}
-		changed = slices.DeleteFunc(changed, func(f string) bool { return slices.Contains(shared, f) })
-		var mine, outside []string
-		for _, f := range changed {
-			if b.task.mayWrite(f) {
-				mine = append(mine, f)
-			} else {
-				outside = append(outside, f)
-			}
-		}
-		if len(outside) > 0 {
-			if err := r.PutBack(ctx, wt, rec.Tree, outside); err != nil {
-				return "", false, fmt.Errorf("`%s` changed files outside this task and they could not be put back: %w", c.Command, err)
-			}
-			if after, err = b.tree(ctx); err != nil {
-				return "", false, err
-			}
-		}
-		pass := evidence.IsPass(rec)
-		made := ""
-		if pass && i == len(b.task.Run)-1 {
-			made = after
-		}
-		if err := b.appendIf("task_run", map[string]any{"packet": b.p.ID, "evidence": rec, "made": made, "outside": outside}); err != nil {
-			return "", false, fmt.Errorf("the command ran but its result was NOT recorded: %w", err)
-		}
-		line := fmt.Sprintf("SHIP ran `%s`", c.Command)
-		if !pass {
-			line += fmt.Sprintf(" before the checks and it failed (%s, exit %d); the checks did not run. Last output:\n%s", rec.Verdict, rec.Exit, indent(strings.TrimSpace(tailOf(tail, 1500))))
-			return strings.Join(append(lines, line), "\n"), false, nil
-		}
-		line += ": " + counted(len(mine), "file") + " changed"
-		if len(mine) > 0 {
-			line += " (" + listFiles(mine, 6) + ")"
-		}
-		line += "."
-		if len(outside) > 0 {
-			line += " Outside this task's files, so put back: " + listFiles(outside, 6) + "."
-		}
-		lines = append(lines, line)
-	}
-	return strings.Join(lines, "\n"), true, nil
-}
-
-// madeNow reports whether the worktree is as the last complete set of run commands left it.
-func (b *builderCtx) madeNow(ctx context.Context) (bool, error) {
-	if len(b.task.Run) == 0 {
-		return true, nil
-	}
-	if b.a.Made == "" {
-		return false, nil
-	}
-	tree, err := b.tree(ctx)
-	return tree == b.a.Made, err
-}
-
-// reportRuns makes the outputs from the files as they are now, and runs each check that has
-// no pass on them: a report never carries stale outputs. It returns what failed, or "".
-func (b *builderCtx) reportRuns(ctx context.Context) (string, error) {
-	fresh, err := b.madeNow(ctx)
-	if fresh || err != nil {
-		return "", err
-	}
-	text, ok, err := b.runCommands(ctx)
-	if err != nil {
-		return "", err
-	} else if !ok {
-		return text, nil
-	}
-	wc := inWorktree(ctx, b.charter, b.a.Worktree, b.st.RunAssets)
-	var fails []string
-	ran := onceIn{}
-	for _, c := range b.p.Criteria {
-		snap, err := snapshot.Compute(ctx, b.a.Worktree, wc.ExtraInputs, wc.Scratch, b.e.tmpDir())
-		if err != nil {
-			return "", err
-		}
-		if b.greenAt(c, snap.ID) {
-			continue
-		}
-		line, err := b.runCheck(ctx, c, "green", ran)
-		if err != nil {
-			return "", err
-		}
-		if last := b.a.Runs[len(b.a.Runs)-1]; !evidence.IsPass(last) {
-			fails = append(fails, line)
-		}
-	}
-	return strings.Join(fails, "\n"), nil
-}
-
-// greenAt reports whether criterion c passed on the worktree's snapshot id.
-func (b *builderCtx) greenAt(c Criterion, id string) bool {
-	return slices.ContainsFunc(b.a.Runs, func(r evidence.Record) bool {
-		return r.Criterion == c.ID && evidence.IsPass(r) && evidence.IsCurrent(r, id, b.envOf(c))
-	})
-}
-
-// ---------- in the checkout ----------
-
 // runLeadCommands runs t's run commands in the checkout. failure is what the Lead has to
 // fix; outside are the files the commands changed that aren't the task's: they stay.
 func (h *handle) runLeadCommands(ctx context.Context, t Task) (failure string, outside []string, err error) {
@@ -223,7 +122,7 @@ func (h *handle) runLeadCommands(ctx context.Context, t Task) (failure string, o
 		err := runSetupCmd(ctx, h, h.st.Root, SetupRun{Part: h.st.SpecPart, Task: t.ID, Index: i, Kind: "run"}, c)
 		var sf *SetupFailure
 		if errors.As(err, &sf) {
-			return fmt.Sprintf("SHIP ran `%s` before the checks and it failed (%s); the checks did not run. Last output:\n%s", sf.Command, sf.Verdict, indent(tailOf(sf.Tail, 1500))), nil, nil
+			return sf.beforeChecks(), nil, nil
 		} else if err != nil {
 			return "", nil, err
 		}
@@ -400,6 +299,9 @@ func exampleRun(t spec.Task, script string, need []string) string {
 func intakePlanProblems(ctx context.Context, s *State, p spec.Plan) (probs, unclear []string) {
 	probs = planProblems(ctx, s.Root, p, s.SpecSrc.outline(), s.Notes)
 	refused, unclear := outputProblems(s.Root, p)
+	if l := noJourneys(p); l != "" {
+		unclear = append([]string{l}, unclear...)
+	}
 	if c, _, err := policy.Load(s.Root); err == nil && (c.SpecRunner() == "lead" || c.Team.Off()) {
 		return probs, unclear
 	}

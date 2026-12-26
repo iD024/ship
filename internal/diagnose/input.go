@@ -27,8 +27,6 @@ type Input struct {
 	Items []Item // the items in scope, oldest first
 	Lines []Line // every line in scope, oldest first
 
-	// Packets are the task packets of the items in scope, by id.
-	Packets map[string]Packet
 	// Failures are the failed check runs of the items in scope, with output tails.
 	Failures []Failure
 	// History is every failed check run of the project in the last 14 days (rule 7).
@@ -45,6 +43,11 @@ type Input struct {
 	Unreadable []Unreadable
 	Damage     []Damage
 	Reports    []Report
+
+	// For the bundle (0.4.0): what was asked and said, and what the run cost.
+	Talk     []Said
+	TalkNote string // why the owner's own messages are missing
+	Tokens   string
 
 	GuardInstalled bool // the repository has SHIP's workspace hooks (.agents/hooks.json)
 
@@ -83,7 +86,6 @@ type Item struct {
 	Created time.Time
 	Updated time.Time
 	Open    bool // not terminal
-	Crew    bool // the item ran Builders
 
 	// 0.3.10, for a part.
 	Finished  bool      // verified or checked
@@ -91,21 +93,6 @@ type Item struct {
 	Commit    string    // its commit on the run's branch
 	Committed time.Time // when
 	NoChange  bool      // recorded as having nothing to commit
-	Builds    []Build   // who was given its tasks, in order
-}
-
-// Packet is one task packet handed to a Builder.
-type Packet struct {
-	ID      string
-	Item    string
-	Task    string
-	Attempt int
-	Reason  string // "", retry, no_tools, conflict, fix, escalate
-	Fix     string // why this attempt exists (a fix packet's text)
-	Writes  []string
-	Created time.Time
-	Claimed bool // a Builder fetched it (task_claimed)
-	ByLead  bool // the Lead built it in the checkout: no Builder was given it
 }
 
 // Failure is one failed check run with the tail of its output.
@@ -118,7 +105,8 @@ type Failure struct {
 	Verdict   string // fail, or why it proves nothing: error, timeout, …
 	Exit      int
 	TS        time.Time
-	Tail      string // the last lines of the output, redacted
+	Tail      string   // the last lines of the output, redacted
+	Shots     []string // a journey's pictures of the page it failed on
 	Ref       string
 }
 
@@ -152,16 +140,6 @@ type Decision struct {
 	Ref      string
 }
 
-// Build is one hand-out of a task of a part, or (Done) the Lead's report that it is built.
-type Build struct {
-	TS     time.Time
-	Task   string
-	By     string // lead | builders
-	Packet string
-	Done   bool
-	Ref    string
-}
-
 // Unreadable is something of the run that git can't read any more.
 type Unreadable struct {
 	Item, Part string
@@ -178,19 +156,21 @@ type Damage struct {
 	Before, After time.Time
 }
 
-// Report is a ship_report of a subagent that didn't go through.
+// Report is a Reviewer's ship_report that didn't go through.
 type Report struct {
 	TS     time.Time
 	Item   string
 	Part   string
-	Task   string // "" for a Reviewer's
 	Packet string
-	Role   string // builder | reviewer
 	Err    string
-	// Refused: SHIP found the work wanting and said what to fix. Otherwise the call failed
-	// inside SHIP or git, or was made wrongly.
-	Refused bool
 	// Later is when the same packet's report went through after all.
 	Later time.Time
 	Ref   string
+}
+
+// Said is one thing SHIP or the agent asked of the owner, or that the owner answered.
+type Said struct {
+	TS   time.Time
+	Who  string // "SHIP asked" | "the agent wrote" | "you wrote" | "SHIP recorded"
+	Text string
 }

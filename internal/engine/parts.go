@@ -11,7 +11,6 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/iD024/ship/assets"
 	"github.com/iD024/ship/internal/evidence"
 	"github.com/iD024/ship/internal/policy"
 	"github.com/iD024/ship/internal/spec"
@@ -22,11 +21,10 @@ import (
 // part's checks rerun at a later part's finish, and the last part audits the whole spec.
 
 // loadPartTasks records, in a spec part item that has no criteria yet, the plan part's
-// criteria (each expecting a RED run) and its task plan. It returns the layout text for
-// the briefing, with the builder brief when the Lead builds the tasks itself, or "" when
-// nothing was loaded: not a part, already loaded, no tasks in the plan, or a question
+// criteria (each expecting a RED run) and its task plan. It returns the line for the
+// briefing, or "" when nothing was loaded: not a part, already loaded, no tasks in the plan, or a question
 // still blocks the part (the load is tried again on the next start). It never fails the
-// start: a part that can't be laid out here is told to the Lead in a line.
+// start: a part whose tasks don't hold is told to the Lead in a line.
 func (e *Engine) loadPartTasks(ctx context.Context, h *handle) string {
 	st := h.st
 	if st.SpecRole != "part" || st.Mode != "build" || Terminal(st.Status) || len(st.Criteria) > 0 || len(st.Tasks) > 0 {
@@ -45,38 +43,20 @@ func (e *Engine) loadPartTasks(ctx context.Context, h *handle) string {
 		return ""
 	}
 	tasks, crit := partTasks(*part)
-	lay, err := h.layoutTasks(ctx, tasks, crit)
+	tasks, err := h.checkPlan(tasks, append(slices.Clone(crit), journeysAfter(plan, part.ID)...))
 	if err != nil {
 		return "The plan's tasks for this part could not be loaded (" + err.Error() + "). Record the criteria and tasks yourself."
 	}
-	if err := h.recordCriteria(crit); err != nil {
-		return "The plan's criteria for this part could not be recorded (" + err.Error() + "). Record them yourself."
+	if len(crit) > 0 { // journeys may prove all of it: they are added when it finishes
+		if err := h.recordCriteria(crit); err != nil {
+			return "The plan's criteria for this part could not be recorded (" + err.Error() + "). Record them yourself."
+		}
 	}
-	if err := h.recordTasks(lay); err != nil {
+	if err := h.recordTasks(tasks); err != nil {
 		return "The plan's tasks for this part could not be recorded (" + err.Error() + "). Record them yourself."
 	}
-	text := lay.text
-	if !lay.crew && h.charter.BriefOn() {
-		text += "\nBuild it yourself with this brief:\n" + strings.TrimRight(string(assets.Brief), "\n")
-	}
-	return text
-}
-
-// partCrewLine is the crew line of a spec part that has no tasks loaded (yet): whether
-// Builders can work here, and what it costs.
-func partCrewLine(root string, c policy.Charter) string {
-	if c.Team.Off() {
-		return "Crew: off (team.parallel is off); build tasks yourself."
-	}
-	if _, err := os.Stat(builderRolePath(root)); err != nil {
-		// Only an opted-in repository that lacks the Builder (wired by 0.2.x) hears about
-		// it; elsewhere the line would cost every start for nothing.
-		if _, rerr := os.Stat(filepath.Join(root, ".agents", "agents", "ship-reviewer.md")); rerr != nil {
-			return ""
-		}
-		return "Crew: unavailable (the Builder role isn't installed; the user runs `ship connect antigravity --project " + root + "`)."
-	}
-	return fmt.Sprintf("Crew: the tasks come from the plan; 2+ independent ones writing %d+ files (up to %d Builders at once, each a separate model run).", CrewMinFiles, c.Team.Builders())
+	pb := h.whoBuilds()
+	return fmt.Sprintf("Plan: %d task(s), built by %s.", len(tasks), (&State{PartBuilder: &pb}).builtBy())
 }
 
 // ---------- the Builder packet ----------
@@ -95,6 +75,7 @@ func (h *handle) packetSpecContext(t Task) (constraints, ranges, specLines []str
 		return nil, nil, nil
 	}
 	constraints = append(slices.Clone(plan.Constraints), prefixAll("Assumed by SHIP: ", assumptionLines(plan))...)
+	constraints = append(constraints, prefixAll("Decided: ", v.answerLines(plan))...)
 	if f := v.filesFor(st); f != nil && len(t.Design) > 0 {
 		if data, err := os.ReadFile(filepath.Join(st.Root, filepath.FromSlash(f.Design.Path))); err == nil {
 			ranges = designRanges(f.Design.Path, string(data), t.Design)
@@ -158,7 +139,8 @@ func designRanges(path, text string, names []string) []string {
 
 // regressionGuard reruns, on the current tree, the distinct checks of every criterion of
 // every earlier finished part of the same run, unless the charter's done checks ran green
-// in this finish (they cover earlier parts). A failure is reported as missing. Runs are
+// in this finish (they cover earlier parts; no done check opens the app, so journeys always
+// run again). A failure is reported as missing. Runs are
 // recorded like done checks and never count as this item's own evidence. A command this
 // finish already ran (ran) is not run again: a second run would replace the cited one.
 func (h *handle) regressionGuard(ctx context.Context, res *FinishResult, ran map[string]*RunOutput) {
@@ -166,10 +148,9 @@ func (h *handle) regressionGuard(ctx context.Context, res *FinishResult, ran map
 	if st.SpecRole != "part" {
 		return
 	}
-	if len(h.charter.DoneChecks) > 0 && !slices.ContainsFunc(res.Missing, func(m string) bool { return strings.HasPrefix(m, "done check ") }) {
-		return
-	}
+	covered := len(h.charter.DoneChecks) > 0 && !slices.ContainsFunc(res.Missing, func(m string) bool { return strings.HasPrefix(m, "done check ") })
 	v := h.e.specViewOf(st.Project, st.Spec)
+	_, plan, _ := v.planFor(st)
 	var earlier []*State
 	for _, p := range v.parts {
 		if p.Item == st.Item || !p.Created.Before(st.Created) {
@@ -190,7 +171,13 @@ func (h *handle) regressionGuard(ctx context.Context, res *FinishResult, ran map
 		}
 	}
 	for _, p := range earlier {
+		crits := journeysAfter(plan, p.SpecPart) // as the plan has them now
 		for _, c := range p.Criteria {
+			if !covered && !isJourney(c.Check) {
+				crits = append(crits, c)
+			}
+		}
+		for _, c := range crits {
 			dir, rel, err := within(st.Root, c.Cwd)
 			if err != nil {
 				continue
@@ -215,8 +202,8 @@ func (h *handle) regressionGuard(ctx context.Context, res *FinishResult, ran map
 				return
 			case out.Refused != "":
 				res.Missing = append(res.Missing, label+": "+out.Refused)
-			case !evidence.IsPass(out.Evidence):
-				line := fmt.Sprintf("%s fails now: `%s` – this part broke it. Fix it, then finish again. %s", label, c.Check, failHint(out.Tail))
+			case !evidence.Stands(out.Evidence):
+				line := fmt.Sprintf("%s fails now: `%s` – this part broke it. Fix it, then finish again. %s", label, c.Check, failText(c.Check, out.Tail))
 				res.Missing = append(res.Missing, line)
 				res.Regressions = append(res.Regressions, Regression{Line: line, Part: p.SpecPart, Item: p.Item, Command: c.Check, Tail: out.Tail})
 			}
@@ -268,7 +255,14 @@ func specAudit(v *specView, plan spec.Plan, c policy.Charter, last string, res *
 	if len(review) > 0 {
 		b.WriteString("Awaiting the owner's review: " + v.reviewAsks(review) + ".\n")
 	}
-	eyes := eyeLines(plan)
+	eyes, settled := eyeLines(plan), v.settledLines(plan)
+	needs, looked := "needs your eyes", ""
+	if v.planned != nil {
+		if looked = v.looksGood(v.planned.run()); looked != "" {
+			needs = "seen by the owner"
+		}
+	}
+	extra, count := extraAt(plan), map[bool]*[2]int{false: {}, true: {}}
 	for _, p := range plan.Parts {
 		pi := v.parts[p.ID]
 		covers := map[int][]string{}
@@ -279,7 +273,7 @@ func specAudit(v *specView, plan spec.Plan, c policy.Charter, last string, res *
 				}
 			}
 		}
-		for i := range p.Accept {
+		for i, words := range p.Accept {
 			eye := eyes[p.ID][i+1]
 			var proofs []string
 			proven := false
@@ -292,26 +286,48 @@ func specAudit(v *specView, plan spec.Plan, c policy.Charter, last string, res *
 				case r == nil:
 					proofs = append(proofs, id+" NOT PROVEN")
 				case eye:
-					proofs = append(proofs, fmt.Sprintf("%s passed (run %s%s)", id, r.ID, auditNote(pi, id)))
+					proofs = append(proofs, id+" passed"+auditNote(pi, id))
 				default:
 					proven = true
-					proofs = append(proofs, fmt.Sprintf("%s (run %s%s)", id, r.ID, auditNote(pi, id)))
+					proofs = append(proofs, id+auditNote(pi, id))
 				}
 			}
+			seen, passed, look := v.journeyProof(plan, p.ID, i+1)
+			proofs, proven = append(proofs, seen...), proven || passed
 			line := strings.Join(proofs, ", ")
 			switch {
-			case eye && line != "":
-				line = "needs your eyes; " + line
+			case (eye || look) && line != "":
+				line = needs + "; " + line
 			case eye:
-				line = "needs your eyes"
+				line = needs
 			case !proven:
 				line = "NOT PROVEN"
 			}
-			fmt.Fprintf(&b, "%s #%d ← %s\n", p.ID, i+1, line)
+			mark := settled(words)
+			isExtra := extra[fmt.Sprintf("%s:%d", p.ID, i+1)]
+			if isExtra {
+				mark = " (extra)"
+			}
+			n := count[isExtra]
+			n[1]++
+			if proven && !eye && !look {
+				n[0]++
+			}
+			fmt.Fprintf(&b, "%s #%d ← %s: %s\n", p.ID, i+1, line, clip(normSpace(words), 300)+mark)
 		}
 	}
-	if m := manualLines(plan); len(m) > 0 {
-		b.WriteString("Needs your eyes (a test can't judge these):\n- " + strings.Join(m, "\n- ") + "\n")
+	fmt.Fprintf(&b, "Proven by checks: %d of the spec's %d lines", count[false][0], count[false][1])
+	if n := count[true]; n[1] > 0 {
+		fmt.Fprintf(&b, ", and %d of %d for the extras", n[0], n[1])
+	}
+	b.WriteString(".\n")
+	b.WriteString(v.journeyResults(plan))
+	if m := append(manualLines(plan), v.unseenLines(plan)...); len(m) > 0 {
+		head := "Needs your eyes (a test can't judge these)"
+		if looked != "" {
+			head = "The owner looked at these and said \"" + clip(normSpace(looked), 160) + "\""
+		}
+		b.WriteString(head + ":\n- " + strings.Join(m, "\n- ") + "\n")
 	}
 	for _, p := range plan.Parts {
 		if pi := v.parts[p.ID]; pi != nil {
@@ -320,13 +336,23 @@ func specAudit(v *specView, plan spec.Plan, c policy.Charter, last string, res *
 			}
 		}
 	}
+	for _, p := range plan.Parts {
+		if pi := v.parts[p.ID]; pi != nil && !strings.EqualFold(strings.Trim(pi.Disclosures, " .\n"), "none") && pi.Disclosures != "" {
+			b.WriteString("Noted while building " + p.ID + ": " + clip(normSpace(pi.Disclosures), 400) + "\n")
+		}
+	}
 	for _, l := range res.Proof {
 		if strings.HasPrefix(l, "done check ") {
 			b.WriteString(strings.Replace(l, "on current snapshot", "on the files of "+last+", the part finished last", 1) + "\n")
 		}
 	}
 	if v.planned != nil {
-		b.WriteString(firstPassLines(v.firstPasses(plan, v.planned.run())))
+		if l := v.planEdits(noteChecks); len(l) > 0 {
+			b.WriteString("Checks changed since your yes: " + strings.Join(l, "; ") + ".\n")
+		}
+		if l := v.planEdits(noteNames); len(l) > 0 {
+			b.WriteString("Names changed in the journeys since your yes: " + strings.Join(l, "; ") + ".\n")
+		}
 		if l := v.chatDecisions(v.planned.run()); len(l) > 0 {
 			b.WriteString("Decided by the owner in chat: " + strings.Join(l, "; ") + ".\n")
 		}
@@ -354,7 +380,7 @@ func (e *Engine) partPointer(h *handle, res *FinishResult) string {
 			case res.Status == StReadyForReview:
 				next = NextAction(st, h.charter, "")
 			default:
-				next = fmt.Sprintf("the spec has no part left to start. The user commits with `ship commit --spec %s`.", st.Spec)
+				next = fmt.Sprintf("call ship_next(project=%s, spec=%s): no part is left, and it has the final report.", st.Root, st.Spec)
 			}
 		}
 	}
@@ -375,10 +401,13 @@ func (e *Engine) partPointer(h *handle, res *FinishResult) string {
 // partTerminalNext is the next action of a finished part item: the spec's next step.
 func partTerminalNext(s *State, c policy.Charter) string {
 	step := fmt.Sprintf("Part %s is %s. ", s.SpecPart, s.Status)
+	if slices.ContainsFunc(s.Notes, func(n Note) bool { return n.Kind == "decision" && n.Ref == "commit" }) {
+		return step + "The finished work is on the owner's branch; there is nothing left to commit."
+	}
 	if c.Spec.PauseBetweenParts {
 		step += "Stop here: tell the user one line; they continue with /ship continue."
 	} else {
-		step += fmt.Sprintf("Call ship_next(project=%s, spec=%s) now; don't wait for the user. When it says done, the user commits with `ship commit --spec %s`.", s.Root, s.Spec, s.Spec)
+		step += fmt.Sprintf("Call ship_next(project=%s, spec=%s) now; don't wait for the user. When it says done, it also says how the work gets onto their branch.", s.Root, s.Spec)
 	}
 	if (s.Status == StVerified || s.Status == StChecked) && c.SpecCommit() != "branch" {
 		step += fmt.Sprintf(" This part alone: the user runs `ship commit %s`. You never commit.", s.Item)
@@ -419,6 +448,9 @@ func partSummaryText(st *State, plan spec.Plan, files []string) string {
 		produces = append(produces, t.Produces...)
 	}
 	for _, c := range st.Criteria {
+		if unseen(statusOf(st, c, "", nil).last) {
+			continue
+		}
 		proved = append(proved, c.ID+" "+clip(c.Expect, 50))
 	}
 	for _, r := range st.SetupRuns {
@@ -426,11 +458,9 @@ func partSummaryText(st *State, plan spec.Plan, files []string) string {
 			setup = append(setup, r.Command)
 		}
 	}
-	if st.Crew != nil {
-		for _, a := range st.Crew.Attempts {
-			if a.Report != nil && a.Report.Risks != "" && st.Crew.Current(a.Task) == a {
-				risks = append(risks, a.Task+": "+a.Report.Risks)
-			}
+	for _, o := range st.Handouts {
+		if o.Back != nil && o.Back.Risks != "" {
+			risks = append(risks, o.Back.Risks)
 		}
 	}
 	add("Produces", produces, 160)

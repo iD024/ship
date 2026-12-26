@@ -122,48 +122,6 @@ func (in *Input) mature(it Item) bool {
 	return in.Now.Sub(it.Created) >= minRunAge
 }
 
-func sortedPacketIDs(m map[string]Packet) []string {
-	ids := make([]string, 0, len(m))
-	for id := range m {
-		ids = append(ids, id)
-	}
-	sort.Slice(ids, func(i, j int) bool {
-		a, b := m[ids[i]], m[ids[j]]
-		if !a.Created.Equal(b.Created) {
-			return a.Created.Before(b.Created)
-		}
-		return ids[i] < ids[j]
-	})
-	return ids
-}
-
-// handout is when a packet was handed to its Builder: the Conductor's packet line, else
-// the first step line naming it, else the packet record's creation time.
-func (in *Input) handout(p Packet) (time.Time, *Line) {
-	for _, l := range in.Lines {
-		if l.Kind == "conduct" && l.Event == "packet" && l.Packet == p.ID {
-			l := l
-			return l.TS, &l
-		}
-	}
-	for _, l := range in.Lines {
-		if l.Kind == "conduct" && l.Event == "step" && l.Action == "invoke" && containsID(l.Packet, p.ID) {
-			l := l
-			return l.TS, &l
-		}
-	}
-	return p.Created, nil
-}
-
-func containsID(list, id string) bool {
-	for _, s := range strings.Split(list, ",") {
-		if strings.TrimSpace(s) == id {
-			return true
-		}
-	}
-	return false
-}
-
 func times(n int) string {
 	if n == 1 {
 		return "once"
@@ -184,4 +142,11 @@ func partName(part, item string) string {
 		return part + " (" + item + ")"
 	}
 	return item
+}
+
+func capStrings(s []string, n int) []string {
+	if len(s) <= n {
+		return s
+	}
+	return append(append([]string{}, s[:n]...), fmt.Sprintf("… +%d more", len(s)-n))
 }

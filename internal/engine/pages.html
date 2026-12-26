@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>{{.Spec}}: the finished pages</title>
+<style>
+:root { color-scheme: light dark; --line: light-dark(#d5d9d2, #3b413a); --soft: light-dark(#5b6359, #a9b1a6); --mark: light-dark(#fff4cf, #3f3714); }
+body { margin: 0 auto; padding: 24px; max-width: 1280px; font: 16px/1.5 system-ui, sans-serif; background: light-dark(#fbfcfa, #191c18); color: light-dark(#1c211b, #e8ebe6); }
+h1 { font-size: 1.5rem; margin: 0; }
+h2 { font-size: 1.2rem; margin: 0 0 8px; }
+p, ul, details { margin: 0 0 12px; }
+section { border-top: 1px solid var(--line); margin-top: 32px; padding-top: 24px; }
+.judge { background: var(--mark); border-radius: 6px; padding: 10px 14px; margin-bottom: 12px; }
+.judge ul { margin: 4px 0 0; padding-left: 20px; }
+.soft, summary, figcaption { color: var(--soft); }
+.pictures { display: flex; gap: 24px; align-items: flex-start; margin-top: 16px; }
+figure { margin: 0; min-width: 0; }
+figure:first-child { flex: 0 0 360px; }
+figure div { max-height: 85vh; overflow: auto; border: 1px solid var(--line); border-radius: 6px; }
+img { display: block; width: 100%; }
+@media (max-width: 800px) { .pictures { display: block; } figure + figure { margin-top: 16px; } }
+</style>
+<h1>{{.Spec}}: the finished pages</h1>
+<p class="soft">What SHIP saw at the end of each click-through. A yellow box lists what a test can't judge.</p>
+{{with .Unseen}}<div class="judge"><b>No picture shows these. Look in the app itself:</b><ul>{{range .}}<li>{{.}}</li>{{end}}</ul></div>{{end}}
+{{range .Journeys}}<section>
+<h2>{{.Name}}</h2>
+<details><summary>What SHIP did</summary><ol>{{range .Steps}}<li>{{.}}</li>{{end}}</ol></details>
+{{with .Judge}}<div class="judge"><b>For you to judge:</b><ul>{{range .}}<li>{{.}}</li>{{end}}</ul></div>{{end}}
+{{with .Notes}}<p>SHIP noticed, and it may be meant that way:</p><ul>{{range .}}<li>{{.}}</li>{{end}}</ul>{{end}}
+<div class="pictures">{{range .Pictures}}<figure><figcaption>{{.Label}}</figcaption><div tabindex="0"><img src="{{.Data}}" alt="{{.Label}}"></div></figure>{{end}}</div>
+</section>{{end}}
+</html>

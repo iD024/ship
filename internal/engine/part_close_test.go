@@ -78,8 +78,8 @@ func TestM310PartCommitIsJudgedAgainstTheBranch(t *testing.T) {
 	t.Parallel()
 	f := newConduct(t, parallelCharter, true, twoParts())
 	r := f.next(t, NextInput{})
-	f.build(t, r.Invoke[0], true, map[string]string{"a.txt": "alpha\n"})
-	if r = f.next(t, NextInput{}); r.Step != "P2 wave 1" {
+	f.build(t, r.Invoke[0], map[string]string{"a.txt": "alpha\n"})
+	if r = f.next(t, NextInput{}); r.Step != "P2 builder" {
 		t.Fatalf("%+v", r)
 	}
 	write(t, f.repo, "stray.txt", "the owner's own file\n")
@@ -240,8 +240,8 @@ func TestM310NextReplacesALostBase(t *testing.T) {
 	if w := f.next(t, NextInput{}); w.Action != "wait" { // the owner says continue after the crash
 		t.Fatalf("%+v", w)
 	}
-	f.build(t, r.Invoke[0], true, map[string]string{"a.txt": "alpha\n"})
-	if r = f.next(t, NextInput{}); r.Action != "invoke" || r.Step != "P2 wave 1" {
+	f.build(t, r.Invoke[0], map[string]string{"a.txt": "alpha\n"})
+	if r = f.next(t, NextInput{}); r.Action != "invoke" || r.Step != "P2 builder" {
 		t.Fatalf("%+v", r)
 	}
 	if got := gitOut(t, f.repo, "show", "--name-only", "--format=", "ship/shop"); got != "a.txt" {
@@ -254,22 +254,22 @@ func TestM310NextReplacesALostBase(t *testing.T) {
 func TestM310HiddenRefsSurviveGcAndAreTidied(t *testing.T) {
 	t.Parallel()
 	f := newConduct(t, parallelCharter, true, twoParts())
+	write(t, f.repo, "untracked.txt", "so the base is no commit's tree\n")
 	r := f.next(t, NextInput{})
 	item := partItem(t, f, "P1")
 	base := stateOf(t, f.e, item).BaseTree
-	write(t, f.repo, "untracked.txt", "so the base is no commit's tree\n")
 	sh(t, f.repo, "git gc -q --prune=now")
 	if err := checkTree(ctx, f.repo, base); err != nil {
 		t.Fatalf("gc removed an open item's base: %v", err)
 	}
-	f.build(t, r.Invoke[0], true, map[string]string{"a.txt": "alpha\n"})
+	f.build(t, r.Invoke[0], map[string]string{"a.txt": "alpha\n"})
 	r = f.next(t, NextInput{})
 	sh(t, f.repo, "git gc -q --prune=now")
 	if err := checkTree(ctx, f.repo, stateOf(t, f.e, item).LastFinish.Tree); err != nil {
 		t.Fatalf("gc removed a finish tree: %v", err)
 	}
 	sh(t, f.repo, "git log --all --oneline > /dev/null && git fsck > /dev/null")
-	f.build(t, r.Invoke[0], true, map[string]string{"b.txt": "beta\n"})
+	f.build(t, r.Invoke[0], map[string]string{"b.txt": "beta\n"})
 	f.next(t, NextInput{})
 	if _, err := owner(f.e).CommitSpec(ctx, f.repo, "docs/shop.md", false); err != nil {
 		t.Fatal(err)

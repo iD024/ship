@@ -69,7 +69,6 @@
 .Tasks[0].Criteria[0] = "AC1"
 .Tasks[0].Writes[0]
 .Tasks[0].Writes[0] = "a.txt"
-.CrewWhy = "Builders can't be used here"
 .Events = "10"
 .LastSeq = "10"
 .LeaseSession = "ses_01MAJ989SJ7DSAZ3M2QC"
@@ -117,8 +116,6 @@
 .PartBuilder.Waves[0]
 .PartBuilder.Waves[0].Tasks[0]
 .PartBuilder.Waves[0].Tasks[0] = "T1"
-.PartBuilder.Waves[0].By = "lead"
-.PartBuilder.Waves[0].Why = "Builders can't be used here"
 .PartBuilder.Session = "ses_01MAJ989SJ7DSAZ3M2QC"
 .PartBuilder.TS = 2026-12-23T20:25:02.580976958Z
-after each of 10 events: 8c3865666657269adf748dc3577df76f43b73dd6f0b136b3beef0563b04b1fe9
+after each of 10 events: 70113ee5adef2c913dfa4b8e36d71e6153394f3cbe746d73a2452969e9170c85

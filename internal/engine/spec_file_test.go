@@ -30,9 +30,9 @@ func TestSpecFieldsGoThroughAFile(t *testing.T) {
 	record("plan", "docs/ship/plan.json", `{"parts":[{"id":"P1","title":"One","goal":"g","sections":["S1"],"accept":["a","b"],"setup":[{"command":"true"}],
 		"tasks":[{"id":"T1","title":"t","writes":["a.txt"],"criteria":[{"id":"AC1","expect":"a","check":"true","covers":[1]}]}]}],
 		"context":["S1"],"questions":[{"id":"Q1","text":"q?","assume":"x"}],"constraints":["c"],"done_checks":[{"name":"t","command":"true"}],
-		"gaps":[{"id":"G1","kind":"state","text":"g","recommended":"r"}],"manual":[2]}`)
+		"gaps":[{"id":"G1","kind":"state","text":"g","recommended":"r"}],"manual":[2],"extras":[{"id":"E1","text":"x"}]}`)
 	p := plan()
-	if len(p.Parts) != 1 || len(p.Parts[0].Tasks) != 1 || len(p.Context) != 1 || len(p.Questions) != 1 || len(p.Constraints) != 1 || len(p.DoneChecks) != 1 || len(p.Gaps) != 1 || !slices.Equal(p.Manual, []int{2}) {
+	if len(p.Parts) != 1 || len(p.Parts[0].Tasks) != 1 || len(p.Context) != 1 || len(p.Questions) != 1 || len(p.Constraints) != 1 || len(p.DoneChecks) != 1 || len(p.Gaps) != 1 || len(p.Extras) != 1 || !slices.Equal(p.Manual, []int{2}) {
 		t.Fatalf("the whole plan in one file: %+v", p)
 	}
 

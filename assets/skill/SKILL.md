@@ -24,15 +24,15 @@ The `ship` engine decides facts (what passed, on which code, whether work is don
 ## Classify (one line each)
 
 - **mode**: `answer` (no edits) · `build` · `debug` · `design` (approach not agreed) · `review` (changes vs a base, no edits).
-- **risk**: `routine` = self-contained, or new code nothing else calls yet (a new app, script or module): no Reviewer. `standard` = changes code that other code or users already rely on: one review. `sensitive` = auth, payments, permissions, secrets, migrations, CI, SHIP itself.
+- **risk**: `routine` = self-contained, or new code nothing else calls yet (a new app, script or module): no Reviewer. `standard` = changes code that other code or users rely on. `sensitive` = auth, payments, permissions, secrets, migrations, CI, SHIP itself.
 - New request = new item unless the briefing says it repeats one. "continue"/"resume" = `ship_start(continue=true)`.
 - A requirements `.md` to build from: the spec flow below.
 
 ## Spec flow
 
-1. `ship_start(project, spec=<path>, request)`: intake, read-only. Read the spec and repo. Write the design and the whole plan to `docs/ship/<kind>.json` with write_file, then `ship_record(kind=…, file=…)`. A bad element is refused alone: resend only it.
-2. Send **one message**: design, plan, health line, questions with your picks. Wait for the owner's yes, record it, `ship_finish`.
-3. Loop on ship_next. invoke: start each listed subagent this turn, exact message; say one line; await all replies (no polling); call ship_next, at once on NO TOOLS. wait: call it again, say nothing. ask: ask the owner, stop; their "fix it" goes to ship_next(fix=<words>, hint=<diagnosis>), their "go solo" to ship_next(solo=<words>). do: build the task, then ship_next(done=TASK). done: show the report. Write product files only when ship_next says do; never go solo on your own.
+1. `ship_start(project, spec=<path>, request)`: intake, read-only. Read spec and repo. Write the design to `docs/ship/design.md` and the plan to `docs/ship/plan.json` with write_file; one `ship_record(kind=plan, file=…)` records both. A bad element is refused alone: resend only it.
+2. Send **one message**: plan, questions with your picks, extras, SHIP's lines. Wait for the owner's yes, record it, ship_next.
+3. Loop on ship_next. invoke: send each message to its subagent exactly as given (`next` says when to wake the one you have); say one line; await the replies (no polling), then do `next`. wait: call it again, say nothing. ask: ask the owner, stop; their "fix it" goes to ship_next(fix=<words>, hint=<diagnosis>), their "go solo" to ship_next(solo=<words>). do: do it, then `next`. done: show the report. Write product files only when ship_next says do; never go solo on your own.
 
 ## Build and Debug
 
@@ -62,7 +62,7 @@ The `ship` engine decides facts (what passed, on which code, whether work is don
 
 ## Results
 
-VERIFIED, ANSWERED, REVIEWED, DESIGN APPROVED: say what was proven, briefly. Then offer `ship commit <item>` (spec: `ship commit --spec <path>`; the user runs it, you never commit). VERIFIED with caveats: list caveats as known issues. CHECKED, NOT REVIEWED: say that, never "verified". READY FOR REVIEW: show it, ask its one question, stop. NOT DONE: fix exactly what's listed, finish again. Unresolvable blocker: `ship_record(kind=blocker)`, tell the user, stop.
+VERIFIED, ANSWERED, REVIEWED, DESIGN APPROVED: say what was proven, briefly. Then offer once `ship commit <item>`, for the user's own terminal (spec: as **Next** says); never commit yourself. VERIFIED with caveats: list caveats as known issues. CHECKED, NOT REVIEWED: say that, never "verified". READY FOR REVIEW: show it, ask its one question, stop. NOT DONE: fix exactly what's listed, finish again. Unresolvable blocker: `ship_record(kind=blocker)`, tell the user, stop.
 
 - A command outliving `wait_s` returns a `run_id`: wait on it, don't restart. TIMEOUT is no verdict.
 - When you stop, give the item id and its next step.

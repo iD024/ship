@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/iD024/ship/assets"
 	"github.com/iD024/ship/internal/engine"
 	"github.com/iD024/ship/internal/trace"
 )
@@ -184,7 +185,7 @@ func (s *Server) dispatch(req request) {
 		tools := s.tools()
 		s.E.RecordServer("tools_list", len(tools))
 		s.traceList("tools/list", len(tools))
-		s.reply(req.ID, map[string]any{"tools": tools})
+		s.reply(req.ID, map[string]any{"tools": s.inHostWords(tools)})
 	case "tools/call":
 		ctx, cancel := context.WithCancel(context.Background())
 		key := string(req.ID)
@@ -217,6 +218,9 @@ func (s *Server) dispatch(req request) {
 			start := time.Now()
 			stopSlow := s.watchSlow(req.ID, p.Name, p.Arguments)
 			text, isErr := s.call(ctx, p.Name, p.Arguments)
+			if s.E.Host == engine.HostClaude && s.E.Actor == "lead" && p.Name != "ship_run" { // its output is the project's
+				text = assets.ClaudeWords(text)
+			}
 			stopSlow()
 			d := time.Since(start)
 			item := s.callItem(p.Name, p.Arguments, text)
@@ -225,11 +229,7 @@ func (s *Server) dispatch(req request) {
 			s.traceCall(req.ID, p.Name, p.Arguments, item, text, isErr, d)
 			// The call counter is written before the reply too, so nothing touches the
 			// item's files after the client has its answer.
-			name := p.Name
-			if s.builder() { // a Builder's ship_run isn't the Lead's
-				name = "builder:" + name
-			}
-			s.E.RecordCall(item, name, d, isErr)
+			s.E.RecordCall(item, p.Name, d, isErr)
 			s.reply(req.ID, toolResult(text, isErr))
 		}()
 	case "notifications/cancelled":
@@ -260,8 +260,6 @@ func (s *Server) callItem(tool string, args json.RawMessage, text string) string
 	switch {
 	case in.Item != "":
 		return in.Item
-	case in.Packet != "" && engine.IsTaskPacket(in.Packet):
-		return s.E.ItemOfTaskPacket(in.Packet)
 	case in.Packet != "":
 		return s.E.ItemOfPacket(in.Packet)
 	case in.RunID != "":
@@ -294,15 +292,7 @@ var reviewerTools = map[string]bool{"ship_packet": true, "ship_search": true, "s
 
 func (s *Server) reviewer() bool { return s.E.Actor == engine.ActorReviewer }
 
-// builderTools are the only tools a `ship mcp --role builder` server offers.
-var builderTools = map[string]bool{"ship_packet": true, "ship_write": true, "ship_edit": true, "ship_run": true, "ship_report": true}
-
-func (s *Server) builder() bool { return s.E.Actor == engine.ActorBuilder }
-
 func (s *Server) name() string {
-	if s.builder() {
-		return "ship_build"
-	}
 	if s.reviewer() {
 		return "ship_review"
 	}
@@ -310,9 +300,6 @@ func (s *Server) name() string {
 }
 
 func (s *Server) instructions() string {
-	if s.builder() {
-		return "SHIP builder server. Fetch your task packet with ship_packet, write files with ship_write and ship_edit, run your criteria's checks with ship_run, report once with ship_report."
-	}
 	if s.reviewer() {
 		return "SHIP reviewer server. Fetch your packet with ship_packet, search the reviewed snapshot with ship_search, report once with ship_report."
 	}
@@ -323,9 +310,6 @@ func (s *Server) instructions() string {
 // and the reviewer tools stay callable for older skills and clients, but are not listed:
 // every listed tool costs the agent a schema read.
 func (s *Server) tools() []obj {
-	if s.builder() {
-		return builderToolList()
-	}
 	var out []obj
 	for _, t := range tools() {
 		if reviewerTools[t["name"].(string)] == s.reviewer() {
@@ -333,6 +317,15 @@ func (s *Server) tools() []obj {
 		}
 	}
 	return out
+}
+
+// inHostWords is the tool list with the names the host uses.
+func (s *Server) inHostWords(tools []obj) any {
+	b, err := json.Marshal(tools)
+	if err != nil || s.E.Host != engine.HostClaude {
+		return tools
+	}
+	return json.RawMessage(assets.ClaudeWords(string(b)))
 }
 
 // callHook, when set by a test, runs before every tool (0.3.8 fault tests: a panic).
@@ -347,12 +340,6 @@ func (s *Server) call(ctx context.Context, name string, args json.RawMessage) (s
 	errOut := func(err error) (string, bool) { return "Error: " + err.Error(), true }
 	if s.reviewer() && !reviewerTools[name] {
 		return "Error: the reviewer server offers only ship_packet, ship_search and ship_report", true
-	}
-	if s.builder() {
-		return s.callBuilder(ctx, name, args)
-	}
-	if engine.IsTaskPacket(packetArg(args)) && reviewerTools[name] {
-		return "Error: task packets (tk_…) belong to the ship-builder subagent's own server", true
 	}
 	switch name {
 	case "ship_start":
@@ -391,6 +378,12 @@ func (s *Server) call(ctx context.Context, name string, args json.RawMessage) (s
 			return errOut(err)
 		}
 		b, err := e.Record(ctx, in)
+		if err == nil && in.Kind == "decision" {
+			var done string
+			if done, err = e.FinishPlanned(ctx, in.Item); done != "" {
+				b = done
+			}
+		}
 		if err != nil {
 			return errOut(err)
 		}
@@ -505,59 +498,6 @@ func (s *Server) call(ctx context.Context, name string, args json.RawMessage) (s
 	return "Error: unknown tool " + name, true
 }
 
-func packetArg(args json.RawMessage) string {
-	var in struct {
-		Packet string `json:"packet"`
-	}
-	_ = json.Unmarshal(args, &in)
-	return in.Packet
-}
-
-// callBuilder runs one Builder tool.
-func (s *Server) callBuilder(ctx context.Context, name string, args json.RawMessage) (string, bool) {
-	e := s.E
-	errOut := func(err error) (string, bool) { return "Error: " + err.Error(), true }
-	if !builderTools[name] {
-		return "Error: the builder server offers only ship_packet, ship_write, ship_edit, ship_run and ship_report", true
-	}
-	if p := packetArg(args); p != "" && !engine.IsTaskPacket(p) {
-		return "Error: " + p + " is a review packet; a Builder takes the tk_… packet id from its message", true
-	}
-	var b string
-	var err error
-	switch name {
-	case "ship_packet":
-		var in struct{ Packet string }
-		if err = decode(args, &in); err == nil {
-			b, err = e.BuilderPacket(ctx, in.Packet)
-		}
-	case "ship_write":
-		var in struct{ Packet, Path, Content string }
-		if err = decode(args, &in); err == nil {
-			b, err = e.BuilderWrite(ctx, in.Packet, in.Path, in.Content)
-		}
-	case "ship_edit":
-		var in struct{ Packet, Path, Old, New string }
-		if err = decode(args, &in); err == nil {
-			b, err = e.BuilderEdit(ctx, in.Packet, in.Path, in.Old, in.New)
-		}
-	case "ship_run":
-		var in engine.BuilderRunInput
-		if err = decode(args, &in); err == nil {
-			b, err = e.BuilderRun(ctx, in)
-		}
-	case "ship_report":
-		var in engine.BuilderReportInput
-		if err = decode(args, &in); err == nil {
-			b, err = e.BuilderReport(ctx, in)
-		}
-	}
-	if err != nil {
-		return errOut(err)
-	}
-	return b, false
-}
-
 func clampWait(w int) time.Duration {
 	if w <= 0 {
 		w = 45
@@ -656,9 +596,11 @@ func (s *Server) waitRun(reqCtx context.Context, runID string, waitS int, cancel
 
 // nextText is ship_next's reply: the compact JSON of the result, nothing else.
 func nextText(r engine.NextResult) string {
-	b, err := json.Marshal(r)
-	if err != nil {
+	var b strings.Builder
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false) // `<` stays one character
+	if err := enc.Encode(r); err != nil {
 		return "Error: " + err.Error()
 	}
-	return string(b)
+	return strings.TrimSpace(b.String())
 }

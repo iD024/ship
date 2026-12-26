@@ -70,7 +70,6 @@
 .Tasks[0].Criteria[0] = "AC1"
 .Tasks[0].Writes[0]
 .Tasks[0].Writes[0] = "a.txt"
-.CrewPlanned = "true"
 .Effects[ef_01MAJ98GE5XE70YC5VS9]
 .Effects[ef_01MAJ98GE5XE70YC5VS9].ID = "ef_01MAJ98GE5XE70YC5VS9"
 .Effects[ef_01MAJ98GE5XE70YC5VS9].Op = "base"
@@ -142,100 +141,16 @@
 .Crew.Waves[0].Base = "8014416083bcedc8f8cbd470002cd1d5af64387c"
 .Crew.Waves[0].Tasks[0]
 .Crew.Waves[0].Tasks[0] = "T1"
-.Crew.Waves[0].Plan[0]
-.Crew.Waves[0].Plan[0][0]
-.Crew.Waves[0].Plan[0][0] = "T1"
-.Crew.Waves[0].Checkout = "72af3e4b4b4c1f011be8cc3ae4d358936cb0ab58"
-.Crew.Waves[0].Started = 2026-12-23T20:25:09.330383484Z
-.Crew.Waves[0].Seq = "9"
-.Crew.Waves[0].Integrated.Wave = "1"
-.Crew.Waves[0].Integrated.Commit = "b74fd11430d87d80d036f57efb26faf54b2fd2f0"
-.Crew.Waves[0].Integrated.Merged[0]
-.Crew.Waves[0].Integrated.Merged[0] = "T1"
-.Crew.Waves[0].Integrated.Checks[0]
-.Crew.Waves[0].Integrated.Checks[0] = "AC1 pass (1/1 tests passed)"
-.Crew.Waves[0].Integrated.Seq = "28"
-.Crew.Waves[0].Integrated.TS = 2026-12-23T20:25:09.522593889Z
+.Crew.Waves[0].Merged[0]
+.Crew.Waves[0].Merged[0] = "T1"
+.Crew.Waves[0].Commit = "b74fd11430d87d80d036f57efb26faf54b2fd2f0"
 .Crew.Attempts[0]
 .Crew.Attempts[0].Packet = "tk_01MAJ98GFFZ4WFYV20JT"
 .Crew.Attempts[0].Task = "T1"
-.Crew.Attempts[0].Attempt = "1"
 .Crew.Attempts[0].Wave = "1"
 .Crew.Attempts[0].From = "8014416083bcedc8f8cbd470002cd1d5af64387c"
 .Crew.Attempts[0].Worktree = "/tmp/TestM36SpecStatsShowsQuotaTakeoversAndRefusals463632030/002/wt/pr_B5A18BC2109D56AF/it_01MAJ98GCWVKB9V0WAM2/T1"
-.Crew.Attempts[0].Branch = "ship/it_01MAJ98GCWVKB9V0WAM2/T1"
-.Crew.Attempts[0].Deadline = 2026-12-23T20:45:09.366269435Z
-.Crew.Attempts[0].Agent = "ship-builder"
-.Crew.Attempts[0].Digest = "69cca183aa68b2772e0bccae49acc8c08d38d251764a53d07668f67403d56265"
-.Crew.Attempts[0].Seq = "13"
-.Crew.Attempts[0].Created = 2026-12-23T20:25:09.360427293Z
-.Crew.Attempts[0].ClaimSession = "ses_01MAJ98GCTTED21QQA7J"
-.Crew.Attempts[0].Claimed = 2026-12-23T20:25:09.366370475Z
-.Crew.Attempts[0].LastSide = 2026-12-23T20:25:09.450603751Z
-.Crew.Attempts[0].Writes = "1"
-.Crew.Attempts[0].Runs[0]
-.Crew.Attempts[0].Runs[0].Schema = "ship.evidence/1"
-.Crew.Attempts[0].Runs[0].ID = "ev_01MAJ98GGCZWZX24CZ6E"
-.Crew.Attempts[0].Runs[0].Item = "it_01MAJ98GCWVKB9V0WAM2"
-.Crew.Attempts[0].Runs[0].Command = "./check.sh a.txt alpha"
-.Crew.Attempts[0].Runs[0].CommandKey = "ck_43bf2cbee080eef2"
-.Crew.Attempts[0].Runs[0].Cwd = "."
-.Crew.Attempts[0].Runs[0].Snapshot = "sn_c6e54776b0f365f99e7b"
-.Crew.Attempts[0].Runs[0].Tree = "72af3e4b4b4c1f011be8cc3ae4d358936cb0ab58"
-.Crew.Attempts[0].Runs[0].Env = "en_b2fda125cb1ac51856c5"
-.Crew.Attempts[0].Runs[0].Purpose = "red"
-.Crew.Attempts[0].Runs[0].Criterion = "AC1"
-.Crew.Attempts[0].Runs[0].Exit = "1"
-.Crew.Attempts[0].Runs[0].Verdict = "fail"
-.Crew.Attempts[0].Runs[0].Tests.Runner = "node"
-.Crew.Attempts[0].Runs[0].Tests.Parsed = "true"
-.Crew.Attempts[0].Runs[0].Tests.Selected = "1"
-.Crew.Attempts[0].Runs[0].Tests.Failed = "1"
-.Crew.Attempts[0].Runs[0].Tests.Failing[0]
-.Crew.Attempts[0].Runs[0].Tests.Failing[0] = "a.txt"
-.Crew.Attempts[0].Runs[0].Started = 2026-12-23T20:25:09.383801648Z
-.Crew.Attempts[0].Runs[0].DurationMs = "4"
-.Crew.Attempts[0].Runs[0].OutputBlob = "4c6e0136c5a18132ed07db059498472071e213c139b0ac6f2cfa34756f6c1cb3"
-.Crew.Attempts[0].Runs[0].OutputBytes = "61"
-.Crew.Attempts[0].Runs[0].Signature = "fs_8f6999e9f7f0"
-.Crew.Attempts[0].Runs[0].Source = "engine"
-.Crew.Attempts[0].Runs[1]
-.Crew.Attempts[0].Runs[1].Schema = "ship.evidence/1"
-.Crew.Attempts[0].Runs[1].ID = "ev_01MAJ98GH77FH44NE0HD"
-.Crew.Attempts[0].Runs[1].Item = "it_01MAJ98GCWVKB9V0WAM2"
-.Crew.Attempts[0].Runs[1].Command = "./check.sh a.txt alpha"
-.Crew.Attempts[0].Runs[1].CommandKey = "ck_43bf2cbee080eef2"
-.Crew.Attempts[0].Runs[1].Cwd = "."
-.Crew.Attempts[0].Runs[1].Snapshot = "sn_f122fcdd3cef292aa268"
-.Crew.Attempts[0].Runs[1].Tree = "eadd015f29c3052cea57ab65e002ed87ec1a037a"
-.Crew.Attempts[0].Runs[1].Env = "en_b2fda125cb1ac51856c5"
-.Crew.Attempts[0].Runs[1].Purpose = "green"
-.Crew.Attempts[0].Runs[1].Criterion = "AC1"
-.Crew.Attempts[0].Runs[1].Verdict = "pass"
-.Crew.Attempts[0].Runs[1].Tests.Runner = "node"
-.Crew.Attempts[0].Runs[1].Tests.Parsed = "true"
-.Crew.Attempts[0].Runs[1].Tests.Selected = "1"
-.Crew.Attempts[0].Runs[1].Tests.Passed = "1"
-.Crew.Attempts[0].Runs[1].Started = 2026-12-23T20:25:09.412507452Z
-.Crew.Attempts[0].Runs[1].DurationMs = "3"
-.Crew.Attempts[0].Runs[1].OutputBlob = "f33c37b179d7359d5447e83655a1d559b88a8a27fa318445c0b6cae760602f01"
-.Crew.Attempts[0].Runs[1].OutputBytes = "57"
-.Crew.Attempts[0].Runs[1].Source = "engine"
-.Crew.Attempts[0].Report.Packet = "tk_01MAJ98GFFZ4WFYV20JT"
-.Crew.Attempts[0].Report.Summary = "done"
-.Crew.Attempts[0].Report.Commit = "3413b237acc2e07a786f856e6e815fec4ace0858"
-.Crew.Attempts[0].Report.Files[0]
-.Crew.Attempts[0].Report.Files[0] = "a.txt"
-.Crew.Attempts[0].Report.Seq = "21"
-.Crew.Attempts[0].Report.TS = 2026-12-23T20:25:09.450603751Z
-.Crew.Apply.Commit = "b74fd11430d87d80d036f57efb26faf54b2fd2f0"
-.Crew.Apply.Files[0]
-.Crew.Apply.Files[0] = "a.txt"
-.Crew.Apply.Overlap[0]
-.Crew.Apply.Overlap[0] = "a.txt"
-.Crew.Apply.Branch = "ship/it_01MAJ98GCWVKB9V0WAM2/integration"
-.Crew.Apply.Reason = "your checkout changed files the crew also changed since wave 1"
-.Crew.Apply.Seq = "31"
+.Crew.Attempts[0].Commit = "3413b237acc2e07a786f856e6e815fec4ace0858"
 .Runs[0]
 .Runs[0].Schema = "ship.evidence/1"
 .Runs[0].ID = "ev_01MAJ98GFE90SVXHBC7S"
@@ -315,19 +230,13 @@
 .PartBuilder.Waves[0]
 .PartBuilder.Waves[0].Tasks[0]
 .PartBuilder.Waves[0].Tasks[0] = "T1"
-.PartBuilder.Waves[0].By = "builders"
-.PartBuilder.Waves[0].Why = "team.parallel is on"
 .PartBuilder.Session = "ses_01MAJ98GBENRGTXAA8VZ"
 .PartBuilder.TS = 2026-12-23T20:25:09.296856774Z
 .Takeovers[0]
-.Takeovers[0].Task = "T1"
-.Takeovers[0].Wave = "1"
-.Takeovers[0].Files[0]
-.Takeovers[0].Files[0] = "a.txt"
 .Quota[0]
 .Quota[0].Percent = "90"
 .Quota[0].TS = 2026-12-23T20:25:09.365832471Z
 .Quota[1]
 .Quota[1].Percent = "84"
 .Quota[1].TS = 2026-12-23T20:25:09.562714966Z
-after each of 34 events: 70e9596bd982334ae19c18dd74c496b7e1be317172559ffec6e19673fc35ad1e
+after each of 34 events: d9a4534f04e8f6017cd777aec6e6c205f4eee77f60aa81b2d4e491a2d02f3288

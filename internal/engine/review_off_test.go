@@ -82,6 +82,13 @@ func TestReviewOffNextActionAndBriefing(t *testing.T) {
 	if err != nil || !strings.Contains(b, "Review: off") {
 		t.Fatalf("briefing review line: %v\n%s", err, b)
 	}
+	b, err = newEngine(t, e.Home).Start(ctx, StartInput{Project: root, Request: "Fix the login", Mode: "debug", Risk: "sensitive", Reason: "r"})
+	if err != nil || strings.Contains(b, "Review: off") || !strings.Contains(b, LedgerLine) {
+		t.Fatalf("sensitive work is always reviewed, so its briefing doesn't say reviews are off: %v\n%s", err, b)
+	}
+	if !strings.Contains(b, "follow its practice yourself).\n") {
+		t.Fatalf("with no skill file there is nothing to read:\n%s", b)
+	}
 }
 
 func TestReviewValueIsValidatedAndLoweringNeedsApproval(t *testing.T) {

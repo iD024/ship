@@ -41,6 +41,9 @@ func (h *handle) refreshProof(ctx context.Context, snap string, red bool) (lines
 			lines = append(lines, fmt.Sprintf("%s: still needs its RED. Write the failing test and run ship_run(purpose=red, criterion=%s) first.", c.ID, c.ID))
 			unproven = append(unproven, c.ID)
 			continue
+		case !red && unseen(st.current):
+			lines = append(lines, c.ID+": "+notSeen+".")
+			continue
 		case !red && st.current != nil:
 			lines = append(lines, fmt.Sprintf("%s: already proven on this snapshot (%s).", c.ID, st.current.ID))
 			continue

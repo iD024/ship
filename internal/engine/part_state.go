@@ -1,8 +1,6 @@
 package engine
 
 import (
-	"time"
-
 	"github.com/iD024/ship/internal/record"
 	"github.com/iD024/ship/internal/spec"
 )
@@ -15,7 +13,9 @@ func foldConductStep(s *State, e record.Event) {
 	s.AskedNewConv = s.AskedNewConv || p.NewConv
 	switch p.Action {
 	case "did":
-		s.Did++
+		if !s.oneBuilder() {
+			s.Did++
+		}
 	case "ask":
 		clear(s.Handed)
 	}
@@ -34,20 +34,10 @@ func foldPartBuilder(s *State, e record.Event) {
 	if len(p.Waves) == 0 && s.PartBuilder != nil {
 		p.Waves = s.PartBuilder.Waves
 	}
+	if s.PartBuilder != nil && s.PartBuilder.Who != p.Who {
+		s.ReworkSeq = e.Seq
+	}
 	s.PartBuilder = &p
-}
-
-func foldBuilderReinvoke(s *State, e record.Event) {
-	p, ok := decoded[struct {
-		Packet string `json:"packet"`
-	}](e)
-	if !ok || p.Packet == "" {
-		return
-	}
-	if s.Reinvoked == nil {
-		s.Reinvoked = map[string][]time.Time{}
-	}
-	s.Reinvoked[p.Packet] = append(s.Reinvoked[p.Packet], e.TS)
 }
 
 func foldLeadTakeover(s *State, e record.Event) {
@@ -59,6 +49,7 @@ func foldLeadTakeover(s *State, e record.Event) {
 func foldFixGrant(s *State, e record.Event) {
 	if p, ok := decoded[FixGrant](e); ok {
 		s.FixGrants = append(s.FixGrants, p)
+		s.ReworkSeq = e.Seq
 	}
 }
 

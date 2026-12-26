@@ -29,7 +29,7 @@ func TestSpecIntakeAndPartOverMCP(t *testing.T) {
 	}
 	b := c.tool("ship_start", map[string]any{"project": r, "spec": "docs/app.md"})
 	item := regexp.MustCompile(`it_[0-9A-Z]{20}`).FindString(b)
-	for _, want := range []string{"answer / routine", "S2  ## Login  L4–6", "L5: Users sign in. TBD: lockout rules.", "ship_record(kind=plan, file="} {
+	for _, want := range []string{"plan a build from a spec", "S2  ## Login  L4–6", "L5: Users sign in. TBD: lockout rules.", "ship_record(kind=plan, file="} {
 		if !strings.Contains(b, want) {
 			t.Fatalf("intake missing %q:\n%s", want, b)
 		}
@@ -59,11 +59,11 @@ func TestSpecIntakeAndPartOverMCP(t *testing.T) {
 	if d := c.tool("ship_record", map[string]any{"item": item, "kind": "design", "text": "# Design\n\n## Stack\nText files."}); strings.Contains(d, "Error:") {
 		t.Fatalf("design: %s", d)
 	}
-	if y := c.tool("ship_record", map[string]any{"item": item, "kind": "decision", "source": "user_chat", "text": "yes"}); strings.Contains(y, "Error:") {
-		t.Fatalf("yes: %s", y)
+	if y := c.tool("ship_record", map[string]any{"item": item, "kind": "decision", "source": "user_chat", "text": "yes"}); !strings.HasPrefix(y, "SPEC PLANNED.") {
+		t.Fatalf("the yes finishes the plan: %s", y)
 	}
 	fin := c.tool("ship_finish", map[string]any{"item": item, "summary": "planned"})
-	if !strings.HasPrefix(fin, "SPEC PLANNED. docs/app.md: 2 parts, 1 questions.") || !strings.Contains(fin, "Next: call ship_next(project=") {
+	if !strings.HasPrefix(fin, "SPEC PLANNED. docs/app.md: 2 parts, 1 questions.") || !strings.Contains(fin, "/ship continue") || !strings.Contains(fin, "ship_next(project=") {
 		t.Fatalf("finish:\n%s", fin)
 	}
 	// The next call starts P1 as a build item with its section.
@@ -87,6 +87,42 @@ func TestSpecIntakeAndPartOverMCP(t *testing.T) {
 	for _, f := range []string{`"spec"`, `"part"`, `"replan"`, `"file"`} {
 		if !strings.Contains(schemas, f) {
 			t.Fatalf("schema lacks %s", f)
+		}
+	}
+}
+
+// Every reply stays in the Lead's conversation and is paid for again at each later step, so
+// planning keeps to three SHIP calls and a fixed size.
+func TestM40PlanningIsThreeCallsOfAFixedSize(t *testing.T) {
+	c := newClient(t)
+	c.call("initialize", map[string]any{"protocolVersion": "2025-06-18", "capabilities": map[string]any{}, "clientInfo": map[string]any{"name": "t"}})
+	r := repo(t)
+	put := func(name, text string) {
+		t.Helper()
+		p := filepath.Join(r, name)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	put("docs/app.md", "# App\nIntro.\n\n## Login\nUsers sign in. TBD: lockout rules.\n")
+	start := c.tool("ship_start", map[string]any{"project": r, "spec": "docs/app.md"})
+	item := regexp.MustCompile(`it_[0-9A-Z]{20}`).FindString(start)
+	put("docs/ship/design.md", "# Design\n\n## Stack\nText files.\n")
+	put("docs/ship/plan.json", `{"parts":[{"id":"P1","title":"Login","goal":"Users sign in","sections":["S2"],"accept":["Users sign in"],"tasks":[{"id":"T1","title":"Login form","writes":["src/login.txt"],"criteria":[{"id":"AC1","expect":"signs in","check":"true","covers":[1]}]}]}],"done_checks":[{"name":"t","command":"true"}],"context":["S1"],"questions":[{"id":"Q1","text":"Lockout rules?","line":5,"blocks":["P1"]}]}`)
+	plan := c.tool("ship_record", map[string]any{"item": item, "kind": "plan", "file": "docs/ship/plan.json"})
+	answer := c.tool("ship_record", map[string]any{"item": item, "kind": "decision", "source": "user_chat", "ref": "Q1 yes", "text": "5 tries, go"})
+	if !strings.Contains(answer, "SPEC PLANNED.") {
+		t.Fatalf("plan:\n%s\nanswer:\n%s", plan, answer)
+	}
+	for _, x := range []struct {
+		name, reply string
+		max         int
+	}{{"ship_start", start, 6700}, {"the plan", plan, 1500}, {"the answer", answer, 1400}} {
+		if n := len(x.reply); n > x.max {
+			t.Errorf("the reply to %s is %d bytes; keep it at %d or less", x.name, n, x.max)
 		}
 	}
 }
